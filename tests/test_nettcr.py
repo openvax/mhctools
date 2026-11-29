@@ -74,6 +74,58 @@ def test_tensorflow_migration_notice_does_not_hide_other_warnings(monkeypatch):
     assert len(captured) == 1
 
 
+def test_tensorflow_migration_notice_alone_emits_no_warnings(monkeypatch):
+    for name in ["ai_edge_litert", "ai_edge_litert.interpreter",
+                 "tflite_runtime", "tflite_runtime.interpreter"]:
+        monkeypatch.setitem(sys.modules, name, None)
+    sentinel = object()
+
+    def interpreter(**kwargs):
+        warnings.warn("    Warning: tf.lite.Interpreter is deprecated", UserWarning)
+        return sentinel
+
+    monkeypatch.setitem(sys.modules, "tensorflow", SimpleNamespace(
+        lite=SimpleNamespace(Interpreter=interpreter)))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert _load_interpreter("model.tflite") is sentinel
+
+
+def test_load_interpreter_missing_runtime_reports_supported_extra(monkeypatch):
+    for name in ["ai_edge_litert", "ai_edge_litert.interpreter",
+                 "tflite_runtime", "tflite_runtime.interpreter",
+                 "tensorflow"]:
+        monkeypatch.setitem(sys.modules, name, None)
+
+    with pytest.raises(ImportError, match=r"mhctools\[nettcr\].*3\.11-3\.13"):
+        _load_interpreter("model.tflite")
+
+
+def test_load_interpreter_prefers_litert_over_tflite_and_tensorflow(monkeypatch):
+    litert_sentinel = object()
+    tflite_sentinel = object()
+    tf_sentinel = object()
+
+    monkeypatch.setitem(sys.modules, "ai_edge_litert", SimpleNamespace())
+    monkeypatch.setitem(
+        sys.modules, "ai_edge_litert.interpreter",
+        SimpleNamespace(Interpreter=lambda **kwargs: litert_sentinel))
+    monkeypatch.setitem(sys.modules, "tflite_runtime", SimpleNamespace())
+    monkeypatch.setitem(
+        sys.modules, "tflite_runtime.interpreter",
+        SimpleNamespace(Interpreter=lambda **kwargs: tflite_sentinel))
+    monkeypatch.setitem(
+        sys.modules, "tensorflow",
+        SimpleNamespace(lite=SimpleNamespace(
+            Interpreter=lambda **kwargs: tf_sentinel)))
+
+    assert _load_interpreter("model.tflite") is litert_sentinel
+
+    monkeypatch.setitem(sys.modules, "ai_edge_litert", None)
+    monkeypatch.setitem(sys.modules, "ai_edge_litert.interpreter", None)
+    assert _load_interpreter("model.tflite") is tflite_sentinel
+
+
 def test_encode_shape():
     arr = _encode_feature(["SIINFEKL"], "pep")
     assert arr.shape == (1, 12, 20)   # pep max length is 12
