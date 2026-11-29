@@ -52,13 +52,67 @@ def _import_bigmhc_modules(bigmhc_dir):
         # BigMHC modules use bare imports (e.g. "from bigmhc import BigMHC")
         import bigmhc as bigmhc_mod
         import mhcenc as mhcenc_mod
-        import dataset as dataset_mod
-        import mhcuid as mhcuid_mod
         import encseq as encseq_mod
-        return bigmhc_mod, mhcenc_mod, dataset_mod, mhcuid_mod, encseq_mod
+        return bigmhc_mod, mhcenc_mod, encseq_mod
     finally:
         if added:
             sys.path.remove(src_dir)
+
+
+class _BigMHCBatch:
+    """Encoded equal-length batch of pMHC pairs and their original row indices."""
+
+    __slots__ = ("row_indices", "mhc", "pep")
+
+    def __init__(self, row_indices, mhc, pep):
+        self.row_indices = row_indices
+        self.mhc = mhc
+        self.pep = pep
+
+    def __len__(self):
+        return len(self.row_indices)
+
+
+class _BigMHCPairDataset(torch.utils.data.Dataset):
+    """Length-grouped inference dataset matching BigMHC's upstream encoding.
+
+    Groups pairs by peptide length (ascending) and splits each length group
+    into contiguous batches of at most ``max_batch_size`` rows without calling
+    upstream ``dataset.Dataset.makebats()`` (which invokes pandas' deprecated
+    ``DataFrame.reset_index(inplace=True, drop=True)`` under pandas 3.1+).
+    """
+
+    def __init__(self, peptides, alleles, mhcenc, encpep, max_batch_size):
+        if max_batch_size < 1:
+            raise ValueError(
+                "max_batch_size must be >= 1, got %r" % (max_batch_size,))
+        self._peptides = [str(pep).upper() for pep in peptides]
+        self._alleles = list(alleles)
+        if len(self._peptides) != len(self._alleles):
+            raise ValueError(
+                "peptides length %d != alleles length %d"
+                % (len(self._peptides), len(self._alleles)))
+        self._mhcenc = mhcenc
+        self._encpep = encpep
+
+        indices_by_len = {}
+        for idx, pep in enumerate(self._peptides):
+            indices_by_len.setdefault(len(pep), []).append(idx)
+
+        self._batches = []
+        for length in sorted(indices_by_len):
+            idxs = indices_by_len[length]
+            for start in range(0, len(idxs), max_batch_size):
+                self._batches.append(idxs[start:start + max_batch_size])
+
+    def __len__(self):
+        return len(self._batches)
+
+    def __getitem__(self, idx):
+        row_indices = self._batches[idx]
+        mhc = torch.stack([self._mhcenc[self._alleles[i]] for i in row_indices])
+        pep = torch.stack([self._encpep(self._peptides[i]) for i in row_indices])
+        return _BigMHCBatch(row_indices=row_indices, mhc=mhc, pep=pep)
 
 
 class BigMHC(NewModelPredictorMixin):
@@ -146,7 +200,7 @@ class BigMHC(NewModelPredictorMixin):
             return
 
         self._modules = _import_bigmhc_modules(self.bigmhc_dir)
-        bigmhc_mod, mhcenc_mod, _, _, _ = self._modules
+        bigmhc_mod, mhcenc_mod, _ = self._modules
 
         # Load MHC pseudo-sequence encoder
         pseudoseqs = os.path.join(self.bigmhc_dir, "data", "pseudoseqs.csv")
@@ -177,33 +231,25 @@ class BigMHC(NewModelPredictorMixin):
 
     def _predict_raw(self, peptides, alleles):
         """Run BigMHC in-process. Returns list of float scores."""
+        if not peptides and not alleles:
+            return []
         self._ensure_loaded()
-        _, _, dataset_mod, mhcuid_mod, _ = self._modules
+        _, _, encseq_mod = self._modules
 
-        # Build DataFrame in the format BigMHC expects
-        df = pd.DataFrame({"mhc": alleles, "pep": peptides})
-        df["pep"] = df["pep"].str.upper()
-        df["tgt"] = None
-        df["len"] = df["pep"].apply(len)
-        df.insert(
-            0, "uid",
-            df["mhc"].apply(mhcuid_mod.mhcuid) + "_" + df["pep"])
-        df = df.set_index("uid", drop=True)
-        df = df.astype({
-            "mhc": "string", "pep": "string",
-            "tgt": "float32", "len": "int8"})
-
-        # Create Dataset and batch
-        data = dataset_mod.Dataset(pmhcs=df, mhcenc=self._mhcenc)
-        data.makebats(self.max_batch_size)
+        data = _BigMHCPairDataset(
+            peptides=peptides,
+            alleles=alleles,
+            mhcenc=self._mhcenc,
+            encpep=encseq_mod.dummy,
+            max_batch_size=self.max_batch_size,
+        )
         loader = torch.utils.data.DataLoader(
-            data, batch_size=None, shuffle=False,
-            num_workers=0)
+            data, batch_size=None, shuffle=False, num_workers=0)
 
-        # Run inference
-        preds_parts = []
+        # Run inference and scatter batch scores back to original row order
+        scores = [0.0] * len(peptides)
         with torch.no_grad():
-            for idx, bat in enumerate(loader):
+            for bat in loader:
                 out_stack = []
                 for model in self._models:
                     dev = next(model.parameters()).device
@@ -212,12 +258,11 @@ class BigMHC(NewModelPredictorMixin):
                         pep=bat.pep.to(dev))
                     out_stack.append(torch.sigmoid(out))
                 ensemble_out = torch.mean(torch.stack(out_stack), dim=0)
-                rawbat = data.getbat(idx=idx, enc=False)
-                rawbat[self._model_name] = ensemble_out.cpu().numpy()
-                preds_parts.append(rawbat)
+                batch_scores = ensemble_out.cpu().reshape(-1).tolist()
+                for row_idx, score in zip(bat.row_indices, batch_scores):
+                    scores[row_idx] = score
 
-        result_df = pd.concat(preds_parts).sort_index()
-        return result_df[self._model_name].tolist()
+        return scores
 
     # ------------------------------------------------------------------
     # Public API
