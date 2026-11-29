@@ -50,13 +50,13 @@ Biotite 2.0 requires Python 3.12 or later. The requirement `biotite>=1.6,<3`
 lets Python 3.11 use the newest compatible stable release (1.6.0 at this
 release); newer Python versions use 2.0. Both expose the same mass and FASTA
 APIs used here. The Python 3.11–3.14 CI matrix validates this boundary.
-The `weirdo`, `pepsickle`, `vaccine-report` and `caphla` extra names remain
-accepted compatibility aliases and add no dependencies. No model download
-or license acceptance happens during installation.
+The `weirdo`, `pepsickle`, `vaccine-report`, `caphla` and `nettcr` extra names
+remain accepted compatibility aliases and add no dependencies. No model
+download or license acceptance happens during installation.
 
 | Retained extra/runtime | Reason |
 |---|---|
-| `nettcr` | Installs TensorFlow 2.21's TFLite interpreter on Python 3.11–3.13 while LiteRT's Python-version dependency marker and Python 3.14 runtime support remain tracked in [#651](https://github.com/openvax/mhctools/issues/651). Licensed model files still require explicit fetching. |
+| `nettcr` | Empty compatibility alias as of 4.14.0 ([#651](https://github.com/openvax/mhctools/issues/651)): NetTCR runs in-process on Python 3.11–3.14 through mhctools's pure-NumPy TFLite evaluator with no TensorFlow or LiteRT dependency. Licensed model files still require explicit fetching. |
 | `mixtcrpred` | Torchvision and Lightning are specific to this separately licensed model runtime; inference uses reviewed checkpoint compatibility handling. |
 | Pepsickle gradient-boosted models | Historical scikit-learn 0.23.2 artifacts require the isolated legacy runtime; the current host neural models install normally. |
 | NetCleave, TULIP and other sidecars | Their pinned framework/artifact environments remain isolated as documented under backend setup. |

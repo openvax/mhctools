@@ -6,7 +6,7 @@ an allele, and they emit `pMHC_TCR_binding`, read with `result.tcr_binding`.
 
 | Predictor | Input | Needs |
 |---|---|---|
-| [NetTCR](#nettcr) | `(peptide, TCR)` pairs | `mhctools fetch nettcr --accept-license` + a TFLite runtime (`pip install mhctools[nettcr]`) |
+| [NetTCR](#nettcr) | `(peptide, TCR)` pairs | `mhctools fetch nettcr --accept-license` (built-in pure-NumPy TFLite runtime) |
 | [Tulip](#tulip) | `(peptide, TCR)` pairs plus the presenting allele | `mhctools fetch tulip` + a TULIP-capable Python (`TULIP_HOME`, `TULIP_PYTHON`) |
 | [MixTCRpred](#mixtcrpred) | TCRs, scored against one fixed pMHC target per model | `pip install "mhctools[mixtcrpred]"` + `mhctools fetch mixtcrpred --accept-license` |
 
@@ -22,17 +22,12 @@ peptide. Unlike the MHC-ligand predictors, its input is a peptide plus a `TCR`
 (the six CDR loops), not an allele, and it emits the `pMHC_TCR_binding` kind.
 
 NetTCR ships its pretrained weights in its git repository as small TFLite
-models. This wrapper runs the pan cross-validation ensemble in-process and does
-not need NetTCR's conda environment.
-
-Install `mhctools[nettcr]` in Python 3.11–3.13. This extra uses the tested
-TensorFlow 2.21 TFLite interpreter. Current LiteRT releases unconditionally
-require a backport declared incompatible with Python 3.11 and newer
-([#651](https://github.com/openvax/mhctools/issues/651)); the upstream marker
-fix is pending. Python 3.14 NetTCR installation awaits a compatible runtime
-wheel, while the core mhctools package continues to support Python 3.14.
-Use a fresh environment when switching from the affected LiteRT extra so
-obsolete runtime/backport installations do not leave conflicting metadata.
+models. This wrapper runs the pan cross-validation ensemble in-process through
+mhctools's built-in pure-NumPy TFLite evaluator — it needs neither NetTCR's
+conda environment nor TensorFlow or LiteRT, and runs natively on Python
+3.11–3.14 ([#651](https://github.com/openvax/mhctools/issues/651)). The
+`mhctools[nettcr]` extra remains an empty compatibility alias so existing
+install commands keep working.
 
 ```python
 from mhctools import NetTCR, TCR

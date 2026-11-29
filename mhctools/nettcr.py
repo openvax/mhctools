@@ -20,11 +20,10 @@ output kind is :attr:`~mhctools.pred.Kind.pMHC_TCR_binding`.
 
 Unlike the DTU ``netMHC*`` tools, NetTCR ships its pretrained weights
 directly in its git repository as small TFLite models (the pan ensemble is
-20 models of ~0.4 MB each). This wrapper runs them **in-process** through a
-TFLite interpreter — it does *not* need NetTCR's conda environment. We only
-require the model snapshot (``mhctools fetch nettcr --accept-license``) and a
-TFLite runtime
-(``ai-edge-litert``, ``tflite-runtime``, or ``tensorflow``).
+20 models of ~0.4 MB each). This wrapper runs them **in-process** through
+mhctools's built-in pure-NumPy TFLite evaluator — it needs neither NetTCR's
+conda environment nor TensorFlow/LiteRT. We only require the model snapshot
+(``mhctools fetch nettcr --accept-license``).
 
 The BLOSUM50 encoding, per-feature padding lengths, and name-based input
 tensor assignment here reproduce ``src/predict.py`` from NetTCR-2.2. Scores are
@@ -33,47 +32,17 @@ the mean over the pan cross-validation ensemble, matching the published usage.
 
 from __future__ import annotations
 
-import contextlib
 import glob
 import os
-import warnings
-import sys
 
 import numpy as np
 import pandas as pd
 
+from ._tflite_numpy import NumpyTFLiteInterpreter
 from .artifacts import resolve_artifact_path
 from .unsupported_residue import UnsupportedResidueError
 from .pred import COLUMNS, Kind, PeptideResult, Prediction
 from .tcr import TCR
-
-
-@contextlib.contextmanager
-def _suppress_native_stderr():
-    """Silence native (C-level) writes to fd 2 for the duration of the block.
-
-    The TFLite runtimes print ``INFO: Created TensorFlow Lite XNNPACK delegate
-    for CPU.`` straight to fd 2 during interpreter setup, bypassing Python's
-    ``logging``. Redirecting fd 2 is process-global, so this wraps only
-    construction / allocation, never the prediction loop; Python exceptions
-    still propagate.
-    """
-    sys.stderr.flush()
-    # Acquire both descriptors inside the try so a failure partway through
-    # (e.g. fd exhaustion at os.open) can't leak the one already taken.
-    saved_fd = None
-    devnull_fd = None
-    try:
-        saved_fd = os.dup(2)
-        devnull_fd = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(devnull_fd, 2)
-        yield
-    finally:
-        if saved_fd is not None:
-            os.dup2(saved_fd, 2)
-            os.close(saved_fd)
-        if devnull_fd is not None:
-            os.close(devnull_fd)
 
 
 # BLOSUM50, restricted to the 20 standard amino acids, in NetTCR's column
@@ -122,50 +91,8 @@ _FEATURE_MAX_LEN = {
 
 
 def _load_interpreter(model_path):
-    """Load a TFLite interpreter from whichever runtime is installed.
-
-    Prefers the lightweight LiteRT/tflite runtimes, falling back to the
-    ``tensorflow.lite`` interpreter. All expose the same interface.
-
-    Construction is wrapped in :func:`_suppress_native_stderr` as well as
-    ``allocate_tensors`` because different runtimes apply (and log) the XNNPACK
-    delegate at different points — ``tensorflow`` does it in
-    ``allocate_tensors`` (verified), while the LiteRT runtimes may do it at
-    construction. The import itself stays outside the suppression so a genuine
-    ImportError still surfaces normally.
-    """
-    try:
-        from ai_edge_litert.interpreter import Interpreter
-    except ImportError:
-        pass
-    else:
-        with _suppress_native_stderr():
-            return Interpreter(model_path=model_path)
-    try:
-        from tflite_runtime.interpreter import Interpreter
-    except ImportError:
-        pass
-    else:
-        with _suppress_native_stderr():
-            return Interpreter(model_path=model_path)
-    try:
-        import tensorflow as tf
-    except ImportError as e:
-        raise ImportError(
-            "NetTCR needs a TFLite runtime. Install `mhctools[nettcr]` "
-            "in a Python 3.11-3.13 environment. The extra uses TensorFlow "
-            "while LiteRT's Python-version dependency marker is awaiting "
-            "an upstream fix.") from e
-    with warnings.catch_warnings(), _suppress_native_stderr():
-        # TensorFlow 2.21 still supplies this tested interpreter, but emits a
-        # migration notice recommending LiteRT, whose current dependency
-        # metadata is incompatible with our supported Python versions (#651).
-        # Only that notice is filtered; model errors and other warnings stay
-        # visible. The extra bounds the supported interpreter release series.
-        warnings.filterwarnings(
-            "ignore", message=r"\s*Warning: tf\.lite\.Interpreter is deprecated",
-            category=UserWarning)
-        return tf.lite.Interpreter(model_path=model_path)
+    """Load a NetTCR TFLite model using the built-in pure-NumPy evaluator."""
+    return NumpyTFLiteInterpreter(model_path=model_path)
 
 
 def _encode_feature(sequences, feature):
@@ -225,9 +152,8 @@ class NetTCR(object):
     NetTCR-2.2 is distributed under an academic software license; this
     wrapper only *runs* an upstream installation and vendors none of it.
 
-    The cached ensemble interpreters are stateful, so a single ``NetTCR``
-    instance is not safe to call from multiple threads concurrently; use one
-    instance per thread.
+    Inference uses mhctools's pure-NumPy TFLite evaluator with stateless
+    forward passes, so no TensorFlow or LiteRT dependency is required.
     """
 
     @classmethod
@@ -251,11 +177,8 @@ class NetTCR(object):
         if not self._model_paths:
             raise FileNotFoundError(
                 "No NetTCR *.tflite models found in %s" % self.checkpoint_dir)
-        # Lazy-loaded ensemble of interpreters, and the batch size the
-        # interpreters are currently allocated for (so repeated same-size
-        # calls skip re-resizing/re-allocating tensors).
+        # Lazy-loaded ensemble of pure-NumPy TFLite interpreters.
         self._interpreters = None
-        self._allocated_n = None
 
     def __str__(self):
         loaded = "loaded" if self._interpreters is not None else "not loaded"
@@ -309,24 +232,11 @@ class NetTCR(object):
             encoded[key] = _encode_feature(
                 [t.cdr_dict()[key] for t in tcrs], key)
 
-        # Resize + allocate only when the batch size changed since last call.
-        reallocate = self._allocated_n != n
-
         total = np.zeros(n, dtype=np.float64)
         for interpreter in self._interpreters:
             inputs = interpreter.get_input_details()
             output = interpreter.get_output_details()[0]
-            if reallocate:
-                for det in inputs:
-                    interpreter.resize_tensor_input(
-                        det["index"], [n, det["shape"][1], det["shape"][2]])
-                interpreter.resize_tensor_input(
-                    output["index"], [n, output["shape"][1]])
-                # allocate_tensors() is where the TFLite runtime prints its
-                # one-time "Created ... XNNPACK delegate for CPU." INFO line to
-                # native stderr; keep that out of callers' output.
-                with _suppress_native_stderr():
-                    interpreter.allocate_tensors()
+            feed = {}
             for det in inputs:
                 # NetTCR names inputs "serving_default_<feature>:0"; match by
                 # the trailing feature token rather than by tensor order.
@@ -338,10 +248,9 @@ class NetTCR(object):
                         "NetTCR model has an unexpected input tensor %r "
                         "(parsed feature %r); expected one of %s"
                         % (det["name"], key, sorted(encoded)))
-                interpreter.set_tensor(det["index"], tensor)
-            interpreter.invoke()
-            total += interpreter.get_tensor(output["index"]).reshape(n)
-        self._allocated_n = n
+                feed[det["index"]] = tensor
+            out = interpreter.run(feed)[output["index"]]
+            total += out.reshape(n)
         return (total / len(self._interpreters)).astype(np.float32)
 
     # ------------------------------------------------------------------

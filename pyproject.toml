@@ -44,17 +44,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Compatibility install names: these dependencies now come with mhctools.
+# Compatibility install names: these dependencies now come with mhctools
+# (or, for nettcr, run via mhctools's built-in pure-NumPy TFLite evaluator).
 weirdo = []
 pepsickle = []
 vaccine-report = []
 caphla = []
-nettcr = [
-  # LiteRT currently unconditionally requires a Python<3.11 backport (#651).
-  # Use the supported TensorFlow interpreter on Python 3.11-3.13 until its
-  # upstream dependency marker is released. Keep the tested interpreter API.
-  "tensorflow>=2.21,<2.22",
-]
+nettcr = []
 mixtcrpred = [
   # Runtime for the separately licensed upstream checkout. MixTCRpred's
   # checkpoints were created with Lightning 1.6 but are exercised in CI on a

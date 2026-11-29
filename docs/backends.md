@@ -29,12 +29,12 @@ Prerequisites:
 - Python 3.11, git, Perl, and MAFFT, on macOS or Linux x86-64.
 - Rosetta on Apple Silicon, for the official macOS MixMHC2pred binary.
 - g++ on Linux, to build PRIME's supplied C++ source.
-- The `nettcr` extra in Python 3.11–3.13, because NetTCR runs in the main
-  interpreter using TensorFlow 2.21's TFLite runtime while LiteRT's upstream
-  Python-version marker is pending ([#651](https://github.com/openvax/mhctools/issues/651)).
-  The `keras` group below still keeps legacy TensorFlow 2.17 + `tf-keras` in a
-  separate environment for DeepImmuno, TLimmuno2, and NetCleave. (`caphla` is
-  now an empty compatibility extra because PyTorch is a core dependency.)
+- No extra Python dependency for NetTCR: NetTCR runs in-process on Python
+  3.11–3.14 through mhctools's built-in pure-NumPy TFLite evaluator
+  ([#651](https://github.com/openvax/mhctools/issues/651)). Both `caphla` and
+  `nettcr` remain empty compatibility extras. The `keras` group below still
+  keeps legacy TensorFlow 2.17 + `tf-keras` in a separate environment for
+  DeepImmuno, TLimmuno2, and NetCleave.
 
 On Linux you can install a CPU-only torch wheel first from
 `https://download.pytorch.org/whl/cpu`.
@@ -154,24 +154,18 @@ misconfiguration to fix, not a backend to step over.
 ## NetTCR TFLite runtime
 
 [NetTCR](predictors/tcr.md#nettcr)'s bundled inference models run in-process
-through a TFLite interpreter:
+through mhctools's built-in pure-NumPy TFLite evaluator — no TensorFlow,
+LiteRT, or `tflite-runtime` package is required:
 
 ```sh
-python -m pip install -e '.[dev,nettcr]'
 python scripts/setup_test_backends.py nettcr --accept-license
 source env/test-backends/activate.sh
 ```
 
 The setup group fetches the pinned pan-model weights and sets `NETTCR_DIR`.
-On Python 3.11–3.13, the `nettcr` extra installs `tensorflow>=2.21,<2.22` and
-filters only its known `tf.lite.Interpreter` migration notice. Current
-`ai-edge-litert` releases unconditionally require `backports.strenum`
-(`Requires-Python: <3.11`), which fails dependency checks on supported Python
-versions ([#651](https://github.com/openvax/mhctools/issues/651)). If a
-compatible `ai-edge-litert` or `tflite-runtime` interpreter is installed
-separately, the adapter still prefers it automatically. Python 3.14 NetTCR
-installation awaits a compatible upstream runtime wheel, while the core
-mhctools package continues to support Python 3.11–3.14.
+Inference runs natively on Python 3.11–3.14 without external TFLite wheels
+([#651](https://github.com/openvax/mhctools/issues/651)); `mhctools[nettcr]`
+is kept as an empty compatibility extra.
 
 ## DeepImmuno, TLimmuno2, and NetCleave (isolated TensorFlow)
 

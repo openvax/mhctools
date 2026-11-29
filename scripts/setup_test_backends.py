@@ -153,8 +153,8 @@ def cleavenet(root, python, config):
 
 
 def nettcr(root, python, config):
-    # NetTCR runs in-process. Install mhctools[nettcr] in the caller's env;
-    # its supported interpreter is supplied by that extra.
+    # NetTCR runs in-process via mhctools's built-in pure-NumPy TFLite evaluator;
+    # only the licensed model weights need fetching.
     config["NETTCR_DIR"] = fetch("nettcr", "--accept-license")
 
 

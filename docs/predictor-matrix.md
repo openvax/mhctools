@@ -333,7 +333,7 @@ See the [tcr specificity guide](predictors/tcr.md) for examples and model notes.
 - CLI names: (none)
 - Prediction kinds: `pMHC_TCR_binding`
 - Default scanning lengths: (n/a)
-- Installation: `mhctools fetch nettcr --accept-license` + `mhctools[nettcr]`
+- Installation: `mhctools fetch nettcr --accept-license` (built-in NumPy TFLite runtime)
 - License: academic
 
 ### Tulip
