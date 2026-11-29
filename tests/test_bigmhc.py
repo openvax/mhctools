@@ -15,7 +15,6 @@ import warnings
 
 import pytest
 
-import mhctools.bigmhc as bigmhc_module
 from mhctools.bigmhc import BigMHC
 from mhctools.pred import Kind, PeptideResult, COLUMNS
 
@@ -322,17 +321,16 @@ def test_predict_single_string(el_predictor):
 
 @pytest.mark.requires_external_tool
 @requires_bigmhc
-def test_predict_el_emits_no_mhctools_warnings(el_predictor):
-    """Adapter code in mhctools/bigmhc.py emits zero warnings on pandas 3.1+ (#615)."""
-    adapter_file = os.path.realpath(bigmhc_module.__file__)
+def test_predict_el_and_im_emit_zero_warnings(el_predictor, im_predictor):
+    """BigMHC EL and IM inference emit zero warnings on pandas 3.1+ (#615)."""
+    mixed_peptides = ["SIINFEKL", "GILGFVFTL", "YLQPRTFLLK"]
     with warnings.catch_warnings(record=True) as captured:
         warnings.simplefilter("always")
-        results = el_predictor.predict(PEPTIDES)
-    assert len(results) == len(PEPTIDES)
-    adapter_warnings = [
-        w for w in captured
-        if os.path.realpath(w.filename) == adapter_file
-    ]
-    assert adapter_warnings == [], [
-        f"{w.category.__name__}: {w.message}" for w in adapter_warnings
+        el_results = el_predictor.predict(mixed_peptides)
+        im_results = im_predictor.predict(mixed_peptides)
+    assert len(el_results) == len(mixed_peptides)
+    assert len(im_results) == len(mixed_peptides)
+    assert captured == [], [
+        f"{w.category.__name__} ({w.filename}:{w.lineno}): {w.message}"
+        for w in captured
     ]
