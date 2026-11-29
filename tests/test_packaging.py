@@ -83,8 +83,8 @@ def test_no_unreferenced_requirements_file():
     assert not (REPO_ROOT / "requirements.txt").exists()
 
 
-def test_nettcr_extra_avoids_incompatible_litert_and_pins_supported_runtime(pyproject):
-    """Pin the #651 optional-dependency contract until upstream LiteRT fixes its marker."""
+def test_nettcr_extra_requires_no_tflite_or_tensorflow_runtime(pyproject):
+    """NetTCR runs natively in pure NumPy across Python 3.11-3.14 (#651)."""
     core_deps = {
         _distribution_name(req).lower()
         for req in pyproject["project"]["dependencies"]
@@ -94,10 +94,7 @@ def test_nettcr_extra_avoids_incompatible_litert_and_pins_supported_runtime(pypr
     assert "tflite-runtime" not in core_deps
 
     nettcr_reqs = pyproject["project"]["optional-dependencies"]["nettcr"]
-    nettcr_names = [_distribution_name(req).lower() for req in nettcr_reqs]
-    assert "ai-edge-litert" not in nettcr_names, (
-        "ai-edge-litert unconditionally requires Python<3.11 backports.strenum (#651)")
-    assert nettcr_reqs == ["tensorflow>=2.21,<2.22"]
+    assert nettcr_reqs == []
 
     assert pyproject["project"]["requires-python"] == ">=3.11"
     classifiers = set(pyproject["project"]["classifiers"])

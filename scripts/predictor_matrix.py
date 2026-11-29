@@ -252,7 +252,7 @@ ROWS = [
          kinds=["pMHC_TCR_binding"], mhc_class="I",
          inputs="(peptide, TCR) pairs", lengths="(n/a)",
          artifact="nettcr",
-         install="`mhctools fetch nettcr --accept-license` + `mhctools[nettcr]`",
+         install="`mhctools fetch nettcr --accept-license` (built-in NumPy TFLite runtime)",
          license="academic", page="predictors/tcr.md#nettcr"),
     dict(family="tcr", name="Tulip",
          classes=["Tulip"], cli=[],
