@@ -10,13 +10,29 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Synthetic random MHC binding predictor for testing and pipeline prototyping."""
+
 import random
 
 from .base_predictor import BasePredictor
 from .binding_prediction import BindingPrediction
 from .binding_prediction_collection import BindingPredictionCollection
 
+
 class RandomBindingPredictor(BasePredictor):
+    """Dummy binding predictor that generates random scores, affinities, and ranks.
+
+    Useful for unit testing and exercising downstream pipelines without
+    installing an external predictor binary or model weights.
+
+    Parameters
+    ----------
+    alleles : iterable of str, optional
+        MHC alleles to emit predictions for. Defaults to ``["HLA-A*02:01"]``.
+    default_peptide_lengths : iterable of int, optional
+        Default peptide lengths for protein scanning. Defaults to ``[9]``.
+    """
+
     def __init__(
             self,
             alleles=None,

@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Auto-detecting wrapper for NetMHCpan 2.8, 3.0, and 4.x executables."""
+
 import logging
 import os
 import re
@@ -50,8 +52,8 @@ def NetMHCpan(
         alleles=None,
         program_name="netMHCpan",
         process_limit=-1,
-        default_peptide_lengths=[9],
-        extra_flags=[],
+        default_peptide_lengths=(9,),
+        extra_flags=(),
         max_peptides_per_file=10 ** 4,
         max_alleles_per_command="auto"):
     """

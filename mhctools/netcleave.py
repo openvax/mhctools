@@ -68,7 +68,7 @@ NETCLEAVE_TIMEOUT_SECONDS = 600
 _C_FLANK_REQUIRED = 3
 
 
-class NetCleave(object):
+class NetCleave:
     """Wrapper for NetCleave C-terminal cleavage predictions.
 
     Parameters

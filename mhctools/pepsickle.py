@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Wrapper for the Pepsickle proteasomal cleavage predictor."""
+
 import hashlib
 import importlib.metadata
 import json

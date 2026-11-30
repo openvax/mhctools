@@ -108,7 +108,7 @@ class MixMHC2pred(BasePredictor):
     def __init__(
             self,
             alleles,
-            default_peptide_lengths=[15],
+            default_peptide_lengths=(15,),
             program_name=None):
         if isinstance(alleles, str):
             alleles = alleles.split(",")

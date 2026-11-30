@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Abstract base class and shared peptide-scanning helpers for MHC predictors."""
+
 from __future__ import annotations
 
 import logging
@@ -111,7 +113,7 @@ def _peptide_contexts(
     return contexts
 
 
-class BasePredictor(object):
+class BasePredictor:
     """
     Base class for all MHC binding predictors.
     """

@@ -10,16 +10,33 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Wrapper for the NetMHCcons consensus class I binding predictor."""
+
 from .base_commandline_predictor import BaseCommandlinePredictor
 from .parsing import parse_netmhccons_stdout
 
+
 class NetMHCcons(BaseCommandlinePredictor):
+    """Wrapper for the NetMHCcons command-line class I binding predictor.
+
+    Parameters
+    ----------
+    alleles : iterable of str, optional
+        MHC class I alleles to predict for.
+    program_name : str, optional
+        NetMHCcons executable name or path.
+    process_limit : int, optional
+        Maximum number of concurrent NetMHCcons processes (``0`` for unlimited).
+    default_peptide_lengths : iterable of int, optional
+        Default peptide lengths used when scanning protein sequences.
+    """
+
     def __init__(
             self,
             alleles=None,
             program_name="netMHCcons",
             process_limit=0,
-            default_peptide_lengths=[9]):
+            default_peptide_lengths=(9,)):
         BaseCommandlinePredictor.__init__(
             self,
             program_name=program_name,

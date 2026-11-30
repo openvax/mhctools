@@ -74,7 +74,7 @@ class PRIME(BasePredictor):
     def __init__(
             self,
             alleles,
-            default_peptide_lengths=[9],
+            default_peptide_lengths=(9,),
             program_name=None,
             mixmhcpred_path=None,
             timeout=300,

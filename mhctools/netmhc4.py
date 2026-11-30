@@ -10,17 +10,34 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Wrapper for the NetMHC 4.0 command-line class I binding predictor."""
+
 from .allele_formats import format_allele, netmhc4_allele_name
 from .base_commandline_predictor import BaseCommandlinePredictor
 from .parsing import parse_netmhc4_stdout
 
+
 class NetMHC4(BaseCommandlinePredictor):
+    """Wrapper for NetMHC 4.0 (default executable ``netMHC-4.0``).
+
+    Parameters
+    ----------
+    alleles : iterable of str, optional
+        MHC class I alleles to predict for.
+    program_name : str, optional
+        NetMHC 4.0 executable name or path.
+    process_limit : int, optional
+        Maximum number of concurrent NetMHC processes (``0`` for unlimited).
+    default_peptide_lengths : iterable of int, optional
+        Default peptide lengths used when scanning protein sequences.
+    """
+
     def __init__(
             self,
             alleles=None,
             program_name="netMHC-4.0",
             process_limit=0,
-            default_peptide_lengths=[9]):
+            default_peptide_lengths=(9,)):
         BaseCommandlinePredictor.__init__(
             self,
             program_name=program_name,

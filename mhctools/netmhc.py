@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Auto-detecting wrapper for NetMHC 3.x and 4.0 executables."""
+
 from subprocess import check_output
 import os
 
@@ -17,7 +19,7 @@ from .netmhc3 import NetMHC3
 from .netmhc4 import NetMHC4
 
 def NetMHC(alleles=None,
-           default_peptide_lengths=[9],
+           default_peptide_lengths=(9,),
            program_name="netMHC"):
     """
     This function wraps NetMHC3 and NetMHC4 to automatically detect which class

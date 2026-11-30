@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Helpers for writing temporary peptide input files for external predictors."""
+
 import tempfile
 
 def make_writable_tempfile(prefix_number, prefix_name, suffix):

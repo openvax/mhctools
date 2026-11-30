@@ -30,22 +30,22 @@ class NetMHCpan4Base(BaseCommandlinePredictor):
 
     Parameters
     ----------
-    alleles : list of str
+    alleles : iterable of str, optional
         Alleles to predict for.
-    default_peptide_lengths : list of int
+    default_peptide_lengths : iterable of int, optional
         Peptide lengths used when a call does not specify them.
-    program_name : str
+    program_name : str, optional
         NetMHCpan executable to run, e.g. ``"netMHCpan-4.1"``.
-    process_limit : int
+    process_limit : int, optional
         Maximum number of NetMHCpan processes to run at once.
-    mode : {"binding_affinity", "elution_score"}
+    mode : {"binding_affinity", "elution_score"}, optional
         ``"binding_affinity"`` adds ``-BA`` and reports affinities;
         ``"elution_score"`` reports presentation scores only.
-    extra_flags : list of str
+    extra_flags : iterable of str, optional
         Extra command-line flags passed through to NetMHCpan.
-    max_peptides_per_file : int
+    max_peptides_per_file : int, optional
         Maximum peptides written to one input file.
-    max_alleles_per_command : int
+    max_alleles_per_command : int or "auto", optional
         Maximum alleles passed to one NetMHCpan command.
 
     Raises
@@ -59,14 +59,14 @@ class NetMHCpan4Base(BaseCommandlinePredictor):
 
     def __init__(
             self,
-            alleles,
-            default_peptide_lengths,
-            program_name,
-            process_limit,
-            mode,
-            extra_flags,
-            max_peptides_per_file,
-            max_alleles_per_command):
+            alleles=None,
+            default_peptide_lengths=(9,),
+            program_name=None,
+            process_limit=-1,
+            mode="binding_affinity",
+            extra_flags=(),
+            max_peptides_per_file=10 ** 4,
+            max_alleles_per_command="auto"):
         if mode == "binding_affinity":
             # The -BA flag is required to predict binding affinity
             flags = ["-BA"]
@@ -87,7 +87,7 @@ class NetMHCpan4Base(BaseCommandlinePredictor):
             input_file_flag="-f",
             length_flag="-l",
             allele_flag="-a",
-            extra_flags=flags + extra_flags,
+            extra_flags=flags + list(extra_flags or ()),
             max_peptides_per_file=max_peptides_per_file,
             max_alleles_per_command=max_alleles_per_command,
             process_limit=process_limit)

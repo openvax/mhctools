@@ -523,6 +523,30 @@ def test_fetch_cli_passes_mixtcrpred_model_selection(monkeypatch):
     assert calls[0][1]["accept_license"] is True
 
 
+def test_fetch_cli_emits_mixtcrpred_progress_logs_to_stderr(monkeypatch, capsys):
+    import logging
+
+    status = ArtifactStatus(
+        name="mixtcrpred", status="ready", manager="mhctools",
+        version="v1", path="/models", fetchable=True, detail="example")
+    mixtcrpred_logger = logging.getLogger("mhctools.mixtcrpred")
+    package_logger = logging.getLogger("mhctools")
+    handlers_before = list(package_logger.handlers)
+
+    def fake_fetch(name, **kwargs):
+        mixtcrpred_logger.info("Downloading %s from Zenodo", "A0201_GILGFVFTL")
+        mixtcrpred_logger.warning("MixTCRpred attempt 1/3 failed; retrying")
+        return status
+
+    monkeypatch.setattr(artifacts, "fetch", fake_fetch)
+    main(["fetch", "mixtcrpred", "--json", "--accept-license"])
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["name"] == "mixtcrpred"
+    assert "Downloading A0201_GILGFVFTL from Zenodo" in captured.err
+    assert "MixTCRpred attempt 1/3 failed; retrying" in captured.err
+    assert list(package_logger.handlers) == handlers_before
+
+
 def test_fetch_mhcflurry_is_a_no_op_when_the_models_are_present(monkeypatch):
     """The native tier has to honour "ready is success" like the others.
 

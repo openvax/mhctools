@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Wrappers and version auto-detector for NetMHCIIpan class II predictors."""
+
 from functools import partial
 import logging
 import os
@@ -25,16 +27,37 @@ logger = logging.getLogger(__name__)
 
 
 class NetMHCIIpanBase(BaseCommandlinePredictor):
+    """Shared base class for NetMHCIIpan 3.x and 4.x class II predictors.
+
+    Handles class II allele formatting and common NetMHCIIpan command-line
+    flag configuration.
+
+    Parameters
+    ----------
+    alleles : iterable of str
+        MHC class II alleles or alpha/beta pairs to predict for.
+    parse_output_fn : callable
+        Parser converting NetMHCIIpan stdout into predictions.
+    default_peptide_lengths : iterable of int, optional
+        Default peptide lengths used when scanning protein sequences.
+    program_name : str, optional
+        NetMHCIIpan executable name or path.
+    process_limit : int, optional
+        Maximum number of concurrent NetMHCIIpan processes.
+    extra_flags : iterable of str, optional
+        Additional command-line flags forwarded to NetMHCIIpan.
+    """
+
     mhc_class = "II"
 
     def __init__(
             self,
             alleles,
             parse_output_fn,
-            default_peptide_lengths=[15, 16, 17, 18, 19, 20],
+            default_peptide_lengths=(15, 16, 17, 18, 19, 20),
             program_name="netMHCIIpan",
             process_limit=-1,
-            extra_flags=[]):
+            extra_flags=()):
         BaseCommandlinePredictor.__init__(
             self,
             program_name=program_name,
@@ -73,10 +96,10 @@ class NetMHCIIpan3(NetMHCIIpanBase):
     def __init__(
             self,
             alleles=None,
-            default_peptide_lengths=[15, 16, 17, 18, 19, 20],
+            default_peptide_lengths=(15, 16, 17, 18, 19, 20),
             program_name="netMHCIIpan-3.0",
             process_limit=-1,
-            extra_flags=[]):
+            extra_flags=()):
         NetMHCIIpanBase.__init__(
             self,
             alleles=alleles,
@@ -94,11 +117,11 @@ class NetMHCIIpan4(NetMHCIIpanBase):
     def __init__(
             self,
             alleles=None,
-            default_peptide_lengths=[15, 16, 17, 18, 19, 20],
+            default_peptide_lengths=(15, 16, 17, 18, 19, 20),
             program_name="netMHCIIpan-4.0",
             process_limit=-1,
             mode="elution_score",
-            extra_flags=[]):
+            extra_flags=()):
 
         if mode not in ['binding_affinity', 'elution_score']:
             raise ValueError("Unsupported mode", mode)
@@ -114,7 +137,7 @@ class NetMHCIIpan4(NetMHCIIpanBase):
             process_limit=process_limit,
             parse_output_fn=partial(parse_netmhciipan4_stdout, mode=mode),
             default_peptide_lengths=default_peptide_lengths,
-            extra_flags=['-BA'] + extra_flags)
+            extra_flags=['-BA'] + list(extra_flags or ()))
 
     def _default_pred_kind(self):
         if self.mode == "binding_affinity":
@@ -129,10 +152,10 @@ class NetMHCIIpan4_EL(NetMHCIIpan4):
     def __init__(
             self,
             alleles=None,
-            default_peptide_lengths=[15, 16, 17, 18, 19, 20],
+            default_peptide_lengths=(15, 16, 17, 18, 19, 20),
             program_name="netMHCIIpan-4.0",
             process_limit=-1,
-            extra_flags=[]):
+            extra_flags=()):
         NetMHCIIpan4.__init__(
             self,
             alleles=alleles,
@@ -150,10 +173,10 @@ class NetMHCIIpan4_BA(NetMHCIIpan4):
     def __init__(
             self,
             alleles=None,
-            default_peptide_lengths=[15, 16, 17, 18, 19, 20],
+            default_peptide_lengths=(15, 16, 17, 18, 19, 20),
             program_name="netMHCIIpan-4.0",
             process_limit=-1,
-            extra_flags=[]):
+            extra_flags=()):
         NetMHCIIpan4.__init__(
             self,
             alleles=alleles,
@@ -168,8 +191,8 @@ def NetMHCIIpan(
         alleles=None,
         process_limit=-1,
         program_name="netMHCIIpan",
-        default_peptide_lengths=[15, 16, 17, 18, 19, 20],
-        extra_flags=[]):
+        default_peptide_lengths=(15, 16, 17, 18, 19, 20),
+        extra_flags=()):
     """
     This function wraps NetMHCIIpan4 and NetMHCIIpan3 to automatically detect which class to use.
     """
@@ -204,11 +227,11 @@ class NetMHCIIpan43(NetMHCIIpanBase):
     def __init__(
             self,
             alleles=None,
-            default_peptide_lengths=[15, 16, 17, 18, 19, 20],
+            default_peptide_lengths=(15, 16, 17, 18, 19, 20),
             program_name="netMHCIIpan-4.3",
             process_limit=-1,
             mode="elution_score",
-            extra_flags=[]):
+            extra_flags=()):
 
         if mode not in ['binding_affinity', 'elution_score']:
             raise ValueError("Unsupported mode", mode)
@@ -224,7 +247,7 @@ class NetMHCIIpan43(NetMHCIIpanBase):
             process_limit=process_limit,
             parse_output_fn=partial(parse_netmhciipan43_stdout, mode=mode),
             default_peptide_lengths=default_peptide_lengths,
-            extra_flags=['-BA'] + extra_flags)
+            extra_flags=['-BA'] + list(extra_flags or ()))
 
     def _default_pred_kind(self):
         if self.mode == "binding_affinity":
@@ -238,10 +261,10 @@ class NetMHCIIpan43_EL(NetMHCIIpan43):
     def __init__(
             self,
             alleles=None,
-            default_peptide_lengths=[15, 16, 17, 18, 19, 20],
+            default_peptide_lengths=(15, 16, 17, 18, 19, 20),
             program_name="netMHCIIpan-4.3",
             process_limit=-1,
-            extra_flags=[]):
+            extra_flags=()):
         NetMHCIIpan43.__init__(
             self,
             alleles=alleles,
@@ -259,10 +282,10 @@ class NetMHCIIpan43_BA(NetMHCIIpan43):
     def __init__(
             self,
             alleles=None,
-            default_peptide_lengths=[15, 16, 17, 18, 19, 20],
+            default_peptide_lengths=(15, 16, 17, 18, 19, 20),
             program_name="netMHCIIpan-4.3",
             process_limit=-1,
-            extra_flags=[]):
+            extra_flags=()):
         NetMHCIIpan43.__init__(
             self,
             alleles=alleles,

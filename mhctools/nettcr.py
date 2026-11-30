@@ -129,7 +129,7 @@ def _encode_feature(sequences, feature):
     return arr
 
 
-class NetTCR(object):
+class NetTCR:
     """Wrapper for NetTCR-2.2 pMHC:TCR binding predictions.
 
     Runs NetTCR-2.2's pan cross-validation ensemble in-process via a TFLite

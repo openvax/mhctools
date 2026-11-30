@@ -70,7 +70,7 @@ _ENV_HINT = (
     "point TULIP_PYTHON at its interpreter; see scripts/setup_tulip_env.sh")
 
 
-class Tulip(object):
+class Tulip:
     """Wrapper for TULIP-TCR pMHC:TCR binding predictions.
 
     Parameters

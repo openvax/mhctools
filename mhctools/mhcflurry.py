@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Wrappers for MHCflurry class I presentation and binding affinity predictors."""
+
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
@@ -365,7 +367,7 @@ class MHCflurry(BasePredictor):
     def __init__(
             self,
             alleles,
-            default_peptide_lengths=[9],
+            default_peptide_lengths=(9,),
             predictor=None,
             models_path=None,
             include_affinity_percentile_ranks=True,
@@ -754,7 +756,7 @@ class MHCflurry_Affinity(BasePredictor):
     def __init__(
             self,
             alleles,
-            default_peptide_lengths=[9],
+            default_peptide_lengths=(9,),
             predictor=None,
             models_path=None,
             include_affinity_percentile_ranks=True,

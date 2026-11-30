@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Unified prediction data types (``Kind``, ``Prediction``, ``PeptideResult``) and metadata."""
+
 from __future__ import annotations
 
 import math

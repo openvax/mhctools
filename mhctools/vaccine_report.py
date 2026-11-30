@@ -332,6 +332,18 @@ class VaccineReportInput:
 
 @dataclass(frozen=True)
 class RoutePolicy:
+    """Declared display relevance and rationale for a processing route context.
+
+    Attributes
+    ----------
+    context : str
+        Biological processing compartment or route identifier.
+    relevance : str
+        Relevance tier (e.g. ``"primary"``, ``"conditional"``, or ``"not_applicable"``).
+    rationale : str
+        Human-readable explanation for the assigned relevance tier.
+    """
+
     context: str
     relevance: str
     rationale: str

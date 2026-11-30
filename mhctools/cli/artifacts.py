@@ -14,13 +14,40 @@
 
 """CLI commands for discovering and fetching predictor artifacts."""
 
-from .help import HelpArgumentParser as ArgumentParser
+import contextlib
 import json
+import logging
 import string
 import sys
 
 from .errors import CLI_ERROR_TYPES, cli_error_message
 from .formatting import format_table
+from .help import HelpArgumentParser as ArgumentParser
+
+
+@contextlib.contextmanager
+def _configure_fetch_logging():
+    """Emit INFO/WARNING progress from mhctools fetchers to stderr when unconfigured."""
+    logger = logging.getLogger("mhctools")
+    has_real_handler = any(
+        not isinstance(handler, logging.NullHandler)
+        for handler in logger.handlers
+    )
+    if has_real_handler:
+        yield
+        return
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    previous_level = logger.level
+    logger.addHandler(handler)
+    if logger.level == logging.NOTSET or logger.level > logging.INFO:
+        logger.setLevel(logging.INFO)
+    try:
+        yield
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
 
 
 def _print_table(statuses):
@@ -89,6 +116,67 @@ def make_ls_parser():
     return parser
 
 
+def print_model_catalog(
+        mixtcrpred_path=None,
+        data_dir=None,
+        downloaded=False,
+        high_confidence=False,
+        json_output=False,
+        non_specific=False):
+    """Print the MixTCRpred model catalog for ``mhctools ls mixtcrpred --models``."""
+    from ..mixtcrpred import model_catalog, non_specific_model_catalog
+
+    if non_specific:
+        models = non_specific_model_catalog(mixtcrpred_path, data_dir=data_dir)
+    else:
+        models = model_catalog(mixtcrpred_path, data_dir=data_dir)
+    if downloaded:
+        models = tuple(model for model in models if model.status == "ready")
+    if high_confidence:
+        models = tuple(model for model in models if model.high_confidence)
+    if json_output:
+        print(json.dumps([model.to_dict() for model in models], indent=2))
+        return
+    if non_specific:
+        headers = (
+            "MODEL", "PEPTIDE", "MHC_TARGET", "TARGET_KIND", "UPSTREAM_MHC",
+            "CLASS", "SPECIES", "TRAINING", "AUC", "CONFIDENCE", "STATUS",
+            "MANAGER", "PATH")
+        rows = [(
+            model.name,
+            model.peptide,
+            model.mhc_target,
+            model.mhc_target_kind,
+            model.upstream_mhc,
+            model.mhc_class,
+            model.host_species,
+            str(model.training_tcrs),
+            "%.3f" % model.auc_5fold,
+            "high" if model.high_confidence else "low",
+            model.status,
+            model.manager,
+            model.path,
+        ) for model in models]
+    else:
+        headers = (
+            "MODEL", "PEPTIDE", "MHC", "CLASS", "SPECIES", "TRAINING",
+            "AUC", "CONFIDENCE", "STATUS", "MANAGER", "PATH")
+        rows = [(
+            model.name,
+            model.peptide,
+            model.allele,
+            model.mhc_class,
+            model.host_species,
+            str(model.training_tcrs),
+            "%.3f" % model.auc_5fold,
+            "high" if model.high_confidence else "low",
+            model.status,
+            model.manager,
+            model.path,
+        ) for model in models]
+    print(format_table(headers, rows, stream=sys.stdout))
+
+
 def ls_main(args_list=None):
     """Run ``mhctools ls``."""
     parser = make_ls_parser()
@@ -98,7 +186,6 @@ def ls_main(args_list=None):
     if args.models:
         if args.name != ["mixtcrpred"]:
             parser.error("--models requires exactly: mhctools ls mixtcrpred")
-        from ..mixtcrpred import print_model_catalog
         try:
             return print_model_catalog(
                 data_dir=args.data_dir,
@@ -182,7 +269,8 @@ def fetch_main(args_list=None):
         )
         if args.allow_non_specific:
             fetch_kwargs["include_non_specific"] = True
-        status = fetch(args.name, **fetch_kwargs)
+        with _configure_fetch_logging():
+            status = fetch(args.name, **fetch_kwargs)
     except CLI_ERROR_TYPES as error:
         # Every expected failure exits 2 with one error: line. Catching only
         # RuntimeError/ValueError let an OSError from the data directory, or

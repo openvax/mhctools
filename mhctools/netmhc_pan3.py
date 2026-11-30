@@ -11,17 +11,40 @@
 # limitations under the License.
 
 
+"""Wrapper for the NetMHCpan 3.0 command-line class I binding predictor."""
+
 from .base_commandline_predictor import BaseCommandlinePredictor
 from .parsing import parse_netmhcpan3_stdout, parse_netmhcpan_to_preds
 
+
 class NetMHCpan3(BaseCommandlinePredictor):
+    """Wrapper for NetMHCpan 3.0 (default executable ``netMHCpan-3.0``).
+
+    Parameters
+    ----------
+    alleles : iterable of str, optional
+        MHC class I alleles to predict for.
+    default_peptide_lengths : iterable of int, optional
+        Default peptide lengths used when scanning protein sequences.
+    program_name : str, optional
+        NetMHCpan 3.0 executable name or path.
+    process_limit : int, optional
+        Maximum number of concurrent NetMHCpan processes.
+    extra_flags : iterable of str, optional
+        Additional command-line flags forwarded to NetMHCpan.
+    max_peptides_per_file : int, optional
+        Maximum peptides written per temporary input file.
+    max_alleles_per_command : int or "auto", optional
+        Maximum alleles passed per NetMHCpan invocation.
+    """
+
     def __init__(
             self,
             alleles=None,
-            default_peptide_lengths=[9],
+            default_peptide_lengths=(9,),
             program_name="netMHCpan-3.0",
             process_limit=-1,
-            extra_flags=[],
+            extra_flags=(),
             max_peptides_per_file=10 ** 4,
             max_alleles_per_command="auto"):
         BaseCommandlinePredictor.__init__(

@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Multi-sample prediction runner across per-sample MHC allele sets."""
+
 import pandas as pd
 
 from .pred import COLUMNS
