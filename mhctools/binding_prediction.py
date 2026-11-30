@@ -10,12 +10,22 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Legacy peptide-MHC binding prediction record type."""
+
 import numpy as np
 from serializable import Serializable
 
 from .pred import Prediction, Kind
 
+
 class BindingPrediction(Serializable):
+    """Legacy prediction record for a single peptide-MHC binding result.
+
+    Stores binding score, predicted IC50 affinity, percentile rank, and
+    source sequence coordinates. Use :meth:`to_pred` to convert to the
+    unified :class:`~mhctools.pred.Prediction` representation.
+    """
+
     def __init__(
             self,
             peptide,

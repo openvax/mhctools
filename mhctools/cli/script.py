@@ -13,6 +13,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Main entry point for the ``mhctools`` command-line interface."""
+
 import csv
 from importlib import import_module
 from io import StringIO

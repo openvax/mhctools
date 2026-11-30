@@ -10,10 +10,33 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Wrapper for the NetMHCpan 2.8 command-line class I binding predictor."""
+
 from .base_commandline_predictor import BaseCommandlinePredictor
 from .parsing import parse_netmhcpan28_stdout, parse_netmhcpan_to_preds
 
+
 class NetMHCpan28(BaseCommandlinePredictor):
+    """Wrapper for NetMHCpan 2.8 (default executable ``netMHCpan-2.8``).
+
+    Parameters
+    ----------
+    alleles : iterable of str, optional
+        MHC class I alleles to predict for.
+    default_peptide_lengths : iterable of int, optional
+        Default peptide lengths used when scanning protein sequences.
+    program_name : str, optional
+        NetMHCpan 2.8 executable name or path.
+    process_limit : int, optional
+        Maximum number of concurrent NetMHCpan processes.
+    extra_flags : iterable of str, optional
+        Additional command-line flags forwarded to NetMHCpan.
+    max_peptides_per_file : int, optional
+        Maximum peptides written per temporary input file.
+    max_alleles_per_command : int or "auto", optional
+        Maximum alleles passed per NetMHCpan invocation.
+    """
+
     def __init__(
             self,
             alleles=None,

@@ -10,10 +10,25 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Wrapper for the NetMHC 3.x command-line class I binding predictor."""
+
 from .base_commandline_predictor import BaseCommandlinePredictor
 from .parsing import parse_netmhc3_stdout
 
+
 class NetMHC3(BaseCommandlinePredictor):
+    """Wrapper for NetMHC 3.x (default executable ``netMHC-3.4``).
+
+    Parameters
+    ----------
+    alleles : iterable of str, optional
+        MHC class I alleles to predict for.
+    program_name : str, optional
+        NetMHC 3.x executable name or path.
+    default_peptide_lengths : iterable of int, optional
+        Default peptide lengths used when scanning protein sequences.
+    """
+
     def __init__(
             self,
             alleles=None,

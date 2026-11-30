@@ -10,11 +10,30 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Wrapper for the NetMHCstabpan peptide-MHC stability predictor."""
+
 from .base_commandline_predictor import BaseCommandlinePredictor
 from .parsing import parse_netmhcstabpan
 from .pred import Kind
 
+
 class NetMHCstabpan(BaseCommandlinePredictor):
+    """Wrapper for NetMHCstabpan peptide-MHC complex stability predictions.
+
+    Parameters
+    ----------
+    alleles : iterable of str, optional
+        MHC class I alleles to predict for.
+    default_peptide_lengths : iterable of int, optional
+        Default peptide lengths used when scanning protein sequences.
+    program_name : str, optional
+        NetMHCstabpan executable name or path.
+    process_limit : int, optional
+        Maximum number of concurrent NetMHCstabpan processes.
+    flags : iterable of str, optional
+        Additional command-line flags forwarded to NetMHCstabpan.
+    """
+
     def __init__(
             self,
             alleles=None,

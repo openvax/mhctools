@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Auto-detecting wrapper for NetMHC 3.x and 4.0 executables."""
+
 from subprocess import check_output
 import os
 

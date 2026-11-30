@@ -12,5 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Exception type raised when a predictor does not support a requested MHC allele."""
+
+
 class UnsupportedAllele(ValueError):
+    """Raised when an MHC allele is not supported by the selected predictor."""
+
     pass

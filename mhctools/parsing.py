@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Stdout parsers for NetMHC, NetMHCpan, NetMHCIIpan, NetMHCcons, and NetMHCstabpan."""
+
 import logging
 import re
 

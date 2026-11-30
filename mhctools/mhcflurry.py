@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Wrappers for MHCflurry class I presentation and binding affinity predictors."""
+
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence

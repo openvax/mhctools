@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Auto-detecting wrapper for NetMHCpan 2.8, 3.0, and 4.x executables."""
+
 import logging
 import os
 import re

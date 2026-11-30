@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Command-line argument parsing helpers for numeric lists and ranges."""
+
 def parse_int_list(string):
     """
     Parses a string of numbers and ranges into a list of integers. Ranges

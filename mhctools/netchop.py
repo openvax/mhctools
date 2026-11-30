@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Wrapper for the NetChop 3.1 proteasomal cleavage predictor."""
+
 import logging
 import os
 from pathlib import Path

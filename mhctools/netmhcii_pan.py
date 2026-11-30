@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Wrappers and version auto-detector for NetMHCIIpan class II predictors."""
+
 from functools import partial
 import logging
 import os
@@ -25,6 +27,27 @@ logger = logging.getLogger(__name__)
 
 
 class NetMHCIIpanBase(BaseCommandlinePredictor):
+    """Shared base class for NetMHCIIpan 3.x and 4.x class II predictors.
+
+    Handles class II allele formatting and common NetMHCIIpan command-line
+    flag configuration.
+
+    Parameters
+    ----------
+    alleles : iterable of str
+        MHC class II alleles or alpha/beta pairs to predict for.
+    parse_output_fn : callable
+        Parser converting NetMHCIIpan stdout into predictions.
+    default_peptide_lengths : iterable of int, optional
+        Default peptide lengths used when scanning protein sequences.
+    program_name : str, optional
+        NetMHCIIpan executable name or path.
+    process_limit : int, optional
+        Maximum number of concurrent NetMHCIIpan processes.
+    extra_flags : iterable of str, optional
+        Additional command-line flags forwarded to NetMHCIIpan.
+    """
+
     mhc_class = "II"
 
     def __init__(
