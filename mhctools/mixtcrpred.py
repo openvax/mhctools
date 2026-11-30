@@ -30,7 +30,6 @@ import logging
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 from urllib.error import HTTPError
@@ -488,10 +487,9 @@ def _retry_zenodo(description, operation):
                         error,
                     )) from error
             delay = ZENODO_RETRY_DELAYS[attempt - 1]
-            print(
-                "MixTCRpred %s attempt %d/%d failed: %s; retrying in %ss"
-                % (description, attempt, attempts, error, delay),
-                file=sys.stderr,
+            logger.warning(
+                "MixTCRpred %s attempt %d/%d failed: %s; retrying in %ss",
+                description, attempt, attempts, error, delay,
             )
             time.sleep(delay)
 
@@ -623,7 +621,7 @@ def _fetch_one_model(model, files, manifest):
                 "Move it aside before fetching again." % destination)
     else:
         url = remote["links"]["self"]
-        print("Downloading %s from Zenodo" % model.name, file=sys.stderr)
+        logger.info("Downloading %s from Zenodo", model.name)
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -715,56 +713,16 @@ def print_model_catalog(
         json_output=False,
         non_specific=False):
     """Print the model catalog for ``mhctools ls mixtcrpred --models``."""
-    if non_specific:
-        models = non_specific_model_catalog(mixtcrpred_path, data_dir=data_dir)
-    else:
-        models = model_catalog(mixtcrpred_path, data_dir=data_dir)
-    if downloaded:
-        models = tuple(model for model in models if model.status == "ready")
-    if high_confidence:
-        models = tuple(model for model in models if model.high_confidence)
-    if json_output:
-        print(json.dumps([model.to_dict() for model in models], indent=2))
-        return
-    if non_specific:
-        headers = (
-            "MODEL", "PEPTIDE", "MHC_TARGET", "TARGET_KIND", "UPSTREAM_MHC",
-            "CLASS", "SPECIES", "TRAINING", "AUC", "CONFIDENCE", "STATUS",
-            "MANAGER", "PATH")
-        rows = [(
-            model.name,
-            model.peptide,
-            model.mhc_target,
-            model.mhc_target_kind,
-            model.upstream_mhc,
-            model.mhc_class,
-            model.host_species,
-            str(model.training_tcrs),
-            "%.3f" % model.auc_5fold,
-            "high" if model.high_confidence else "low",
-            model.status,
-            model.manager,
-            model.path,
-        ) for model in models]
-    else:
-        headers = (
-            "MODEL", "PEPTIDE", "MHC", "CLASS", "SPECIES", "TRAINING",
-            "AUC", "CONFIDENCE", "STATUS", "MANAGER", "PATH")
-        rows = [(
-            model.name,
-            model.peptide,
-            model.allele,
-            model.mhc_class,
-            model.host_species,
-            str(model.training_tcrs),
-            "%.3f" % model.auc_5fold,
-            "high" if model.high_confidence else "low",
-            model.status,
-            model.manager,
-            model.path,
-        ) for model in models]
-    from .cli.formatting import format_table
-    print(format_table(headers, rows, stream=sys.stdout))
+    from .cli.artifacts import print_model_catalog as _print_model_catalog
+
+    return _print_model_catalog(
+        mixtcrpred_path=mixtcrpred_path,
+        data_dir=data_dir,
+        downloaded=downloaded,
+        high_confidence=high_confidence,
+        json_output=json_output,
+        non_specific=non_specific,
+    )
 
 
 # Third-party modules reachable from the sidecar's own import chain

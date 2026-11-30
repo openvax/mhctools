@@ -89,6 +89,67 @@ def make_ls_parser():
     return parser
 
 
+def print_model_catalog(
+        mixtcrpred_path=None,
+        data_dir=None,
+        downloaded=False,
+        high_confidence=False,
+        json_output=False,
+        non_specific=False):
+    """Print the MixTCRpred model catalog for ``mhctools ls mixtcrpred --models``."""
+    from ..mixtcrpred import model_catalog, non_specific_model_catalog
+
+    if non_specific:
+        models = non_specific_model_catalog(mixtcrpred_path, data_dir=data_dir)
+    else:
+        models = model_catalog(mixtcrpred_path, data_dir=data_dir)
+    if downloaded:
+        models = tuple(model for model in models if model.status == "ready")
+    if high_confidence:
+        models = tuple(model for model in models if model.high_confidence)
+    if json_output:
+        print(json.dumps([model.to_dict() for model in models], indent=2))
+        return
+    if non_specific:
+        headers = (
+            "MODEL", "PEPTIDE", "MHC_TARGET", "TARGET_KIND", "UPSTREAM_MHC",
+            "CLASS", "SPECIES", "TRAINING", "AUC", "CONFIDENCE", "STATUS",
+            "MANAGER", "PATH")
+        rows = [(
+            model.name,
+            model.peptide,
+            model.mhc_target,
+            model.mhc_target_kind,
+            model.upstream_mhc,
+            model.mhc_class,
+            model.host_species,
+            str(model.training_tcrs),
+            "%.3f" % model.auc_5fold,
+            "high" if model.high_confidence else "low",
+            model.status,
+            model.manager,
+            model.path,
+        ) for model in models]
+    else:
+        headers = (
+            "MODEL", "PEPTIDE", "MHC", "CLASS", "SPECIES", "TRAINING",
+            "AUC", "CONFIDENCE", "STATUS", "MANAGER", "PATH")
+        rows = [(
+            model.name,
+            model.peptide,
+            model.allele,
+            model.mhc_class,
+            model.host_species,
+            str(model.training_tcrs),
+            "%.3f" % model.auc_5fold,
+            "high" if model.high_confidence else "low",
+            model.status,
+            model.manager,
+            model.path,
+        ) for model in models]
+    print(format_table(headers, rows, stream=sys.stdout))
+
+
 def ls_main(args_list=None):
     """Run ``mhctools ls``."""
     parser = make_ls_parser()
@@ -98,7 +159,6 @@ def ls_main(args_list=None):
     if args.models:
         if args.name != ["mixtcrpred"]:
             parser.error("--models requires exactly: mhctools ls mixtcrpred")
-        from ..mixtcrpred import print_model_catalog
         try:
             return print_model_catalog(
                 data_dir=args.data_dir,

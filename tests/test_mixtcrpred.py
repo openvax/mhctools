@@ -11,6 +11,7 @@ from functools import lru_cache
 from io import BytesIO
 import hashlib
 import json
+import logging
 from pathlib import Path
 from urllib.error import HTTPError
 
@@ -266,7 +267,7 @@ def test_unrecorded_cached_model_requires_remote_verification(monkeypatch, tmp_p
         mixtcrpred.fetch_models(home, models=[MODEL])
 
 
-def test_zenodo_metadata_retries_transient_504(monkeypatch, capsys):
+def test_zenodo_metadata_retries_transient_504(monkeypatch, caplog):
     record = {"id": int(mixtcrpred.ZENODO_RECORD), "files": []}
     responses = [
         HTTPError(mixtcrpred.ZENODO_API_URL, 504, "Gateway Timeout", {}, None),
@@ -287,12 +288,12 @@ def test_zenodo_metadata_retries_transient_504(monkeypatch, capsys):
     monkeypatch.setattr(mixtcrpred, "ZENODO_RETRY_DELAYS", (2, 5))
     monkeypatch.setattr(mixtcrpred.time, "sleep", sleeps.append)
 
-    assert mixtcrpred._zenodo_files() == {}
+    with caplog.at_level(logging.WARNING, logger="mhctools.mixtcrpred"):
+        assert mixtcrpred._zenodo_files() == {}
     assert len(calls) == 3
     assert sleeps == [2, 5]
-    diagnostic = capsys.readouterr().err
-    assert "attempt 1/3" in diagnostic
-    assert "attempt 2/3" in diagnostic
+    assert "attempt 1/3" in caplog.text
+    assert "attempt 2/3" in caplog.text
 
 
 def test_zenodo_download_retry_truncates_partial_file(monkeypatch, tmp_path):
