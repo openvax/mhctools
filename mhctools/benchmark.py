@@ -194,12 +194,24 @@ def _metrics(pairs, scale):
             "bias": sum(errors) / len(errors)}
 
 
-def evaluate_benchmark(measurements, predictions, lineages=(), evaluation="external_validation", requested_domains=()):
-    """Evaluate comparable records, report overlap and retain every failure.
+_ALLOWED_DOMAIN_KEYS = frozenset({
+    "name",
+    "endpoint",
+    "species",
+    "matrix",
+    "cell_type",
+    "min_length",
+    "max_length",
+})
+_DOMAIN_MATCH_FIELDS = ("endpoint", "species", "matrix", "cell_type")
+_CLEAVAGE_CHEMISTRY = {
+    "linear_L_free": ("free", "free"),
+    "linear_L_N_acetylated": ("acetylated", "free"),
+    "linear_L_C_amidated": ("free", "amidated"),
+}
 
-    Metrics are descriptive within exact assay/domain/output-scale strata.
-    They never certify independence where training or family data are absent.
-    """
+
+def _validate_benchmark_inputs(measurements, predictions, lineages, evaluation):
     if evaluation not in ("external_validation", "reproduction"):
         raise ValueError("Unknown evaluation purpose")
     measurements = tuple(measurements)
@@ -219,101 +231,320 @@ def evaluate_benchmark(measurements, predictions, lineages=(), evaluation="exter
     models = sorted(set(p.model for p in predictions) | set(lineage_map))
     if not models:
         raise ValueError("At least one prediction model or lineage is required")
+    return measurements, lineages, lineage_map, prediction_map, models
+
+
+def _build_partition_lineage(measurements):
     training = [m for m in measurements if m.split == "train"]
-    partition = ModelLineage("partition", "supplied benchmark train partition", "partial",
-        studies=tuple(m.study for m in training), assays=tuple(m.assay for m in training),
-        sequences=tuple(m.sequence for m in training), families=tuple(m.family for m in training if m.family),
+    return ModelLineage(
+        "partition",
+        "supplied benchmark train partition",
+        "partial",
+        studies=tuple(m.study for m in training),
+        assays=tuple(m.assay for m in training),
+        sequences=tuple(m.sequence for m in training),
+        families=tuple(m.family for m in training if m.family),
         chemical_forms=tuple((m.sequence, m.chemistry) for m in training),
-        cell_types=tuple(m.cell_type for m in training if m.cell_type))
+        cell_types=tuple(m.cell_type for m in training if m.cell_type),
+    )
+
+
+def _classify_exclusion(measurement, prediction, evaluation):
+    if prediction is None:
+        return "missing_prediction"
+    if prediction.status != "scored":
+        return prediction.status
+    if measurement.value is None or measurement.censoring != "none":
+        return "unknown_or_censored_observation"
+    if evaluation == "external_validation" and measurement.split != "test":
+        return "reference_record"
+    if prediction.endpoint != measurement.endpoint or prediction.units != measurement.units:
+        return "incompatible_endpoint_or_units"
+    if measurement.units == "binary" and prediction.scale not in ("decision", "probability"):
+        return "native_score_has_no_binary_calibration"
+    if measurement.units != "binary" and prediction.scale != "native":
+        return "incompatible_output_scale"
+    return None
+
+
+def _evaluate_record(measurement, model, prediction, lineage, partition, evaluation):
+    flags = _overlaps(measurement, lineage)
+    partition_flags = _overlaps(measurement, partition) if measurement.split == "test" else []
+    independent = (
+        lineage.provenance == "complete"
+        and measurement.family is not None
+        and not flags
+        and not partition_flags
+        and measurement.split == "test"
+    )
+    reason = _classify_exclusion(measurement, prediction, evaluation)
+    row = {
+        "measurement": asdict(measurement),
+        "model": model,
+        "prediction": asdict(prediction) if prediction else None,
+        "exclusion": reason,
+        "training_overlap": flags,
+        "partition_overlap": partition_flags,
+        "training_provenance": lineage.provenance,
+        "family_audit": "available" if measurement.family is not None else "unknown",
+        "independence_established": independent,
+    }
+    key = (
+        model,
+        measurement.endpoint,
+        measurement.units,
+        measurement.species,
+        measurement.matrix,
+        measurement.cell_type,
+        measurement.assay,
+        measurement.conditions,
+        measurement.enzyme,
+        prediction.scale if prediction else "unknown",
+        measurement.study,
+    )
+    return row, key
+
+
+def _summarize_group(key, values, evaluation):
+    comparable = [(m, p) for m, p, r in values if r["exclusion"] is None]
+    independent_count = sum(r["independence_established"] for m, p, r in values)
+    intervals = defaultdict(list)
+    for m, p in comparable:
+        if p.interval is not None:
+            intervals[p.interval_level].append(p.interval[0] <= m.value <= p.interval[1])
+    claim = (
+        "reproduction" if evaluation == "reproduction"
+        else "audited_external" if independent_count == len(values)
+        else "unverified_external"
+    )
+    return {
+        "model": key[0],
+        "endpoint": key[1],
+        "units": key[2],
+        "species": key[3],
+        "matrix": key[4],
+        "cell_type": key[5],
+        "assay": key[6],
+        "conditions": dict(key[7]),
+        "enzyme": key[8],
+        "scale": key[9],
+        "study": key[10],
+        "measurement_count": len(values),
+        "comparable_count": len(comparable),
+        "unique_sequences": len({m.sequence for m, p, r in values}),
+        "unique_source_measurements": len({(m.source, m.source_measurement_id) for m, p, r in values}),
+        "unique_chemical_forms": len({(m.sequence, m.chemistry) for m, p, r in values}),
+        "length_counts": dict(sorted(Counter(len(m.sequence) for m, p, r in values).items())),
+        "exclusions": dict(Counter(r["exclusion"] for m, p, r in values if r["exclusion"])),
+        "independent_measurement_count": independent_count,
+        "claim": claim,
+        "descriptive_metrics": _metrics(comparable, key[9]),
+        "prediction_interval_coverage": [
+            {"nominal_level": level, "n": len(hits), "coverage": sum(hits) / len(hits)}
+            for level, hits in sorted(intervals.items())
+        ],
+    }
+
+
+def _summarize_groups(groups, evaluation):
+    return [_summarize_group(key, values, evaluation) for key, values in groups.items()]
+
+
+def _domain_matches(measurement, domain):
+    min_length = domain.get("min_length", 1)
+    max_length = domain.get("max_length", float("inf"))
+    if not (min_length <= len(measurement.sequence) <= max_length):
+        return False
+    return all(
+        getattr(measurement, key) == value
+        for key, value in domain.items()
+        if key in _DOMAIN_MATCH_FIELDS
+    )
+
+
+def _evaluate_domain(domain, measurements, rows):
+    if not domain.get("name") or set(domain) - _ALLOWED_DOMAIN_KEYS:
+        raise ValueError("Requested domains require a name and recognized constraints")
+    for bound in ("min_length", "max_length"):
+        if bound not in domain:
+            continue
+        value = domain[bound]
+        if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+            raise ValueError("Domain length bounds must be positive integers")
+    if domain.get("min_length", 1) > domain.get("max_length", float("inf")):
+        raise ValueError("Inverted domain length bounds")
+    domain_rows = [
+        m for m in measurements
+        if m.split != "train" and _domain_matches(m, domain)
+    ]
+    domain_ids = {m.measurement_id for m in domain_rows}
+    comparable_count = sum(
+        r["exclusion"] is None and r["measurement"]["measurement_id"] in domain_ids
+        for r in rows
+    )
+    return {
+        "requested": dict(domain),
+        "measurement_count": len(domain_rows),
+        "unique_sequences": len({m.sequence for m in domain_rows}),
+        "comparable_prediction_count": comparable_count,
+        "evidence": "records_available" if domain_rows else "no_evidence_in_supplied_data",
+    }
+
+
+def evaluate_benchmark(measurements, predictions, lineages=(), evaluation="external_validation", requested_domains=()):
+    """Evaluate comparable records, report overlap and retain every failure.
+
+    Metrics are descriptive within exact assay/domain/output-scale strata.
+    They never certify independence where training or family data are absent.
+    """
+    measurements, lineages, lineage_map, prediction_map, models = _validate_benchmark_inputs(
+        measurements, predictions, lineages, evaluation
+    )
+    partition = _build_partition_lineage(measurements)
+    eval_measurements = [m for m in measurements if m.split != "train"]
     rows = []
     groups = defaultdict(list)
     for model in models:
         lineage = lineage_map.get(model, ModelLineage(model, "unknown"))
-        for m in measurements:
-            if m.split == "train":
-                continue
+        for m in eval_measurements:
             p = prediction_map.get((m.measurement_id, model))
-            flags = _overlaps(m, lineage)
-            partition_flags = _overlaps(m, partition) if m.split == "test" else []
-            independent = (lineage.provenance == "complete" and m.family is not None and
-                           not flags and not partition_flags and m.split == "test")
-            reason = None
-            if p is None:
-                reason = "missing_prediction"
-            elif p.status != "scored":
-                reason = p.status
-            elif m.value is None or m.censoring != "none":
-                reason = "unknown_or_censored_observation"
-            elif evaluation == "external_validation" and m.split != "test":
-                reason = "reference_record"
-            elif p.endpoint != m.endpoint or p.units != m.units:
-                reason = "incompatible_endpoint_or_units"
-            elif m.units == "binary" and p.scale not in ("decision", "probability"):
-                reason = "native_score_has_no_binary_calibration"
-            elif m.units != "binary" and p.scale != "native":
-                reason = "incompatible_output_scale"
-            row = {"measurement": asdict(m), "model": model,
-                   "prediction": asdict(p) if p else None, "exclusion": reason,
-                   "training_overlap": flags, "partition_overlap": partition_flags,
-                   "training_provenance": lineage.provenance,
-                   "family_audit": "available" if m.family is not None else "unknown",
-                   "independence_established": independent}
+            row, key = _evaluate_record(m, model, p, lineage, partition, evaluation)
             rows.append(row)
-            key = (model, m.endpoint, m.units, m.species, m.matrix, m.cell_type,
-                   m.assay, m.conditions, m.enzyme, p.scale if p else "unknown", m.study)
             groups[key].append((m, p, row))
-    summaries = []
-    for key, values in groups.items():
-        comparable = [(m, p) for m, p, r in values if r["exclusion"] is None]
-        independent_count = sum(r["independence_established"] for m, p, r in values)
-        intervals = defaultdict(list)
-        for m, p in comparable:
-            if p.interval is not None:
-                intervals[p.interval_level].append(p.interval[0] <= m.value <= p.interval[1])
-        summaries.append({
-            "model": key[0], "endpoint": key[1], "units": key[2], "species": key[3],
-            "matrix": key[4], "cell_type": key[5], "assay": key[6],
-            "conditions": dict(key[7]), "enzyme": key[8], "scale": key[9], "study": key[10],
-            "measurement_count": len(values), "comparable_count": len(comparable),
-            "unique_sequences": len({m.sequence for m, p, r in values}),
-            "unique_source_measurements": len({(m.source, m.source_measurement_id) for m, p, r in values}),
-            "unique_chemical_forms": len({(m.sequence, m.chemistry) for m, p, r in values}),
-            "length_counts": dict(sorted(Counter(len(m.sequence) for m, p, r in values).items())),
-            "exclusions": dict(Counter(r["exclusion"] for m, p, r in values if r["exclusion"])),
-            "independent_measurement_count": independent_count,
-            "claim": ("reproduction" if evaluation == "reproduction" else
-                      "audited_external" if independent_count == len(values) else "unverified_external"),
-            "descriptive_metrics": _metrics(comparable, key[9]),
-            "prediction_interval_coverage": [{"nominal_level": level, "n": len(hits),
-                "coverage": sum(hits) / len(hits)} for level, hits in sorted(intervals.items())]})
-    domains = []
-    for domain in requested_domains:
-        allowed = {"name", "endpoint", "species", "matrix", "cell_type", "min_length", "max_length"}
-        if not domain.get("name") or set(domain) - allowed:
-            raise ValueError("Requested domains require a name and recognized constraints")
-        for bound in ("min_length", "max_length"):
-            if bound in domain and (not isinstance(domain[bound], int) or isinstance(domain[bound], bool) or domain[bound] < 1):
-                raise ValueError("Domain length bounds must be positive integers")
-        if domain.get("min_length", 1) > domain.get("max_length", float("inf")):
-            raise ValueError("Inverted domain length bounds")
-        def matches(m):
-            return (all(getattr(m, key) == value for key, value in domain.items()
-                        if key in ("endpoint", "species", "matrix", "cell_type")) and
-                    domain.get("min_length", 1) <= len(m.sequence) <= domain.get("max_length", float("inf")))
-        domain_rows = [m for m in measurements if m.split != "train" and matches(m)]
-        domain_ids = {m.measurement_id for m in domain_rows}
-        domains.append({"requested": dict(domain), "measurement_count": len(domain_rows),
-                        "unique_sequences": len({m.sequence for m in domain_rows}),
-                        "comparable_prediction_count": sum(r["exclusion"] is None and r["measurement"]["measurement_id"] in domain_ids for r in rows),
-                        "evidence": "records_available" if domain_rows else "no_evidence_in_supplied_data"})
-    return {"schema_version": 1, "evaluation": evaluation, "requested_domains": domains, "groups": summaries, "records": rows,
-            "lineages": [asdict(x) for x in lineages],
-            "limitations": "Repeated measurements are not independent peptides. Missing family/training data cannot establish external validation. No serum or delivery calibration is inferred from motif rules."}
+    summaries = _summarize_groups(groups, evaluation)
+    domains = [_evaluate_domain(domain, measurements, rows) for domain in requested_domains]
+    return {
+        "schema_version": 1,
+        "evaluation": evaluation,
+        "requested_domains": domains,
+        "groups": summaries,
+        "records": rows,
+        "lineages": [asdict(x) for x in lineages],
+        "limitations": (
+            "Repeated measurements are not independent peptides. Missing family/training "
+            "data cannot establish external validation. No serum or delivery calibration "
+            "is inferred from motif rules."
+        ),
+    }
 
 
 def model_lineage_inventory():
     """Read the curated model/data relationships and unresolved provenance."""
     return load_json_resource("model_lineage.json")
+
+
+def _load_cleavage_predictor(name, get_model_fn):
+    try:
+        return get_model_fn(name), None
+    except Exception as error:
+        # Deliberately broad: resolving one named model can load an
+        # external asset (e.g. eramer-step's PWM workbook), and one bad
+        # model must never abort predictions for every other model in
+        # the batch, regardless of what exception type that asset's own
+        # loader raises.
+        return None, str(error)
+
+
+def _site_absent_reason(result, is_reference):
+    if result.unsupported_reason:
+        return result.unsupported_reason
+    if is_reference and result.substrate_observation == "no_cleavage_detected":
+        return "Source reported no cleavage for this exact sequence"
+    if is_reference:
+        return "Source reported an outcome for this exact sequence without pinning a bond here"
+    return "Bond outside model topology"
+
+
+def _predict_substrate_depletion(kwargs, result):
+    if result.substrate_observation is None:
+        return BenchmarkPrediction(
+            **kwargs,
+            status="not_assessed",
+            reason=result.unsupported_reason or "No whole-substrate observation",
+        )
+    return BenchmarkPrediction(
+        **kwargs,
+        value=int(result.substrate_observation == "cleavage_reported"),
+        scale="decision",
+        reason="Source observation lookup for reproduction; binary detection label, not fractional depletion",
+    )
+
+
+def _predict_site_cleavage(kwargs, measurement, name, result, is_reference):
+    site = next((s for s in result.sites if s.bond == measurement.bond), None)
+    if site is None:
+        return BenchmarkPrediction(
+            **kwargs,
+            status="not_assessed",
+            reason=_site_absent_reason(result, is_reference),
+        )
+    if site.status == "scored":
+        return BenchmarkPrediction(
+            measurement.measurement_id,
+            name,
+            result.model.scored_endpoint,
+            result.model.score_units,
+            site.score,
+        )
+    return BenchmarkPrediction(
+        **kwargs,
+        value=int(site.status in ("matched", "reported")),
+        scale="decision",
+        reason="Source observation lookup for reproduction" if is_reference else None,
+    )
+
+
+def _predict_cleavage_measurement(
+    measurement,
+    name,
+    predictor,
+    failure,
+    is_reference,
+    endpoints,
+    peptide_input_cls,
+    get_model_fn,
+):
+    kwargs = dict(
+        measurement_id=measurement.measurement_id,
+        model=name,
+        endpoint=measurement.endpoint,
+        units=measurement.units,
+    )
+    if predictor is None:
+        return BenchmarkPrediction(**kwargs, status="failed", reason=failure)
+    if measurement.endpoint not in endpoints:
+        return BenchmarkPrediction(**kwargs, status="not_assessed", reason="Different endpoint or enzyme")
+    if measurement.enzyme != predictor.model.enzyme:
+        reason = (
+            "Measurement has no enzyme label to match against a model"
+            if measurement.enzyme is None
+            else "Different endpoint or enzyme"
+        )
+        return BenchmarkPrediction(**kwargs, status="not_assessed", reason=reason)
+    if is_reference and (measurement.split != "reference" or measurement.units != "binary"):
+        return BenchmarkPrediction(
+            **kwargs,
+            status="not_assessed",
+            reason="Source observations support binary reproduction checks only, not external prediction",
+        )
+    if measurement.chemistry not in _CLEAVAGE_CHEMISTRY:
+        return BenchmarkPrediction(**kwargs, status="unsupported", reason="Unrepresented chemistry")
+    try:
+        n_term, c_term = _CLEAVAGE_CHEMISTRY[measurement.chemistry]
+        selected = (
+            get_model_fn(name, enzyme_state=dict(measurement.conditions).get("enzyme_state"))
+            if getattr(predictor, "requires_activation", False)
+            else predictor
+        )
+        result = selected.predict(peptide_input_cls(measurement.sequence, n_term, c_term))
+        if is_reference and measurement.endpoint == "substrate_depletion":
+            return _predict_substrate_depletion(kwargs, result)
+        return _predict_site_cleavage(kwargs, measurement, name, result, is_reference)
+    except Exception as error:
+        # Same reasoning as above: a per-bond predict() call can also
+        # touch an external asset, and one bad measurement/model
+        # pairing must not abort the batch.
+        return BenchmarkPrediction(**kwargs, status="failed", reason=str(error))
 
 
 def predict_cleavage_measurements(measurements, models):
@@ -324,77 +555,23 @@ def predict_cleavage_measurements(measurements, models):
     """
     from .peptide_input import PeptideInput
     from .peptidases import get_cleavage_model
-    chemistry = {"linear_L_free": ("free", "free"),
-                 "linear_L_N_acetylated": ("acetylated", "free"),
-                 "linear_L_C_amidated": ("free", "amidated")}
+
     predictions = []
     for name in models:
-        try:
-            predictor = get_cleavage_model(name)
-        except Exception as error:
-            # Deliberately broad: resolving one named model can load an
-            # external asset (e.g. eramer-step's PWM workbook), and one bad
-            # model must never abort predictions for every other model in
-            # the batch, regardless of what exception type that asset's own
-            # loader raises.
-            predictor = None
-            failure = str(error)
+        predictor, failure = _load_cleavage_predictor(name, get_cleavage_model)
         is_reference = predictor is not None and predictor.model.evidence == "substrate_reference"
         endpoints = ("site_cleavage", "substrate_depletion") if is_reference else ("site_cleavage",)
         for m in measurements:
-            kwargs = dict(measurement_id=m.measurement_id, model=name, endpoint=m.endpoint, units=m.units)
-            if predictor is None:
-                predictions.append(BenchmarkPrediction(**kwargs, status="failed", reason=failure))
-                continue
-            if m.endpoint not in endpoints:
-                predictions.append(BenchmarkPrediction(**kwargs, status="not_assessed", reason="Different endpoint or enzyme"))
-                continue
-            if m.enzyme != predictor.model.enzyme:
-                predictions.append(BenchmarkPrediction(**kwargs, status="not_assessed",
-                    reason="Measurement has no enzyme label to match against a model" if m.enzyme is None
-                    else "Different endpoint or enzyme"))
-                continue
-            if is_reference and (m.split != "reference" or m.units != "binary"):
-                predictions.append(BenchmarkPrediction(**kwargs, status="not_assessed",
-                    reason="Source observations support binary reproduction checks only, not external prediction"))
-                continue
-            if m.chemistry not in chemistry:
-                predictions.append(BenchmarkPrediction(**kwargs, status="unsupported", reason="Unrepresented chemistry"))
-                continue
-            try:
-                n_term, c_term = chemistry[m.chemistry]
-                selected = (get_cleavage_model(name, enzyme_state=dict(m.conditions).get("enzyme_state"))
-                            if getattr(predictor, "requires_activation", False) else predictor)
-                result = selected.predict(PeptideInput(m.sequence, n_term, c_term))
-                if is_reference and m.endpoint == "substrate_depletion":
-                    if result.substrate_observation is None:
-                        predictions.append(BenchmarkPrediction(**kwargs, status="not_assessed",
-                            reason=result.unsupported_reason or "No whole-substrate observation"))
-                    else:
-                        predictions.append(BenchmarkPrediction(**kwargs,
-                            value=int(result.substrate_observation == "cleavage_reported"), scale="decision",
-                            reason="Source observation lookup for reproduction; binary detection label, not fractional depletion"))
-                    continue
-                site = next((s for s in result.sites if s.bond == m.bond), None)
-                if site is None:
-                    if result.unsupported_reason:
-                        reason = result.unsupported_reason
-                    elif is_reference and result.substrate_observation == "no_cleavage_detected":
-                        reason = "Source reported no cleavage for this exact sequence"
-                    elif is_reference:
-                        reason = "Source reported an outcome for this exact sequence without pinning a bond here"
-                    else:
-                        reason = "Bond outside model topology"
-                    predictions.append(BenchmarkPrediction(**kwargs, status="not_assessed", reason=reason))
-                elif site.status == "scored":
-                    predictions.append(BenchmarkPrediction(m.measurement_id, name,
-                        result.model.scored_endpoint, result.model.score_units, site.score))
-                else:
-                    predictions.append(BenchmarkPrediction(**kwargs, value=int(site.status in ("matched", "reported")), scale="decision",
-                        reason="Source observation lookup for reproduction" if is_reference else None))
-            except Exception as error:
-                # Same reasoning as above: a per-bond predict() call can also
-                # touch an external asset, and one bad measurement/model
-                # pairing must not abort the batch.
-                predictions.append(BenchmarkPrediction(**kwargs, status="failed", reason=str(error)))
+            predictions.append(
+                _predict_cleavage_measurement(
+                    m,
+                    name,
+                    predictor,
+                    failure,
+                    is_reference,
+                    endpoints,
+                    PeptideInput,
+                    get_cleavage_model,
+                )
+            )
     return tuple(predictions)
