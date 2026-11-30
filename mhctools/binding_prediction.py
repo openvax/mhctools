@@ -22,8 +22,8 @@ class BindingPrediction(Serializable):
     """Legacy prediction record for a single peptide-MHC binding result.
 
     Stores binding score, predicted IC50 affinity, percentile rank, and
-    source sequence coordinates. Use :meth:`to_pred` to convert to the
-    unified :class:`~mhctools.pred.Prediction` representation.
+    source sequence coordinates. Use `to_pred()` to convert to the
+    unified `Prediction` representation.
     """
 
     def __init__(

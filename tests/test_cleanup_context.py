@@ -1,6 +1,7 @@
 """Unit tests for mhctools.cleanup_context.CleanupFiles."""
 
 import logging
+from pathlib import Path
 import tempfile
 
 import pytest
@@ -32,8 +33,27 @@ def test_cleanup_files_does_not_mutate_self_files_on_exit(tmp_path):
         pass
 
     assert ctx.files == [direct_file]
-    assert not (tmp_path / direct_file.name).exists()
-    assert not (tmp_path / dict_file.name).exists()
+    assert not Path(direct_file.name).exists()
+    assert not Path(dict_file.name).exists()
+
+
+def test_cleanup_files_ignores_integer_file_descriptor_name():
+    class IntNamedFile:
+        def __init__(self, fd):
+            self.name = fd
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    int_file = IntNamedFile(42)
+    anon_temp = tempfile.TemporaryFile()
+
+    with CleanupFiles(files=[int_file, anon_temp]):
+        pass
+
+    assert int_file.closed
+    assert anon_temp.closed
 
 
 def test_cleanup_files_removes_files_filenames_and_directories_on_error(tmp_path):

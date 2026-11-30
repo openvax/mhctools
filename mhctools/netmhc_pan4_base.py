@@ -13,7 +13,6 @@
 """Shared implementation for the NetMHCpan 4.x wrappers (4.0, 4.1, 4.2)."""
 
 from functools import partial
-import inspect
 
 from .base_commandline_predictor import BaseCommandlinePredictor
 from .parsing import parse_netmhcpan_to_preds
@@ -24,10 +23,10 @@ class NetMHCpan4Base(BaseCommandlinePredictor):
     """
     Common command construction for NetMHCpan 4.x.
 
-    Subclasses set ``parse_stdout_fn`` (a parser taking ``mode=``),
+    Subclasses set ``parse_stdout_fn`` (a parser taking ``mode=``) and
     ``affinity_mode_kinds`` (the prediction kinds reported in binding
-    affinity mode), ``default_program_name``, and optionally
-    ``default_mode``.
+    affinity mode), and define ``__init__`` to give their own default
+    ``program_name``.
 
     Parameters
     ----------
@@ -36,14 +35,12 @@ class NetMHCpan4Base(BaseCommandlinePredictor):
     default_peptide_lengths : iterable of int, optional
         Peptide lengths used when a call does not specify them.
     program_name : str, optional
-        NetMHCpan executable to run, e.g. ``"netMHCpan-4.1"``. Defaults to
-        the subclass's ``default_program_name``.
+        NetMHCpan executable to run, e.g. ``"netMHCpan-4.1"``.
     process_limit : int, optional
         Maximum number of NetMHCpan processes to run at once.
     mode : {"binding_affinity", "elution_score"}, optional
         ``"binding_affinity"`` adds ``-BA`` and reports affinities;
-        ``"elution_score"`` reports presentation scores only. Defaults to
-        the subclass's ``default_mode``.
+        ``"elution_score"`` reports presentation scores only.
     extra_flags : iterable of str, optional
         Extra command-line flags passed through to NetMHCpan.
     max_peptides_per_file : int, optional
@@ -59,26 +56,6 @@ class NetMHCpan4Base(BaseCommandlinePredictor):
 
     parse_stdout_fn = None
     affinity_mode_kinds = (Kind.pMHC_affinity,)
-    default_program_name = None
-    default_mode = "binding_affinity"
-
-    def __init_subclass__(cls, **kwargs):
-        super().__init_subclass__(**kwargs)
-        if "__init__" not in cls.__dict__:
-            base_sig = inspect.signature(NetMHCpan4Base.__init__)
-            params = []
-            for param in list(base_sig.parameters.values())[1:]:
-                if param.name == "program_name" and cls.default_program_name is not None:
-                    param = param.replace(default=cls.default_program_name)
-                elif param.name == "mode":
-                    param = param.replace(default=cls.default_mode)
-                params.append(param)
-            cls.__signature__ = base_sig.replace(parameters=params)
-        elif "__signature__" not in cls.__dict__:
-            init_sig = inspect.signature(cls.__init__)
-            cls.__signature__ = init_sig.replace(
-                parameters=list(init_sig.parameters.values())[1:]
-            )
 
     def __init__(
             self,
@@ -86,14 +63,10 @@ class NetMHCpan4Base(BaseCommandlinePredictor):
             default_peptide_lengths=(9,),
             program_name=None,
             process_limit=-1,
-            mode=None,
+            mode="binding_affinity",
             extra_flags=(),
             max_peptides_per_file=10 ** 4,
             max_alleles_per_command="auto"):
-        if program_name is None:
-            program_name = self.default_program_name
-        if mode is None:
-            mode = self.default_mode
         if mode == "binding_affinity":
             # The -BA flag is required to predict binding affinity
             flags = ["-BA"]

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Serializable collection of legacy :class:`BindingPrediction` records."""
+"""Serializable collection of legacy `BindingPrediction` records."""
 
 import pandas as pd
 from sercol import Collection
@@ -22,7 +22,7 @@ from .pred import Kind, PeptideResult
 
 
 class BindingPredictionCollection(Collection):
-    """Collection of :class:`BindingPrediction` objects with DataFrame and Prediction conversions."""
+    """Collection of `BindingPrediction` objects with DataFrame and Prediction conversions."""
 
     def to_dataframe(
             self,

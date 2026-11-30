@@ -65,11 +65,12 @@ class CleanupFiles:
             except Exception as exc:
                 logger.debug("Failed to clean up %s: %s", name, exc)
 
-            if hasattr(f, "name"):
+            file_name = getattr(f, "name", None)
+            if isinstance(file_name, (str, bytes, os.PathLike)):
                 try:
-                    os.remove(f.name)
+                    os.remove(file_name)
                 except OSError as exc:
-                    logger.debug("Failed to clean up %s: %s", f.name, exc)
+                    logger.debug("Failed to clean up %s: %s", file_name, exc)
 
         for name in self.filenames:
             logger.debug("Cleaning up %s", name)

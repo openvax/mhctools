@@ -71,3 +71,29 @@ def test_mode_subclasses_forward_batching_and_extra_flags(cls, expected_mode, ex
         extra_flags=None,
     )
     assert ("-BA" in predictor_none_flags.extra_flags) is expects_ba
+
+
+@pytest.mark.parametrize("cls, expected_mode, expects_ba", [
+    (NetMHCpan4_EL, "elution_score", False),
+    (NetMHCpan4_BA, "binding_affinity", True),
+    (NetMHCpan41_EL, "elution_score", False),
+    (NetMHCpan41_BA, "binding_affinity", True),
+    (NetMHCpan42_EL, "elution_score", False),
+    (NetMHCpan42_BA, "binding_affinity", True),
+])
+def test_mode_subclasses_accept_positional_extra_flags_and_reject_mode(
+        cls, expected_mode, expects_ba):
+    predictor = cls(
+        ["HLA-A*02:01"],
+        (9,),
+        "true",
+        -1,
+        ["-inptype", "1"],
+    )
+    assert predictor.mode == expected_mode
+    assert ("-BA" in predictor.extra_flags) is expects_ba
+    assert "-inptype" in predictor.extra_flags
+    assert "1" in predictor.extra_flags
+
+    with pytest.raises(TypeError):
+        cls(alleles=["HLA-A*02:01"], program_name="true", mode=expected_mode)

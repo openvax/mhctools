@@ -346,10 +346,6 @@ def _summarize_group(key, values, evaluation):
     }
 
 
-def _summarize_groups(groups, evaluation):
-    return [_summarize_group(key, values, evaluation) for key, values in groups.items()]
-
-
 def _domain_matches(measurement, domain):
     min_length = domain.get("min_length", 1)
     max_length = domain.get("max_length", float("inf"))
@@ -411,7 +407,7 @@ def evaluate_benchmark(measurements, predictions, lineages=(), evaluation="exter
             row, key = _evaluate_record(m, model, p, lineage, partition, evaluation)
             rows.append(row)
             groups[key].append((m, p, row))
-    summaries = _summarize_groups(groups, evaluation)
+    summaries = [_summarize_group(key, values, evaluation) for key, values in groups.items()]
     domains = [_evaluate_domain(domain, measurements, rows) for domain in requested_domains]
     return {
         "schema_version": 1,
@@ -433,9 +429,11 @@ def model_lineage_inventory():
     return load_json_resource("model_lineage.json")
 
 
-def _load_cleavage_predictor(name, get_model_fn):
+def _load_cleavage_predictor(name):
+    from .peptidases import get_cleavage_model
+
     try:
-        return get_model_fn(name), None
+        return get_cleavage_model(name), None
     except Exception as error:
         # Deliberately broad: resolving one named model can load an
         # external asset (e.g. eramer-step's PWM workbook), and one bad
@@ -501,8 +499,6 @@ def _predict_cleavage_measurement(
     failure,
     is_reference,
     endpoints,
-    peptide_input_cls,
-    get_model_fn,
 ):
     kwargs = dict(
         measurement_id=measurement.measurement_id,
@@ -530,13 +526,16 @@ def _predict_cleavage_measurement(
     if measurement.chemistry not in _CLEAVAGE_CHEMISTRY:
         return BenchmarkPrediction(**kwargs, status="unsupported", reason="Unrepresented chemistry")
     try:
+        from .peptide_input import PeptideInput
+        from .peptidases import get_cleavage_model
+
         n_term, c_term = _CLEAVAGE_CHEMISTRY[measurement.chemistry]
         selected = (
-            get_model_fn(name, enzyme_state=dict(measurement.conditions).get("enzyme_state"))
+            get_cleavage_model(name, enzyme_state=dict(measurement.conditions).get("enzyme_state"))
             if getattr(predictor, "requires_activation", False)
             else predictor
         )
-        result = selected.predict(peptide_input_cls(measurement.sequence, n_term, c_term))
+        result = selected.predict(PeptideInput(measurement.sequence, n_term, c_term))
         if is_reference and measurement.endpoint == "substrate_depletion":
             return _predict_substrate_depletion(kwargs, result)
         return _predict_site_cleavage(kwargs, measurement, name, result, is_reference)
@@ -553,12 +552,9 @@ def predict_cleavage_measurements(measurements, models):
     Only the exact canonical chemistry identifiers below can be represented
     by PeptideInput; all other chemistry remains an unsupported record.
     """
-    from .peptide_input import PeptideInput
-    from .peptidases import get_cleavage_model
-
     predictions = []
     for name in models:
-        predictor, failure = _load_cleavage_predictor(name, get_cleavage_model)
+        predictor, failure = _load_cleavage_predictor(name)
         is_reference = predictor is not None and predictor.model.evidence == "substrate_reference"
         endpoints = ("site_cleavage", "substrate_depletion") if is_reference else ("site_cleavage",)
         for m in measurements:
@@ -570,8 +566,6 @@ def predict_cleavage_measurements(measurements, models):
                     failure,
                     is_reference,
                     endpoints,
-                    PeptideInput,
-                    get_cleavage_model,
                 )
             )
     return tuple(predictions)

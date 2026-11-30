@@ -14,13 +14,40 @@
 
 """CLI commands for discovering and fetching predictor artifacts."""
 
-from .help import HelpArgumentParser as ArgumentParser
+import contextlib
 import json
+import logging
 import string
 import sys
 
 from .errors import CLI_ERROR_TYPES, cli_error_message
 from .formatting import format_table
+from .help import HelpArgumentParser as ArgumentParser
+
+
+@contextlib.contextmanager
+def _configure_fetch_logging():
+    """Emit INFO/WARNING progress from mhctools fetchers to stderr when unconfigured."""
+    logger = logging.getLogger("mhctools")
+    has_real_handler = any(
+        not isinstance(handler, logging.NullHandler)
+        for handler in logger.handlers
+    )
+    if has_real_handler:
+        yield
+        return
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    previous_level = logger.level
+    logger.addHandler(handler)
+    if logger.level == logging.NOTSET or logger.level > logging.INFO:
+        logger.setLevel(logging.INFO)
+    try:
+        yield
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
 
 
 def _print_table(statuses):
@@ -242,7 +269,8 @@ def fetch_main(args_list=None):
         )
         if args.allow_non_specific:
             fetch_kwargs["include_non_specific"] = True
-        status = fetch(args.name, **fetch_kwargs)
+        with _configure_fetch_logging():
+            status = fetch(args.name, **fetch_kwargs)
     except CLI_ERROR_TYPES as error:
         # Every expected failure exits 2 with one error: line. Catching only
         # RuntimeError/ValueError let an OSError from the data directory, or

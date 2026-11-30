@@ -22,16 +22,78 @@ class NetMHCpan4(NetMHCpan4Base):
 
     parse_stdout_fn = staticmethod(parse_netmhcpan4_stdout)
     affinity_mode_kinds = (Kind.pMHC_affinity,)
-    default_program_name = "netMHCpan-4.0"
+
+    def __init__(
+            self,
+            alleles=None,
+            default_peptide_lengths=(9,),
+            program_name="netMHCpan-4.0",
+            process_limit=-1,
+            mode="binding_affinity",
+            extra_flags=(),
+            max_peptides_per_file=10 ** 4,
+            max_alleles_per_command="auto"):
+        """
+        Wrapper for NetMHCpan 4.0.
+
+        The mode argument should be one of "binding_affinity" (default) or
+        "elution_score".
+        """
+        NetMHCpan4Base.__init__(
+            self,
+            alleles=alleles,
+            default_peptide_lengths=default_peptide_lengths,
+            program_name=program_name,
+            process_limit=process_limit,
+            mode=mode,
+            extra_flags=extra_flags,
+            max_peptides_per_file=max_peptides_per_file,
+            max_alleles_per_command=max_alleles_per_command)
 
 
 class NetMHCpan4_EL(NetMHCpan4):
     """Wrapper for NetMHCpan 4.0 when the preferred mode is elution score."""
 
-    default_mode = "elution_score"
+    def __init__(
+            self,
+            alleles=None,
+            default_peptide_lengths=(9,),
+            program_name="netMHCpan-4.0",
+            process_limit=-1,
+            extra_flags=(),
+            max_peptides_per_file=10 ** 4,
+            max_alleles_per_command="auto"):
+        NetMHCpan4.__init__(
+            self,
+            alleles=alleles,
+            default_peptide_lengths=default_peptide_lengths,
+            program_name=program_name,
+            process_limit=process_limit,
+            mode="elution_score",
+            extra_flags=extra_flags,
+            max_peptides_per_file=max_peptides_per_file,
+            max_alleles_per_command=max_alleles_per_command)
 
 
 class NetMHCpan4_BA(NetMHCpan4):
     """Wrapper for NetMHCpan 4.0 when the preferred mode is binding affinity."""
 
-    default_mode = "binding_affinity"
+    def __init__(
+            self,
+            alleles=None,
+            default_peptide_lengths=(9,),
+            program_name="netMHCpan-4.0",
+            process_limit=-1,
+            extra_flags=(),
+            max_peptides_per_file=10 ** 4,
+            max_alleles_per_command="auto"):
+        NetMHCpan4.__init__(
+            self,
+            alleles=alleles,
+            default_peptide_lengths=default_peptide_lengths,
+            program_name=program_name,
+            process_limit=process_limit,
+            mode="binding_affinity",
+            extra_flags=extra_flags,
+            max_peptides_per_file=max_peptides_per_file,
+            max_alleles_per_command=max_alleles_per_command)
