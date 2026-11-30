@@ -365,7 +365,7 @@ class MHCflurry(BasePredictor):
     def __init__(
             self,
             alleles,
-            default_peptide_lengths=[9],
+            default_peptide_lengths=(9,),
             predictor=None,
             models_path=None,
             include_affinity_percentile_ranks=True,
@@ -754,7 +754,7 @@ class MHCflurry_Affinity(BasePredictor):
     def __init__(
             self,
             alleles,
-            default_peptide_lengths=[9],
+            default_peptide_lengths=(9,),
             predictor=None,
             models_path=None,
             include_affinity_percentile_ranks=True,

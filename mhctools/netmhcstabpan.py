@@ -18,10 +18,10 @@ class NetMHCstabpan(BaseCommandlinePredictor):
     def __init__(
             self,
             alleles=None,
-            default_peptide_lengths=[],
+            default_peptide_lengths=(),
             program_name="netMHCstabpan",
             process_limit=-1,
-            flags=[]):
+            flags=()):
         """
         Wrapper for NetMHCstabpan.
         """

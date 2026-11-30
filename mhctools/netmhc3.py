@@ -18,7 +18,7 @@ class NetMHC3(BaseCommandlinePredictor):
             self,
             alleles=None,
             program_name="netMHC-3.4",
-            default_peptide_lengths=[9]):
+            default_peptide_lengths=(9,)):
         BaseCommandlinePredictor.__init__(
             self,
             program_name=program_name,

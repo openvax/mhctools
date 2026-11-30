@@ -59,7 +59,7 @@ def resolve_sidecar_python(argument=None, environment_variable=None):
         % (value, source))
 
 
-class AsyncProcess(object):
+class AsyncProcess:
     """
     A thin wrapper around Popen which starts a process asynchronously,
     suppresses stdout printing, and raises an exception if the return code

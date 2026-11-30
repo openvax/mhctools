@@ -18,10 +18,10 @@ class NetMHCpan3(BaseCommandlinePredictor):
     def __init__(
             self,
             alleles=None,
-            default_peptide_lengths=[9],
+            default_peptide_lengths=(9,),
             program_name="netMHCpan-3.0",
             process_limit=-1,
-            extra_flags=[],
+            extra_flags=(),
             max_peptides_per_file=10 ** 4,
             max_alleles_per_command="auto"):
         BaseCommandlinePredictor.__init__(

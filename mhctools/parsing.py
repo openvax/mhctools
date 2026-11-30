@@ -139,8 +139,8 @@ def parse_stdout(
         score_index,
         rank_index=None,
         ic50_index=None,
-        ignored_value_indices={},
-        transforms={},
+        ignored_value_indices=None,
+        transforms=None,
         allele_normalizer=normalize_allele_name_or_raw):
     """
     Generic function for parsing any NetMHC* output, given expected indices
@@ -181,6 +181,11 @@ def parse_stdout(
 
     Returns BindingPredictionCollection
     """
+
+    if ignored_value_indices is None:
+        ignored_value_indices = {}
+    if transforms is None:
+        transforms = {}
 
     binding_predictions = []
     for fields in split_stdout_lines(stdout):

@@ -111,7 +111,7 @@ def _peptide_contexts(
     return contexts
 
 
-class BasePredictor(object):
+class BasePredictor:
     """
     Base class for all MHC binding predictors.
     """
