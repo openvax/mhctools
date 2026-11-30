@@ -47,7 +47,20 @@ jobs:
         run: python -m build --sdist --wheel --no-isolation
 
       - name: Run all offline tests
-        run: python -m pytest tests/ -m "not requires_external_tool" --strict-markers -ra
+        run: |
+          if [ "${{ matrix.python-version }}" = "3.12" ]; then
+            python -m pytest tests/ -m "not requires_external_tool" --strict-markers -ra --cov=mhctools --cov-report=xml
+          else
+            python -m pytest tests/ -m "not requires_external_tool" --strict-markers -ra
+          fi
+
+      - name: Upload coverage to Coveralls
+        if: matrix.python-version == '3.12'
+        continue-on-error: true
+        uses: coverallsapp/github-action@v2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          file: coverage.xml
 
   integration-pepsickle-legacy:
     runs-on: ubuntu-22.04
