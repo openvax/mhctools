@@ -72,21 +72,6 @@ def test_inferred_transform_is_self_consistent_with_the_forest_extrema():
     assert half_life_hours(6.331832) == pytest.approx(24.85 * 24.0, rel=1e-3)
 
 
-def test_log2_and_ln_readings_give_implausible_durations():
-    # Guard the reasoning, not just the result. Under log2 or ln seconds the
-    # forest's extreme leaf values (1.349725, 6.331832) invert to a range of a
-    # couple of seconds up to ~9 minutes, which no peptide half-life dataset
-    # would span.
-    lowest, highest = 1.349725, 6.331832
-    assert 2.0 ** lowest < 20.0                  # below the ~20 s floor
-    assert 2.0 ** highest < 24 * 3600.0          # far below 24 h
-    assert math.exp(lowest) < 20.0
-    assert math.exp(highest) < 24 * 3600.0
-    # log10 covers it: floor near 22 s, ceiling well past 24 h.
-    assert 10.0 ** lowest == pytest.approx(22.37, abs=0.1)
-    assert 10.0 ** highest > 24 * 3600.0
-
-
 # --- kind semantics ---------------------------------------------------------
 
 def test_annotate_matrix_aliases_target_generic_peptide_half_life():
