@@ -713,7 +713,7 @@ def _manual_executable_status(name):
         version="unknown" if path else "",
         path=os.path.abspath(path) if path else "",
         fetchable=False,
-        detail=definition["detail"],
+        detail=str(definition["detail"]),
     )
 
 
@@ -932,6 +932,8 @@ def _fetch_snapshot(name, version=None, data_dir=None, accept_license=False):
                   "--filter=blob:none", "origin", revision))
         _run_git(("-C", str(checkout), "checkout", "--detach", "FETCH_HEAD"))
         executable = shutil.which("git")
+        if executable is None:
+            raise RuntimeError("git executable not found on PATH")
         result = subprocess.run(
             [executable, "-C", str(checkout), "rev-parse", "HEAD"],
             check=True,

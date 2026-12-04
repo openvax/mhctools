@@ -37,6 +37,8 @@ treat the score (roughly -1..1, higher = more likely trimmed) as a pathway
 prior, not a validated oracle.
 """
 
+import importlib
+
 from .artifacts import resolve_artifact_path
 from .pred import Kind, PeptideResult, Prediction
 from .unsupported_residue import UnsupportedResidueError
@@ -58,7 +60,7 @@ def load_pwm(pwm_path):
     (letter in column B, per-position weights in the following columns).
     """
     try:
-        import openpyxl
+        openpyxl = importlib.import_module("openpyxl")
     except ImportError as e:
         raise ImportError(
             "Reading ERAMER's PWM.xlsx requires openpyxl (`pip install "

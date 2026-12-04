@@ -13,6 +13,7 @@
 """Shared implementation for the NetMHCpan 4.x wrappers (4.0, 4.1, 4.2)."""
 
 from functools import partial
+from typing import Any, Callable
 
 from .base_commandline_predictor import BaseCommandlinePredictor
 from .parsing import parse_netmhcpan_to_preds
@@ -54,7 +55,7 @@ class NetMHCpan4Base(BaseCommandlinePredictor):
         If ``mode`` is not one of the two values above.
     """
 
-    parse_stdout_fn = None
+    parse_stdout_fn: Callable[..., Any] | None = None
     affinity_mode_kinds = (Kind.pMHC_affinity,)
 
     def __init__(
@@ -75,13 +76,18 @@ class NetMHCpan4Base(BaseCommandlinePredictor):
         else:
             raise ValueError("Unsupported mode", mode)
         self.mode = mode
+        if program_name is None:
+            raise ValueError("program_name must be provided")
+        parse_stdout_fn = type(self).parse_stdout_fn
+        if parse_stdout_fn is None:
+            raise TypeError("%s must define parse_stdout_fn" % type(self).__name__)
 
         BaseCommandlinePredictor.__init__(
             self,
             program_name=program_name,
             alleles=alleles,
             default_peptide_lengths=default_peptide_lengths,
-            parse_output_fn=partial(type(self).parse_stdout_fn, mode=mode),
+            parse_output_fn=partial(parse_stdout_fn, mode=mode),
             parse_to_preds_fn=parse_netmhcpan_to_preds,
             supported_alleles_flag="-listMHC",
             input_file_flag="-f",

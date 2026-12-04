@@ -129,19 +129,24 @@ class AsyncProcess:
         """
         if self.process is None:
             self.start()
-        return self.process.poll()
+        process = self.process
+        assert process is not None
+        return process.poll()
 
     def _terminate(self, grace_seconds):
         """Terminate owned processes, including children after the leader exits."""
+        process = self.process
+        if process is None:
+            return
         if self.terminate_process_group and os.name == "posix":
             # start_new_session makes this PID the group ID. getpgid(pid) can
             # fail after the leader exits while its children are still alive.
-            process_group = self.process.pid
+            process_group = process.pid
             deadline = time.monotonic() + grace_seconds
 
             def signal_group(signum):
                 while True:
-                    self.process.poll()
+                    process.poll()
                     try:
                         os.killpg(process_group, signum)
                         return
@@ -165,20 +170,22 @@ class AsyncProcess:
                     time.sleep(min(0.05, remaining))
             except ProcessLookupError:
                 pass  # The entire group has already exited.
-            self.process.wait()
+            process.wait()
             return
-        self.process.terminate()
+        process.terminate()
         try:
-            self.process.wait(timeout=grace_seconds)
+            process.wait(timeout=grace_seconds)
         except TimeoutExpired:
-            self.process.kill()
-            self.process.wait()
+            process.kill()
+            process.wait()
 
     def wait(self, timeout=None, terminate_grace_seconds=5):
         if self.process is None:
             self.start()
+        process = self.process
+        assert process is not None
         try:
-            ret_code = self.process.wait(timeout=timeout)
+            ret_code = process.wait(timeout=timeout)
         except TimeoutExpired:
             self._terminate(terminate_grace_seconds)
             raise
@@ -377,7 +384,7 @@ def run_multiple_commands_redirect_stdout(
             # children, including the command that has just started.
             active.append(p)
             p.start()
-            if print_commands:
+            if print_commands and p.redirect_stdout_file is not None:
                 handler = logging.FileHandler(p.redirect_stdout_file.name)
                 handler.setLevel(logging.DEBUG)
                 logger.addHandler(handler)

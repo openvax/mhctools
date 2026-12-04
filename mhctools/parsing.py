@@ -222,7 +222,12 @@ def parse_stdout(
 
         # if we have a bad IC50 score we might still get a salvageable
         # log of the score. Strangely, this is necessary sometimes!
-        if ic50_index is not None and (not valid_affinity(ic50)) and np.isfinite(score):
+        if (
+            ic50_index is not None
+            and (not valid_affinity(ic50))
+            and score is not None
+            and np.isfinite(score)
+        ):
             # pylint: disable=invalid-unary-operand-type
             ic50 = 50000 ** (1 - score)
 
@@ -632,14 +637,19 @@ def parse_netmhcpan_to_preds(
         if sequence_key_mapping:
             key = sequence_key_mapping.get(key, key)
 
-        shared = dict(
-            peptide=peptide,
-            allele=allele,
-            source_sequence_name=key,
-            offset=offset,
-            predictor_name=predictor_name,
-            predictor_version=predictor_version,
-        )
+        def _make_pred(kind, score, value=None, percentile_rank=None):
+            return Prediction(
+                kind=kind,
+                score=score,
+                value=value,
+                percentile_rank=percentile_rank,
+                peptide=peptide,
+                allele=allele,
+                source_sequence_name=key,
+                offset=offset,
+                predictor_name=predictor_name,
+                predictor_version=predictor_version,
+            )
 
         if has_el and has_ba_separate:
             # NetMHCpan 4.1: emit BOTH affinity and presentation Preds
@@ -649,39 +659,35 @@ def parse_netmhcpan_to_preds(
             ba_rank = _safe_float(fields, field_index.get('%Rank_BA'))
             ic50 = _safe_float(fields, field_index.get('Aff(nM)'))
 
-            preds.append(Prediction(
+            preds.append(_make_pred(
                 kind=Kind.pMHC_affinity,
                 score=_affinity_score(ic50, ba_score),
                 value=ic50,
-                percentile_rank=ba_rank,
-                **shared))
-            preds.append(Prediction(
+                percentile_rank=ba_rank))
+            preds.append(_make_pred(
                 kind=Kind.pMHC_presentation,
                 score=el_score if el_score is not None else 0.0,
-                percentile_rank=el_rank,
-                **shared))
+                percentile_rank=el_rank))
 
         elif has_el and not has_ba_separate:
             # NetMHCpan 4.1 EL-only (no -BA flag) or 4.0 EL mode
             el_score = _safe_float(fields, field_index.get('Score_EL', field_index.get('Score')))
             el_rank = _safe_float(fields, field_index.get('%Rank_EL', field_index.get('%Rank')))
-            preds.append(Prediction(
+            preds.append(_make_pred(
                 kind=Kind.pMHC_presentation,
                 score=el_score if el_score is not None else 0.0,
-                percentile_rank=el_rank,
-                **shared))
+                percentile_rank=el_rank))
 
         elif has_log_score:
             # NetMHCpan 2.8: 1-log50k(aff), Affinity(nM), %Rank
             raw_score = _safe_float(fields, field_index['1-log50k(aff)'])
             ic50 = _safe_float(fields, field_index.get('Affinity(nM)'))
             rank = _safe_float(fields, field_index.get('%Rank'))
-            preds.append(Prediction(
+            preds.append(_make_pred(
                 kind=Kind.pMHC_affinity,
                 score=_affinity_score(ic50, raw_score),
                 value=ic50,
-                percentile_rank=rank,
-                **shared))
+                percentile_rank=rank))
 
         elif has_plain_score:
             # NetMHCpan 3.0 or 4.0 BA mode: Score, Aff(nM), %Rank
@@ -691,19 +697,17 @@ def parse_netmhcpan_to_preds(
 
             if ic50 is not None:
                 # BA mode — has affinity
-                preds.append(Prediction(
+                preds.append(_make_pred(
                     kind=Kind.pMHC_affinity,
                     score=_affinity_score(ic50, raw_score),
                     value=ic50,
-                    percentile_rank=rank,
-                    **shared))
+                    percentile_rank=rank))
             else:
                 # 4.0 EL mode — Score and %Rank only, no Aff(nM)
-                preds.append(Prediction(
+                preds.append(_make_pred(
                     kind=Kind.pMHC_presentation,
                     score=raw_score if raw_score is not None else 0.0,
-                    percentile_rank=rank,
-                    **shared))
+                    percentile_rank=rank))
         else:
             raise ValueError(
                 "Could not determine score columns from header: %s" % header_fields)

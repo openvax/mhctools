@@ -27,7 +27,7 @@ Before telling the user a change is "complete":
 ## Scripts
 
 - `./develop.sh` — editable install (dev mode)
-- `./lint.sh` — ruff check
+- `./lint.sh` — ruff check + ty type check
 - `./test.sh` — pytest (with coverage where configured)
 - `./deploy.sh [version]` — lint → test → optional version bump → build → twine upload → tag → push
 - `python scripts/predictor_matrix.py` — regenerate `docs/predictor-matrix.md` (add new predictors to `scripts/predictor_matrix.py` first; a test fails if one is missing)
@@ -37,7 +37,7 @@ Before telling the user a change is "complete":
 ## Code Style
 
 - Python 3.11+
-- Lint: ruff (config in `pyproject.toml`)
+- Lint: ruff + ty (config in `pyproject.toml`)
 - Docstrings: numpy style
 - Bugfixes include a regression test where feasible
 - mhctools wraps external predictors (mhcflurry, netMHCpan, etc.) — keep predictor adapters thin; push generic logic upstream into topiary when possible.

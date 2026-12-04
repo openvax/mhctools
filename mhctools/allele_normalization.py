@@ -6,20 +6,30 @@ resolution belong at the adapter boundary, never in these identity keys.
 
 from functools import lru_cache
 from importlib.metadata import version
+from typing import TypedDict
 
 from mhcgnomes import Allele, AlleleWithoutGene, Pair, ParseError, parse
 
 
+class _ParserOptions(TypedDict):
+    use_allele_aliases: bool
+    infer_class2_pairing: bool
+    collapse_singleton_haplotypes: bool
+    collapse_singleton_serotypes: bool
+    max_allele_fields: int | None
+    raise_on_error: bool
+
+
 AlleleParseError = ParseError
 ALLELE_IDENTITY_POLICY = "mhctools-canonical-v1"
-PARSER_OPTIONS = dict(
-    use_allele_aliases=False,
-    infer_class2_pairing=False,
-    collapse_singleton_haplotypes=True,
-    collapse_singleton_serotypes=False,
-    max_allele_fields=None,
-    raise_on_error=True,
-)
+PARSER_OPTIONS: _ParserOptions = {
+    "use_allele_aliases": False,
+    "infer_class2_pairing": False,
+    "collapse_singleton_haplotypes": True,
+    "collapse_singleton_serotypes": False,
+    "max_allele_fields": None,
+    "raise_on_error": True,
+}
 
 
 class AlleleIdentityError(ValueError):
@@ -73,16 +83,41 @@ def _looks_like_invalid_allele_pair(normalized_name):
     parts = [part.strip() for part in normalized_name.split("/")]
     if len(parts) < 2 or any(not part for part in parts):
         return False
-    parse_opts = dict(PARSER_OPTIONS, raise_on_error=False)
-    first = parse(parts[0], **parse_opts)
+    first = parse(
+        parts[0],
+        use_allele_aliases=PARSER_OPTIONS["use_allele_aliases"],
+        infer_class2_pairing=PARSER_OPTIONS["infer_class2_pairing"],
+        collapse_singleton_haplotypes=PARSER_OPTIONS["collapse_singleton_haplotypes"],
+        collapse_singleton_serotypes=PARSER_OPTIONS["collapse_singleton_serotypes"],
+        max_allele_fields=PARSER_OPTIONS["max_allele_fields"],
+        raise_on_error=False,
+    )
     if first is None:
         return False
     default_species = getattr(first, "species", None)
     for part in parts[1:]:
-        part_opts = dict(parse_opts)
         if default_species is not None:
-            part_opts["default_species"] = default_species
-        if parse(part, **part_opts) is None:
+            parsed_part = parse(
+                part,
+                default_species=default_species,
+                use_allele_aliases=PARSER_OPTIONS["use_allele_aliases"],
+                infer_class2_pairing=PARSER_OPTIONS["infer_class2_pairing"],
+                collapse_singleton_haplotypes=PARSER_OPTIONS["collapse_singleton_haplotypes"],
+                collapse_singleton_serotypes=PARSER_OPTIONS["collapse_singleton_serotypes"],
+                max_allele_fields=PARSER_OPTIONS["max_allele_fields"],
+                raise_on_error=False,
+            )
+        else:
+            parsed_part = parse(
+                part,
+                use_allele_aliases=PARSER_OPTIONS["use_allele_aliases"],
+                infer_class2_pairing=PARSER_OPTIONS["infer_class2_pairing"],
+                collapse_singleton_haplotypes=PARSER_OPTIONS["collapse_singleton_haplotypes"],
+                collapse_singleton_serotypes=PARSER_OPTIONS["collapse_singleton_serotypes"],
+                max_allele_fields=PARSER_OPTIONS["max_allele_fields"],
+                raise_on_error=False,
+            )
+        if parsed_part is None:
             return False
     return True
 
@@ -163,7 +198,15 @@ def native_allele_identity(name):
     except ParseError:
         return name.strip().replace("*", "")
     if isinstance(parsed, Allele) and parsed.is_allele_group:
-        parsed = parse(normalized, **dict(PARSER_OPTIONS, use_allele_aliases=True))
+        parsed = parse(
+            normalized,
+            use_allele_aliases=True,
+            infer_class2_pairing=PARSER_OPTIONS["infer_class2_pairing"],
+            collapse_singleton_haplotypes=PARSER_OPTIONS["collapse_singleton_haplotypes"],
+            collapse_singleton_serotypes=PARSER_OPTIONS["collapse_singleton_serotypes"],
+            max_allele_fields=PARSER_OPTIONS["max_allele_fields"],
+            raise_on_error=PARSER_OPTIONS["raise_on_error"],
+        )
     return validate_allele_identity(parsed).to_string()
 
 

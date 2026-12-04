@@ -210,7 +210,7 @@ class CleaveNet:
             environment.update(TF_NUM_INTEROP_THREADS="1", TF_NUM_INTRAOP_THREADS="1")
             run_python_sidecar(
                 "CleaveNet", self.python, Path(__file__).with_name("cleavenet_sidecar.py"),
-                [self.home, input_path, output_path], timeout=self.subprocess_timeout,
+                [str(self.home), str(input_path), str(output_path)], timeout=self.subprocess_timeout,
                 environment=environment)
             output = json.loads(output_path.read_text())
         if output.get("sequences") != sequences or output.get("enzymes") != list(ENZYMES):

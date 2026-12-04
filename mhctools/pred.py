@@ -337,6 +337,7 @@ def _default_measurement_context(kind, value_is_present, status="available"):
 def _legacy_half_life_measurement_context(
         kind, value_is_present, status="available"):
     """Recover context that an old half-life kind encoded in its name."""
+    legacy = _LEGACY_HALF_LIFE_CONTEXT[kind]
     return intern_measurement_context(MeasurementContext(
         estimate_type="ml_predicted",
         status=status,
@@ -344,7 +345,9 @@ def _legacy_half_life_measurement_context(
         unit="hours" if status == "available" and value_is_present else None,
         transform=(
             "linear" if status == "available" and value_is_present else None),
-        **_LEGACY_HALF_LIFE_CONTEXT[kind],
+        matrix=legacy.get("matrix"),
+        compartment=legacy.get("compartment"),
+        pk_scope=legacy.get("pk_scope"),
     ))
 
 
@@ -706,12 +709,17 @@ class PeptideResult:
             pred for pred in self.preds
             if pred.kind == Kind.peptide_half_life
             and pred.score is not None
+            and pred.measurement_context is not None
             and pred.measurement_context.matrix is not None
             and (pred.measurement_context.matrix.lower() == matrix
                  or pred.measurement_context.matrix.lower().endswith(
                      " " + matrix))
         ]
-        return max(candidates, key=lambda pred: pred.score, default=None)
+        return max(
+            candidates,
+            key=lambda pred: pred.score if pred.score is not None else float("-inf"),
+            default=None,
+        )
 
     @property
     def peptide_half_life(self) -> Optional[Prediction]:

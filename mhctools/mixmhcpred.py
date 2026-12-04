@@ -110,12 +110,13 @@ class MixMHCpredResult:
         if self.table.empty:
             return []
 
-        peptide_index = self.table.columns.get_loc("Peptide")
+        columns = list(self.table.columns)
+        peptide_index = columns.index("Peptide")
         allele_columns = tuple(
             (
                 info,
-                self.table.columns.get_loc(f"Score_{info.native_allele}"),
-                self.table.columns.get_loc(f"%Rank_{info.native_allele}"),
+                columns.index(f"Score_{info.native_allele}"),
+                columns.index(f"%Rank_{info.native_allele}"),
             )
             for info in self.allele_info
         )
@@ -562,7 +563,7 @@ class MixMHCpred(BasePredictor):
             stdout_path = Path(temp_dir) / "stdout.txt"
             input_path.write_text("\n".join(peptide_list) + "\n")
             output_path = (
-                Path(persistent_dir) if output_motifs
+                Path(persistent_dir) if persistent_dir is not None
                 else Path(temp_dir) / "predictions.txt")
             args = [
                 self.executable,

@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 PEPSICKLE_SUBPROCESS_TIMEOUT_SECONDS = 300
 
-PEPSICKLE_MODELS = {
+PEPSICKLE_MODELS: dict[str, dict[str, object]] = {
     "pepsickle-in-vivo-" + population: dict(human_only=human)
     for population, human in (("human-only", True), ("all-mammal", False))
 }

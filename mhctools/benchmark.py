@@ -108,7 +108,7 @@ class BenchmarkPrediction:
         if self.scale not in ("native", "probability", "decision"):
             raise ValueError("Unknown prediction scale")
         if self.status == "scored":
-            if not _finite(self.value):
+            if self.value is None or not _finite(self.value):
                 raise ValueError("Scored predictions require finite values")
             if self.scale == "probability" and not 0 <= self.value <= 1:
                 raise ValueError("Probability must be within 0..1")
@@ -120,7 +120,8 @@ class BenchmarkPrediction:
             interval = tuple(self.interval)
             if (self.status != "scored" or len(interval) != 2 or
                     not all(_finite(v) for v in interval) or interval[0] > interval[1] or
-                    not _finite(self.interval_level) or not 0 < self.interval_level < 1 or
+                    self.interval_level is None or not _finite(self.interval_level) or
+                    not 0 < self.interval_level < 1 or
                     self.interval_target != "individual_measurement"):
                 raise ValueError("Intervals require ordered bounds, level and individual_measurement target")
             object.__setattr__(self, "interval", interval)

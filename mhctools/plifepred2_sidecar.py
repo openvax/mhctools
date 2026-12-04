@@ -65,6 +65,8 @@ def _offline_bootstrap():
         "_mhctools_optional_backend_bootstrap",
         Path(__file__).with_name("optional_backend.py"),
     )
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Could not load optional_backend.py bootstrap spec")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module._OFFLINE_BOOTSTRAP

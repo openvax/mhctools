@@ -84,7 +84,7 @@ class VaccineDose:
     unit: str
     basis: str
     source: str
-    molecular_weight_g_per_mol: float = None
+    molecular_weight_g_per_mol: float | None = None
 
     def __post_init__(self):
         if self.unit not in ("copies", "pmol", "ug"):
@@ -108,7 +108,11 @@ class VaccineDose:
         """Starting copies using the exact SI Avogadro constant."""
         if self.unit == "copies":
             return float(self.amount)
-        moles = self.amount * 1e-12 if self.unit == "pmol" else self.amount * 1e-6 / self.molecular_weight_g_per_mol
+        if self.unit == "pmol":
+            moles = self.amount * 1e-12
+        else:
+            assert self.molecular_weight_g_per_mol is not None
+            moles = self.amount * 1e-6 / self.molecular_weight_g_per_mol
         return moles * 6.02214076e23
 
 
@@ -253,13 +257,13 @@ class VaccineTrajectoryInput:
     delivery: str
     scenario: str
     rates: dict
-    initial_copies: float = None
-    signal_end: int = None
-    tap_max_length: int = None
-    class_ii_max_length: int = None
-    dose: VaccineDose = None
+    initial_copies: float | None = None
+    signal_end: int | None = None
+    tap_max_length: int | None = None
+    class_ii_max_length: int | None = None
+    dose: VaccineDose | None = None
     administration: str = "unspecified"
-    organism: str = None
+    organism: str | None = None
 
     def source_copies(self):
         """Resolve explicit dose or legacy copies; otherwise normalize to one."""

@@ -152,11 +152,7 @@ class CavacoHalfLife(AlleleFreePredictor):
                 "model": version,
                 "provided_pi": provided,
             }, sort_keys=True, separators=(",", ":"))
-            common = dict(
-                kind=Kind.peptide_half_life, peptide=item.sequence,
-                predictor_name="cavaco", predictor_version=version,
-                peptide_input=item,
-                cache_key=hashlib.sha256(fingerprint.encode()).hexdigest())
+            cache_key = hashlib.sha256(fingerprint.encode()).hexdigest()
             pi, np_percent, score, hours = None, None, None, None
             counts = Counter(item.sequence)
             if not error:
@@ -183,7 +179,15 @@ class CavacoHalfLife(AlleleFreePredictor):
                 score_semantics=None if error else "published Equation 1 ln(half-life in minutes)",
                 detail=detail)
             results.append(PeptideResult(preds=(Prediction(
-                score=score, value=hours, measurement_context=context, **common),)))
+                kind=Kind.peptide_half_life,
+                peptide=item.sequence,
+                score=score,
+                value=hours,
+                predictor_name="cavaco",
+                predictor_version=version,
+                peptide_input=item,
+                measurement_context=context,
+                cache_key=cache_key),)))
             qc.append(dict(
                 input_index=index, peptide=item.sequence,
                 occurrence_id=item.occurrence_id, status=context.status,

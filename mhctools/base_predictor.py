@@ -179,7 +179,7 @@ class BasePredictor:
         self.alleles = self._check_hla_alleles(
             alleles, valid_alleles, keep_unparseable=keep_unparseable_alleles)
 
-        if type(default_peptide_lengths) is int:
+        if isinstance(default_peptide_lengths, int):
             default_peptide_lengths = [default_peptide_lengths]
         if default_peptide_lengths is None:
             # Optional: a predictor that only scores explicitly supplied
@@ -544,9 +544,7 @@ class BasePredictor:
         """
         check_X = not self.allow_X_in_peptides
         check_lower = not self.allow_lowercase_in_peptides
-        check_min_length = self.min_peptide_length is not None
         min_length = self.min_peptide_length
-        check_max_length = self.max_peptide_length is not None
         max_length = self.max_peptide_length
         for index, p in enumerate(peptides):
             require_type(p, str, f"peptides: element at index {index}")
@@ -578,11 +576,11 @@ class BasePredictor:
                 )
             elif check_lower and not p.isupper():
                 raise ValueError("Invalid lowercase letters in peptide '%s'" % p)
-            elif check_min_length and len(p) < min_length:
+            elif min_length is not None and len(p) < min_length:
                 raise ValueError(
                     "Peptide '%s' too short (%d chars), must be at least %d" % (
                         p, len(p), min_length))
-            elif check_max_length and len(p) > max_length:
+            elif max_length is not None and len(p) > max_length:
                 raise ValueError(
                     "Peptide '%s' too long (%d chars), must be at most %d" % (
                         p, len(p), max_length))

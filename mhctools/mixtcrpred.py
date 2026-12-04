@@ -66,7 +66,7 @@ logger = logging.getLogger(__name__)
 UPSTREAM_REVISION = "acd6f57444bde675840890207c74ca3b0c7ffac2"
 ZENODO_RECORD = "7930623"
 ZENODO_API_URL = "https://zenodo.org/api/records/%s" % ZENODO_RECORD
-ZENODO_RETRY_DELAYS = (2, 5)
+ZENODO_RETRY_DELAYS: tuple[int, ...] = (2, 5)
 _RETRYABLE_HTTP_STATUS = frozenset((408, 429, 500, 502, 503, 504))
 _MODEL_MANIFEST = ".mhctools-mixtcrpred-models.json"
 _STANDARD_AMINO_ACIDS = frozenset("ACDEFGHIKLMNPQRSTVWYX-")
@@ -205,6 +205,7 @@ def classify_catalog_mhc(raw_mhc):
         identity = native_allele_identity(upstream)
     except AlleleIdentityError as error:
         parsed = parse(normalized, **PARSER_OPTIONS)
+        assert parsed is not None
         if isinstance(parsed, Allele):
             if parsed.is_allele_group:
                 target_kind = "allele_group"
@@ -232,7 +233,14 @@ def classify_catalog_mhc(raw_mhc):
     else:
         if isinstance(parsed, Allele) and parsed.is_allele_group:
             parsed = parse(
-                normalized, **dict(PARSER_OPTIONS, use_allele_aliases=True))
+                normalized,
+                use_allele_aliases=True,
+                infer_class2_pairing=PARSER_OPTIONS["infer_class2_pairing"],
+                collapse_singleton_haplotypes=PARSER_OPTIONS["collapse_singleton_haplotypes"],
+                collapse_singleton_serotypes=PARSER_OPTIONS["collapse_singleton_serotypes"],
+                max_allele_fields=PARSER_OPTIONS["max_allele_fields"],
+                raise_on_error=PARSER_OPTIONS["raise_on_error"],
+            )
         target_kind = "pair" if isinstance(parsed, Pair) else "allele"
     return MixTCRpredMHCTarget(
         upstream_mhc=upstream,

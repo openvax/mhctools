@@ -154,10 +154,15 @@ class PeptiVerseCPP(AlleleFreePredictor):
                 predictor_name="peptiverse-cpp", predictor_version=self.predictor_version,
                 peptide_input=item, cache_key=prediction_cache_key(item, self.artifact_inventory))
             results.append(PeptideResult(preds=(pred,)))
-            qc.append(dict(
-                row, input_index=i, peptide=item.sequence,
-                occurrence_id=item.occurrence_id, status=context.status,
-                outside_source_training_lengths=outside, reason=error))
+            qc.append({
+                **row,
+                "input_index": i,
+                "peptide": item.sequence,
+                "occurrence_id": item.occurrence_id,
+                "status": context.status,
+                "outside_source_training_lengths": outside,
+                "reason": error,
+            })
         self.last_qc = pd.DataFrame(qc)
         return results
 
