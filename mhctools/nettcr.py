@@ -226,6 +226,8 @@ class NetTCR:
         if n == 0:
             return np.zeros(0, dtype=np.float32)
         self._ensure_loaded()
+        interpreters = self._interpreters
+        assert interpreters is not None
 
         encoded = {"pep": _encode_feature(peptides, "pep")}
         for key in ("a1", "a2", "a3", "b1", "b2", "b3"):
@@ -233,7 +235,7 @@ class NetTCR:
                 [t.cdr_dict()[key] for t in tcrs], key)
 
         total = np.zeros(n, dtype=np.float64)
-        for interpreter in self._interpreters:
+        for interpreter in interpreters:
             inputs = interpreter.get_input_details()
             output = interpreter.get_output_details()[0]
             feed = {}
@@ -251,7 +253,7 @@ class NetTCR:
                 feed[det["index"]] = tensor
             out = interpreter.run(feed)[output["index"]]
             total += out.reshape(n)
-        return (total / len(self._interpreters)).astype(np.float32)
+        return (total / len(interpreters)).astype(np.float32)
 
     # ------------------------------------------------------------------
     # Public API

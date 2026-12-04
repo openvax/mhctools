@@ -25,6 +25,7 @@ Models are loaded lazily on first prediction and kept in memory for
 subsequent calls.
 """
 
+import importlib
 import os
 import sys
 
@@ -50,9 +51,9 @@ def _import_bigmhc_modules(bigmhc_dir):
         sys.path.insert(0, src_dir)
     try:
         # BigMHC modules use bare imports (e.g. "from bigmhc import BigMHC")
-        import bigmhc as bigmhc_mod
-        import mhcenc as mhcenc_mod
-        import encseq as encseq_mod
+        bigmhc_mod = importlib.import_module("bigmhc")
+        mhcenc_mod = importlib.import_module("mhcenc")
+        encseq_mod = importlib.import_module("encseq")
         return bigmhc_mod, mhcenc_mod, encseq_mod
     finally:
         if added:
@@ -108,8 +109,8 @@ class _BigMHCPairDataset(torch.utils.data.Dataset):
     def __len__(self):
         return len(self._batches)
 
-    def __getitem__(self, idx):
-        row_indices = self._batches[idx]
+    def __getitem__(self, index):
+        row_indices = self._batches[index]
         mhc = torch.stack([self._mhcenc[self._alleles[i]] for i in row_indices])
         pep = torch.stack([self._encpep(self._peptides[i]) for i in row_indices])
         return _BigMHCBatch(row_indices=row_indices, mhc=mhc, pep=pep)
@@ -234,6 +235,8 @@ class BigMHC(NewModelPredictorMixin):
         if not peptides and not alleles:
             return []
         self._ensure_loaded()
+        assert self._modules is not None
+        assert self._models is not None
         _, _, encseq_mod = self._modules
 
         data = _BigMHCPairDataset(

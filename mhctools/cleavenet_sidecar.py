@@ -3,6 +3,7 @@
 
 """Prediction-only bridge to the pinned, separately installed CleaveNet source."""
 
+import importlib
 import json
 import os
 from pathlib import Path
@@ -19,11 +20,11 @@ def main():
     sys.path.insert(0, str(root))
     os.chdir(root)
     import numpy as np
-    import tensorflow as tf
+    tf = importlib.import_module("tensorflow")
     if tf.__version__ != "2.18.0":
         raise RuntimeError("CleaveNet requires the reviewed TensorFlow 2.18.0 runtime")
-    import cleavenet
-    from cleavenet.utils import mmps
+    cleavenet = importlib.import_module("cleavenet")
+    mmps = importlib.import_module("cleavenet.utils").mmps
 
     sequences = json.loads(input_path.read_text())
     loader = cleavenet.data.DataLoader(

@@ -53,6 +53,7 @@ def create_input_peptides_files(
                     prefix_number=i // max_peptides_per_file,
                     prefix_name=key,
                     suffix=".txt")
+            assert input_file is not None
             input_file.write("%s\n" % p)
         if input_file is not None:
             file_names.append(input_file.name)

@@ -21,6 +21,8 @@ across the standalone wrappers (``predict_dataframe``, ``supported_kinds``,
 allele-independent ``kind_support`` shape used by Calis, DeepTAP, and ERAMER.
 """
 
+from typing import TYPE_CHECKING, Any
+
 import pandas as pd
 
 from .pred import COLUMNS
@@ -28,6 +30,10 @@ from .pred import COLUMNS
 
 class NewModelPredictorMixin:
     """Members shared by every new-model wrapper (allele-free or not)."""
+
+    if TYPE_CHECKING:
+        def kind_support(self) -> dict[Any, dict[str, str]]: ...
+        def predict(self, peptides: Any) -> Any: ...
 
     def __repr__(self):
         return str(self)
@@ -66,6 +72,9 @@ class AlleleFreePredictor(NewModelPredictorMixin):
     """
 
     mhc_class = "none"
+
+    if TYPE_CHECKING:
+        def _default_pred_kind(self) -> Any: ...
 
     def kind_support(self):
         return {

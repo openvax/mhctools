@@ -246,23 +246,24 @@ class CleavageResult:
 
     def to_dict(self):
         """Return JSON-compatible evidence with compact binary motif sites."""
-        result = dict(
-            peptide=self.peptide.to_dict(compact=True),
-            model=self.model.to_dict(), sites=[],
-            unsupported_reason=self.unsupported_reason,
-            conditions=self.conditions,
-            substrate_observation=self.substrate_observation)
+        sites: list[dict[str, object]] = []
         if self.model.evidence == "motif_rule":
             for site in self.sites:
                 row = dict(bond=site.bond, match=site.match,
                            source_bond=self.peptide.source_start + site.bond)
                 if site.reason != self.model.rule:
                     row["reason"] = site.reason
-                result["sites"].append(row)
+                sites.append(row)
         else:
-            result["sites"] = [
+            sites = [
                 dict(asdict(site), source_bond=self.peptide.source_start + site.bond)
                 for site in self.sites]
+        result = dict(
+            peptide=self.peptide.to_dict(compact=True),
+            model=self.model.to_dict(), sites=sites,
+            unsupported_reason=self.unsupported_reason,
+            conditions=self.conditions,
+            substrate_observation=self.substrate_observation)
         return {key: value for key, value in result.items()
                 if value is not None and value != ()}
 

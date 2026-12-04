@@ -12,8 +12,12 @@ import hashlib
 import json
 import math
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .peptide_input import CANONICAL_AMINO_ACIDS
+
+if TYPE_CHECKING:
+    from .cleavage import CleavageResult
 
 
 DELIVERY_MODALITIES = ("synthetic_long_peptide", "rna_encoded")
@@ -72,12 +76,12 @@ class CleavageTrack:
     context: str
     evidence_type: str
     scores: tuple
-    threshold: float = None
+    threshold: float | None = None
     units: str = "native model output"
     provenance: str = ""
-    evidence: object = None
+    evidence: "CleavageResult | None" = None
     start: int = 0
-    conditional_on: str = None
+    conditional_on: str | None = None
 
     def to_dict(self):
         """Serialize canonical evidence without repeating derived motif scores."""
@@ -162,7 +166,7 @@ class VaccineConstruct:
     identifier: str
     sequence: str
     delivery: str
-    routing: str = None
+    routing: str | None = None
     exposures: tuple = ()
     intended_epitopes: tuple = ()
     mhc_windows: tuple = ()
@@ -703,7 +707,7 @@ def _render_report_pdf(report, path, maximum_mhc_windows):
             fig = plt.figure(figsize=(16, figure_height))
             # A near-full-height axes keeps the band spacing that was chosen
             # in data units from being padded by default subplot margins.
-            ax = fig.add_axes([0.12, 0.048, 0.86, axes_fraction])
+            ax = fig.add_axes((0.12, 0.048, 0.86, axes_fraction))
             ax.set_xlim(0.1, length + 0.9)
             ax.set_ylim(ymin, ymax)
             ax.axis("off")

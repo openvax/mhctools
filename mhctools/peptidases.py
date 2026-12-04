@@ -75,6 +75,7 @@ class PeptidaseMotif:
             bonds = (len(seq) - self.removed,)
         else:
             bonds = range(1, len(seq))
+        assert self.model.rule is not None
         sites = []
         for bond in bonds:
             match = (re.search(self.left + "$", seq[:bond]) is not None and

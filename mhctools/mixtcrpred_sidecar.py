@@ -7,6 +7,7 @@
 """Isolated runtime bridge to a user-licensed MixTCRpred checkout."""
 
 from argparse import ArgumentParser
+import importlib
 import os
 from pathlib import Path
 import pickle
@@ -40,9 +41,10 @@ def main():
     import pandas as pd
     import torch
     from torch.utils.data import DataLoader
-    from src.dataloaders import db_transformer
-    from src.models import TransformerPredictor_AB_cdr123
-    from src.utils import compute_perc_rank
+    db_transformer = importlib.import_module("src.dataloaders").db_transformer
+    TransformerPredictor_AB_cdr123 = importlib.import_module(
+        "src.models").TransformerPredictor_AB_cdr123
+    compute_perc_rank = importlib.import_module("src.utils").compute_perc_rank
 
     frame = pd.read_csv(args.input, keep_default_na=False)
     dataset = db_transformer(

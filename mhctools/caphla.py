@@ -206,12 +206,14 @@ class CapHLA(NewModelPredictorMixin):
         self._torch = torch
 
     def _encode(self, sequences, max_length):
+        torch = self._torch
+        assert torch is not None
         indices = []
         for sequence in sequences:
             padded = sequence + "X" * (max_length - len(sequence))
             indices.append([_AMINO_ACID_INDEX[amino_acid] for amino_acid in padded])
-        values = self._torch.tensor(indices, dtype=self._torch.long)
-        return self._torch.nn.functional.one_hot(
+        values = torch.tensor(indices, dtype=torch.long)
+        return torch.nn.functional.one_hot(
             values, num_classes=len(_AMINO_ACIDS))
 
     def _check_peptides(self, peptides):
@@ -234,9 +236,11 @@ class CapHLA(NewModelPredictorMixin):
 
     def _predict_raw(self, peptides, allele_keys):
         self._ensure_loaded()
+        torch = self._torch
+        assert torch is not None
         outputs = {mode: [] for mode in self._active_modes()}
-        device = self._torch.device(self.device)
-        with self._torch.no_grad():
+        device = torch.device(self.device)
+        with torch.no_grad():
             for start in range(0, len(peptides), self.batch_size):
                 stop = start + self.batch_size
                 peptide_tensor = self._encode(peptides[start:stop], 25).to(device)
@@ -245,18 +249,18 @@ class CapHLA(NewModelPredictorMixin):
                 mhc_tensor = self._encode(mhc_sequences, 34).to(device)
                 if "el" in outputs:
                     fold_scores = [
-                        self._torch.softmax(
+                        torch.softmax(
                             model(peptide_tensor, mhc_tensor), dim=1)[:, 1]
                         for model in self._models["el"]
                     ]
-                    scores = self._torch.stack(fold_scores).mean(dim=0)
+                    scores = torch.stack(fold_scores).mean(dim=0)
                     outputs["el"].extend(scores.cpu().tolist())
                 if "ba" in outputs:
                     fold_scores = [
                         model(peptide_tensor, mhc_tensor)
                         for model in self._models["ba"]
                     ]
-                    scores = self._torch.stack(fold_scores).mean(dim=0)
+                    scores = torch.stack(fold_scores).mean(dim=0)
                     outputs["ba"].extend(scores.cpu().tolist())
         return outputs
 

@@ -355,6 +355,7 @@ class MHCflurry(BasePredictor):
         "per_allele",
     ))
     # Preserve the loaded model's keys instead of legacy two-field spelling.
+    _allele_model_names: dict[str, str]
     _check_hla_alleles = _resolve_supported_alleles
     allele_provenance = _allele_provenance
 
@@ -744,6 +745,7 @@ class MHCflurry_Affinity(BasePredictor):
 
     See https://github.com/openvax/mhcflurry
     """
+    _allele_model_names: dict[str, str]
     _check_hla_alleles = _resolve_supported_alleles
     allele_provenance = _allele_provenance
 

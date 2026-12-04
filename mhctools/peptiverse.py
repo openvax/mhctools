@@ -476,28 +476,31 @@ class PeptiVerse(AlleleFreePredictor):
         hours = iter(output["hours"])
         results = []
         for peptide_input, error in zip(peptide_inputs, errors):
-            common = {
-                "kind": Kind.peptide_half_life,
-                "peptide": peptide_input.sequence,
-                "predictor_name": self._predictor_name(),
-                "predictor_version": self.predictor_version,
-                "peptide_input": peptide_input,
-                "cache_key": prediction_cache_key(
-                    peptide_input, self.artifact_inventory),
-            }
+            cache_key = prediction_cache_key(
+                peptide_input, self.artifact_inventory)
             if error:
                 prediction = Prediction(
+                    kind=Kind.peptide_half_life,
+                    peptide=peptide_input.sequence,
                     score=None,
+                    predictor_name=self._predictor_name(),
+                    predictor_version=self.predictor_version,
+                    peptide_input=peptide_input,
                     measurement_context=self._measurement_context(
                         status="unsupported", detail=error),
-                    **common)
+                    cache_key=cache_key)
             else:
                 value = next(hours)
                 prediction = Prediction(
+                    kind=Kind.peptide_half_life,
+                    peptide=peptide_input.sequence,
                     score=value,
                     value=value,
+                    predictor_name=self._predictor_name(),
+                    predictor_version=self.predictor_version,
+                    peptide_input=peptide_input,
                     measurement_context=self._measurement_context(),
-                    **common)
+                    cache_key=cache_key)
             results.append(PeptideResult(preds=(prediction,)))
         return results
 

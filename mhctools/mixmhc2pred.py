@@ -231,13 +231,14 @@ def parse_mixmhc2pred_results(filename, alleles, cli_names):
 
     # itertuples mangles '%Rank_...' names, so index by position. Resolve the
     # column positions once, not per row.
-    peptide_idx = df.columns.get_loc("Peptide")
-    rank_idx = [df.columns.get_loc("%Rank_" + name) for name in cli_names]
-    score_idx = [df.columns.get_loc("Score_" + name) for name in cli_names]
+    columns = list(df.columns)
+    peptide_idx = columns.index("Peptide")
+    rank_idx = [columns.index("%Rank_" + name) for name in cli_names]
+    score_idx = [columns.index("Score_" + name) for name in cli_names]
 
     results = {}
     for row in df.itertuples(index=False):
-        peptide = row[peptide_idx]
+        peptide = str(row[peptide_idx])
         preds = [
             Prediction(
                 kind=Kind.pMHC_presentation,

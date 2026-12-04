@@ -17,6 +17,7 @@ before construction. Half-life remains the default for existing callers.
 
 from argparse import ArgumentParser
 import csv
+import importlib
 import json
 from pathlib import Path
 import sys
@@ -62,7 +63,7 @@ def main():
 
     # Imported only inside this subprocess; these modules belong to the
     # separately licensed upstream snapshot, not to mhctools.
-    import inference
+    inference = importlib.import_module("inference")
 
     class _UnusedEmbedder:
         def __init__(self, *args, **kwargs):
@@ -71,8 +72,8 @@ def main():
     # Upstream eagerly constructs these two large remote models even when the
     # manifest contains no SMILES endpoint. They cannot affect sequence
     # inference, so prevent both the load and any attempted hub access.
-    inference.SMILESEmbedder = _UnusedEmbedder
-    inference.ChemBERTaEmbedder = _UnusedEmbedder
+    setattr(inference, "SMILESEmbedder", _UnusedEmbedder)
+    setattr(inference, "ChemBERTaEmbedder", _UnusedEmbedder)
 
     predictor = inference.PeptiVersePredictor(
         manifest_path=args.manifest,

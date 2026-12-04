@@ -12,6 +12,7 @@ from pathlib import Path
 import platform
 import socket
 import sys
+from typing import Any, NoReturn
 
 
 def _sha256(path):
@@ -55,7 +56,7 @@ def runtime_identity(human_only, model_type):
     }
 
 
-def _network_disabled(*args, **kwargs):
+def _network_disabled(*args: Any, **kwargs: Any) -> NoReturn:
     raise RuntimeError("Network access is disabled during Pepsickle inference")
 
 
@@ -68,8 +69,8 @@ def main():
     # Inference uses installed assets only. The Docker launcher additionally
     # disables networking at the container boundary.
     socket.socket.connect = _network_disabled
-    socket.create_connection = _network_disabled
-    socket.getaddrinfo = _network_disabled
+    setattr(socket, "create_connection", _network_disabled)
+    setattr(socket, "getaddrinfo", _network_disabled)
     from pepsickle.model_functions import (
         initialize_epitope_model, initialize_digestion_model,
         initialize_digestion_gb_model, predict_protein_cleavage_locations,
