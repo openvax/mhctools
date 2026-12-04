@@ -816,10 +816,11 @@ class NumpyTFLiteInterpreter:
                 axes = tuple(int(a) for a in axes_arr.reshape(-1))
                 out = np.max(x, axis=axes, keepdims=op.options["keep_dims"])
             elif code == _OP_CONCATENATION:
-                tensors_in = [resolve(i) for i in op.inputs]
-                if any(t is None for t in tensors_in):
+                raw_tensors = [resolve(i) for i in op.inputs]
+                if any(t is None for t in raw_tensors):
                     raise ValueError("CONCATENATION received missing tensor")
-                out = np.concatenate(tensors_in, axis=op.options["axis"])
+                tensors_in = [t for t in raw_tensors if t is not None]
+                out = np.concatenate(tensors_in, axis=int(op.options["axis"]))
                 out = _apply_activation(out, op.options["fused_activation"])
             elif code == _OP_FULLY_CONNECTED:
                 x = resolve(op.inputs[0])
