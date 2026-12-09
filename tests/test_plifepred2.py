@@ -20,9 +20,11 @@ end-to-end tests run only when both ``PLIFEPRED2_HOME`` (an installed
 directory) are set.
 """
 
+from functools import lru_cache
 import math
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 
 import pytest
@@ -430,9 +432,44 @@ def test_all_unsupported_partial_batch_does_not_run_sidecar(
 
 # --- end-to-end (opt-in) ----------------------------------------------------
 
+@lru_cache(maxsize=None)
+def _plifepred2_ready():
+    if not os.environ.get("PLIFEPRED2_HOME"):
+        return False
+    try:
+        predictor = PlifePred2()
+    except (FileNotFoundError, ValueError):
+        return False
+    try:
+        result = subprocess.run(
+            [predictor.plifepred2_python, "-c", "import joblib, pandas, sklearn"],
+            capture_output=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
 requires_plifepred2 = pytest.mark.skipif(
-    not os.environ.get("PLIFEPRED2_HOME"),
-    reason="set PLIFEPRED2_HOME to run this")
+    "not _plifepred2_ready()",
+    reason="PlifePred2 1.1.0 not provisioned (set PLIFEPRED2_HOME to a "
+           "plifepred2==1.1.0 package or refresh via "
+           "python scripts/setup_test_backends.py half-life)")
+
+
+def test_plifepred2_ready_returns_false_on_stale_install(tmp_path, monkeypatch):
+    """A stale/incomplete PLIFEPRED2_HOME (e.g. plifepred2==1.0 missing Sequence_model.sav) skips cleanly (#692)."""
+    stale_home = tmp_path / "plifepred2_v1"
+    stale_home.mkdir()
+    monkeypatch.setenv("PLIFEPRED2_HOME", str(stale_home))
+    monkeypatch.delenv("PFEATURE_HOME", raising=False)
+    monkeypatch.delenv("PLIFEPRED2_PYTHON", raising=False)
+    _plifepred2_ready.cache_clear()
+    try:
+        assert _plifepred2_ready() is False
+    finally:
+        _plifepred2_ready.cache_clear()
 
 
 @pytest.mark.requires_external_tool

@@ -10,7 +10,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from functools import lru_cache
 from tests.snapshot_fixtures import populate_snapshot
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -107,9 +109,58 @@ try:
 except FileNotFoundError:
     NETCLEAVE_DIR = None
 
+
+# Probed lazily and cached: collecting the unit tests in this module must not
+# spawn a subprocess or fail when a cached NetCleave artifact is present on
+# disk without a compatible Python environment (NETCLEAVE_PYTHON).
+@lru_cache(maxsize=None)
+def _runtime_ready():
+    if NETCLEAVE_DIR is None:
+        return False
+    try:
+        predictor_i = NetCleave_I(netcleave_path=NETCLEAVE_DIR)
+        NetCleave_II(netcleave_path=NETCLEAVE_DIR)
+    except (FileNotFoundError, ValueError):
+        return False
+    try:
+        result = subprocess.run(
+            [predictor_i.python_executable, "-c", "import Bio, keras, sklearn"],
+            capture_output=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
 requires_netcleave = pytest.mark.skipif(
-    NETCLEAVE_DIR is None,
-    reason="NetCleave not installed (set NETCLEAVE_DIR or clone to ~/NetCleave)")
+    "not _runtime_ready()",
+    reason="NetCleave not runnable (set NETCLEAVE_DIR and NETCLEAVE_PYTHON "
+           "to an interpreter with keras, scikit-learn, and biopython; "
+           "see docs/testing.md)")
+
+
+def test_runtime_ready_returns_false_when_python_lacks_keras(tmp_path, monkeypatch):
+    """A cached NetCleave checkout without keras in the sidecar Python skips cleanly (#692)."""
+    checkout = tmp_path / "netcleave"
+    checkout.mkdir()
+    populate_snapshot(checkout, "netcleave")
+    for mhc_class in ("I", "II"):
+        model_dir = checkout / "data" / "models" / f"{mhc_class}_mass-spectrometry_HLA"
+        model_dir.mkdir(parents=True, exist_ok=True)
+        (model_dir / f"{mhc_class}_mass-spectrometry_HLA_model.h5").touch()
+
+    monkeypatch.setattr("tests.test_netcleave.NETCLEAVE_DIR", checkout)
+    monkeypatch.delenv("NETCLEAVE_PYTHON", raising=False)
+    monkeypatch.setattr(
+        "tests.test_netcleave.subprocess.run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=1, stdout=b"", stderr=b"No module named 'keras'"),
+    )
+    _runtime_ready.cache_clear()
+    try:
+        assert _runtime_ready() is False
+    finally:
+        _runtime_ready.cache_clear()
 
 
 # Reference C-terminal cleavage scores from NetCleave's OWN CLI
