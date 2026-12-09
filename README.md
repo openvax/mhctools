@@ -1,4 +1,5 @@
 [![Tests](https://github.com/openvax/mhctools/actions/workflows/tests.yml/badge.svg)](https://github.com/openvax/mhctools/actions/workflows/tests.yml)
+[![Coverage Status](https://coveralls.io/repos/github/openvax/mhctools/badge.svg?branch=master&service=github)](https://coveralls.io/github/openvax/mhctools?branch=master)
 [![PyPI](https://img.shields.io/pypi/v/mhctools.svg?maxAge=1000)](https://pypi.org/project/mhctools/)
 [![Python versions](https://img.shields.io/pypi/pyversions/mhctools.svg)](https://pypi.org/project/mhctools/)
 [![License](https://img.shields.io/pypi/l/mhctools.svg)](https://github.com/openvax/mhctools/blob/master/LICENSE)
