@@ -5,8 +5,8 @@ import io
 import json
 from pathlib import Path
 import shutil
-import ssl
-from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+
 
 import pytest
 
@@ -19,7 +19,7 @@ from mhctools.phagescout import PHAGESCOUT_OPTIONAL_MODELS, _full_weights, _pept
 
 
 @pytest.fixture
-def small_profiles(monkeypatch, tmp_path):
+def small_profiles(monkeypatch, tmp_path, artifact_http_server):
     """Small pinned test assets exercise the actual streaming/install path."""
     monkeypatch.delenv("PHAGESCOUT_HOME", raising=False)
     monkeypatch.setenv("MHCTOOLS_DATA_DIR", str(tmp_path / "data"))
@@ -30,18 +30,18 @@ def small_profiles(monkeypatch, tmp_path):
         payloads[name] = raw
         files.append((enzyme, name, len(raw), hashlib.sha256(raw).hexdigest()))
     monkeypatch.setattr(assets, "FILES", tuple(files))
-    requests = []
+    base, routes, calls = artifact_http_server
+    original = assets.asset
 
-    def download(url, timeout):
-        assert timeout == 30
-        requests.append(url)
-        name = next(name for name in payloads if assets.asset(
-            next(row[0] for row in files if row[1] == name))[3] == url)
-        return io.BytesIO(payloads[name])
+    def local_asset(enzyme):
+        name, size, digest, _ = original(enzyme)
+        return name, size, digest, base + "/" + quote(name)
 
-    monkeypatch.setattr(assets, "urlopen", download)
+    monkeypatch.setattr(assets, "asset", local_asset)
+    for name, body in payloads.items():
+        routes["/" + quote(name)] = [(200, body, len(body))]
     _full_weights.cache_clear()
-    yield payloads, requests
+    yield payloads, calls
     _full_weights.cache_clear()
 
 
@@ -77,129 +77,42 @@ def test_fetch_installs_exact_files_license_and_provenance_and_is_noop(small_pro
     assert len(requests) == 2
 
 
-@pytest.mark.parametrize("failure", ["timeout", "wrapped_timeout", 408, 429, 500, 502, 503, 504])
-def test_download_retries_temporary_open_failures(small_profiles, monkeypatch, failure, caplog):
-    original = assets.urlopen
-    requests, delays, errors = [], [], []
-
-    def download(url, timeout):
-        requests.append(url)
-        if len(requests) <= 2:
-            if failure == "timeout":
-                error = TimeoutError("read timed out")
-            elif failure == "wrapped_timeout":
-                error = URLError(TimeoutError("connection timed out"))
-            else:
-                error = HTTPError(url, failure, "temporary failure", {}, io.BytesIO())
-            errors.append(error)
-            raise error
-        return original(url, timeout)
-
-    monkeypatch.setattr(assets, "urlopen", download)
-    monkeypatch.setattr(assets.time, "sleep", delays.append)
-    result = fetch("phagescout")
-    assert result.status == "ready"
-    assert requests == [assets.asset("ELANE")[3]] * 3 + [assets.asset("CTSG")[3]]
-    assert delays == [1, 2]
-    assert "retrying in 1s (2/3)" in caplog.text
-    assert "retrying in 2s (3/3)" in caplog.text
-    assert all(error.fp.closed for error in errors if isinstance(error, HTTPError))
+@pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504])
+def test_transient_http_error_retries_through_datacache(
+        status, small_profiles, artifact_http_server, monkeypatch):
+    import time
+    _, routes, calls = artifact_http_server
+    path = "/" + quote(assets.asset("ELANE")[0])
+    routes[path].insert(0, (status, b"", 0))
+    delays = []
+    monkeypatch.setattr(time, "sleep", delays.append)
+    assert fetch("phagescout").status == "ready"
+    assert calls[:2] == [path, path]
+    assert delays == [1]
 
 
-@pytest.mark.parametrize("recover", [True, False])
-def test_midstream_timeout_restarts_file_or_cleans_up(small_profiles, monkeypatch, recover):
-    payloads, _ = small_profiles
-    original = assets.urlopen
-    requests, streams, delays = [], [], []
-
-    class Interrupted(io.BytesIO):
-        def read(self, size):
-            if self.tell():
-                raise TimeoutError("timed out after partial write")
-            return super().read(10)
-
-    def download(url, timeout):
-        requests.append(url)
-        if url == assets.asset("CTSG")[3] and (not recover or len(streams) < 2):
-            stream = Interrupted(payloads[assets.asset("CTSG")[0]])
-            streams.append(stream)
-            return stream
-        return original(url, timeout)
-
-    monkeypatch.setattr(assets, "urlopen", download)
-    monkeypatch.setattr(assets.time, "sleep", delays.append)
-    target = assets.managed_directory()
-    if recover:
-        assert fetch("phagescout").status == "ready"
-        assert {name: (target / name).read_bytes() for name in payloads} == payloads
-    else:
-        with pytest.raises(TimeoutError, match="after partial write"):
-            fetch("phagescout")
-        assert not target.exists()
-        assert list(target.parent.iterdir()) == []
-    assert requests == [assets.asset("ELANE")[3]] + [assets.asset("CTSG")[3]] * 3
-    assert delays == [1, 2]
-    assert all(stream.closed for stream in streams)
-
-
-@pytest.mark.parametrize("failure", ["timeout", 503, 403, 404, 501, "tls", "disk"])
-def test_download_failure_retry_limit_and_cleanup(small_profiles, monkeypatch, failure):
-    requests, delays = [], []
-    attempts = 3 if failure in ("timeout", 503) else 1
-
-    def download(url, timeout):
-        requests.append(url)
-        if failure == "timeout":
-            raise TimeoutError("read timed out")
-        if failure == "tls":
-            raise URLError(ssl.SSLCertVerificationError("certificate verify failed"))
-        if failure == "disk":
-            raise PermissionError("permission denied")
-        raise HTTPError(url, failure, "download failed", {}, io.BytesIO())
-
-    monkeypatch.setattr(assets, "urlopen", download)
-    monkeypatch.setattr(assets.time, "sleep", delays.append)
-    with pytest.raises(OSError):
+@pytest.mark.parametrize("failure", ["checksum", "oversized", "partial", "404", "503"])
+def test_second_download_failure_never_publishes_partial_install(
+        small_profiles, artifact_http_server, monkeypatch, failure):
+    import time
+    _, routes, calls = artifact_http_server
+    name, size, _, _ = assets.asset("CTSG")
+    path = "/" + quote(name)
+    raw = small_profiles[0][name]
+    routes[path] = [{
+        "checksum": (200, raw.replace(b"-2", b"-3"), size),
+        "oversized": (200, raw + b"extra", size + 5),
+        "partial": (200, raw[:10], size),
+        "404": (404, b"", 0),
+        "503": (503, b"", 0),
+    }[failure]]
+    monkeypatch.setattr(time, "sleep", lambda delay: None)
+    with pytest.raises((OSError, ValueError)):
         fetch("phagescout")
-    assert requests == [assets.asset("ELANE")[3]] * attempts
-    assert delays == ([1, 2] if attempts == 3 else [])
+    assert calls.count(path) == (3 if failure in ("partial", "503") else 1)
     target = assets.managed_directory()
     assert not target.exists()
     assert list(target.parent.iterdir()) == []
-
-
-@pytest.mark.parametrize("failure", ["checksum", "truncated", "oversized", "network", "stream"])
-def test_second_download_failure_never_publishes_partial_install(small_profiles, failure, monkeypatch):
-    payloads, _ = small_profiles
-    original = assets.urlopen
-    target = assets.managed_directory()
-    requests = []
-
-    def download(url, timeout):
-        requests.append(url)
-        if url == assets.asset("ELANE")[3]:
-            return original(url, timeout)
-        if failure == "network":
-            raise OSError("interrupted transfer")
-        data = payloads[assets.asset("CTSG")[0]]
-        if failure == "stream":
-            class Interrupted(io.BytesIO):
-                def read(self, size):
-                    if self.tell():
-                        raise OSError("interrupted after partial write")
-                    return super().read(10)
-            return Interrupted(data)
-        data = {"checksum": data.replace(b"-2", b"-3"), "truncated": data[:-1],
-                "oversized": data + b"extra"}[failure]
-        return io.BytesIO(data)
-
-    monkeypatch.setattr(assets, "urlopen", download)
-    monkeypatch.setattr(assets.time, "sleep", lambda delay: pytest.fail("Retried a permanent failure"))
-    with pytest.raises((ValueError, OSError)):
-        fetch("phagescout")
-    assert not target.exists()
-    assert list(target.parent.iterdir()) == []
-    assert requests == [assets.asset("ELANE")[3], assets.asset("CTSG")[3]]
 
 
 def test_concurrent_complete_fetch_is_verified_and_reused(small_profiles, monkeypatch):

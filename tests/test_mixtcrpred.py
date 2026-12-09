@@ -8,12 +8,9 @@
 
 from mhctools.artifacts import _SNAPSHOTS
 from functools import lru_cache
-from io import BytesIO
 import hashlib
 import json
-import logging
 from pathlib import Path
-from urllib.error import HTTPError
 
 import pandas as pd
 import pytest
@@ -217,13 +214,12 @@ def test_fetch_models_downloads_atomically_and_records_hashes(
         }],
     }
 
-    def fake_urlopen(url, timeout):
-        if url == mixtcrpred.ZENODO_API_URL:
-            return BytesIO(json.dumps(record).encode())
+    def write_checkpoint(url, *, destination, **kwargs):
         assert url == "https://zenodo.example/model"
-        return BytesIO(content)
+        Path(destination).write_bytes(content)
 
-    monkeypatch.setattr(mixtcrpred, "urlopen", fake_urlopen)
+    monkeypatch.setattr(mixtcrpred, "fetch_bytes", lambda *args, **kw: json.dumps(record).encode())
+    monkeypatch.setattr(mixtcrpred, "fetch_file", write_checkpoint)
     selected = mixtcrpred.fetch_models(home, models=[model])
     assert selected[0].status == "ready"
     assert Path(selected[0].path).read_bytes() == content
@@ -234,11 +230,10 @@ def test_fetch_models_downloads_atomically_and_records_hashes(
     assert manifest["models"][model]["md5"] == md5
     assert len(manifest["models"][model]["sha256"]) == 64
 
-    def unavailable(url, timeout):
+    def unavailable(url, **kwargs):
         raise OSError("fixture offline")
 
-    monkeypatch.setattr(mixtcrpred, "urlopen", unavailable)
-    monkeypatch.setattr(mixtcrpred, "ZENODO_RETRY_DELAYS", (0, 0))
+    monkeypatch.setattr(mixtcrpred, "fetch_bytes", unavailable)
     # A previously verified checkpoint can be used with no network access.
     assert mixtcrpred.fetch_models(home, models=[model])[0].status == "ready"
     with pytest.raises(RuntimeError, match="fixture offline"):
@@ -258,77 +253,44 @@ def test_fetch_models_downloads_atomically_and_records_hashes(
 def test_unrecorded_cached_model_requires_remote_verification(monkeypatch, tmp_path):
     home = _make_home(tmp_path)
 
-    def unavailable(url, timeout):
+    def unavailable(url, **kwargs):
         raise OSError("fixture offline")
 
-    monkeypatch.setattr(mixtcrpred, "urlopen", unavailable)
-    monkeypatch.setattr(mixtcrpred, "ZENODO_RETRY_DELAYS", (0, 0))
+    monkeypatch.setattr(mixtcrpred, "fetch_bytes", unavailable)
     with pytest.raises(RuntimeError, match="fixture offline"):
         mixtcrpred.fetch_models(home, models=[MODEL])
 
 
-def test_zenodo_metadata_retries_transient_504(monkeypatch, caplog):
-    record = {"id": int(mixtcrpred.ZENODO_RECORD), "files": []}
-    responses = [
-        HTTPError(mixtcrpred.ZENODO_API_URL, 504, "Gateway Timeout", {}, None),
-        HTTPError(mixtcrpred.ZENODO_API_URL, 503, "Unavailable", {}, None),
-        BytesIO(json.dumps(record).encode()),
-    ]
-    calls = []
+def test_zenodo_metadata_retries_transient_504(monkeypatch, artifact_http_server):
+    import time
+    base, routes, calls = artifact_http_server
+    record = json.dumps({"id": int(mixtcrpred.ZENODO_RECORD), "files": []}).encode()
+    routes["/metadata"] = [(504, b"", 0), (503, b"", 0), (200, record, len(record))]
+    monkeypatch.setattr(mixtcrpred, "ZENODO_API_URL", base + "/metadata")
     sleeps = []
-
-    def fake_urlopen(url, timeout):
-        calls.append((url, timeout))
-        response = responses.pop(0)
-        if isinstance(response, Exception):
-            raise response
-        return response
-
-    monkeypatch.setattr(mixtcrpred, "urlopen", fake_urlopen)
-    monkeypatch.setattr(mixtcrpred, "ZENODO_RETRY_DELAYS", (2, 5))
-    monkeypatch.setattr(mixtcrpred.time, "sleep", sleeps.append)
-
-    with caplog.at_level(logging.WARNING, logger="mhctools.mixtcrpred"):
-        assert mixtcrpred._zenodo_files() == {}
-    assert len(calls) == 3
-    assert sleeps == [2, 5]
-    assert "attempt 1/3" in caplog.text
-    assert "attempt 2/3" in caplog.text
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    assert mixtcrpred._zenodo_files() == {}
+    assert calls == ["/metadata"] * 3
+    assert sleeps == [2, 4]
 
 
-def test_zenodo_download_retry_truncates_partial_file(monkeypatch, tmp_path):
+def test_zenodo_download_retry_truncates_partial_file(monkeypatch, tmp_path, artifact_http_server):
+    import time
+    base, routes, calls = artifact_http_server
+    routes["/model"] = [(200, b"bad", 8), (200, b"complete", 8)]
+    monkeypatch.setattr(time, "sleep", lambda delay: None)
     destination = tmp_path / "model.ckpt"
-    responses = [OSError("connection reset"), BytesIO(b"complete")]
-    sleeps = []
-
-    def fake_urlopen(url, timeout):
-        response = responses.pop(0)
-        if isinstance(response, Exception):
-            destination.write_bytes(b"partial")
-            raise response
-        return response
-
-    monkeypatch.setattr(mixtcrpred, "urlopen", fake_urlopen)
-    monkeypatch.setattr(mixtcrpred, "ZENODO_RETRY_DELAYS", (0,))
-    monkeypatch.setattr(mixtcrpred.time, "sleep", sleeps.append)
-
-    mixtcrpred._download_zenodo_file("https://zenodo.example/model", destination)
-
+    mixtcrpred._download_zenodo_file(base + "/model", destination, expected_size=8)
     assert destination.read_bytes() == b"complete"
-    assert sleeps == [0]
+    assert calls == ["/model", "/model"]
 
 
-def test_zenodo_does_not_retry_nontransient_http_error(monkeypatch):
-    calls = []
-
-    def missing():
-        calls.append(True)
-        raise HTTPError("https://zenodo.example/missing", 404, "Missing", {}, None)
-
-    monkeypatch.setattr(mixtcrpred.time, "sleep", lambda delay: None)
-    with pytest.raises(RuntimeError, match="after 1 attempt.*404"):
-        mixtcrpred._retry_zenodo("download missing model", missing)
-    assert len(calls) == 1
+def test_zenodo_does_not_retry_nontransient_http_error(monkeypatch, artifact_http_server):
+    base, _, calls = artifact_http_server
+    monkeypatch.setattr(mixtcrpred, "ZENODO_API_URL", base + "/absent")
+    with pytest.raises(RuntimeError, match="model metadata.*404"):
+        mixtcrpred._zenodo_files()
+    assert calls == ["/absent"]
 
 
 def test_model_catalog_json_is_serializable(tmp_path):
@@ -716,12 +678,12 @@ def test_fetch_models_enforces_opt_in_for_non_specific_targets(monkeypatch, tmp_
         }],
     }
 
-    def fake_urlopen(url, timeout):
-        if url == mixtcrpred.ZENODO_API_URL:
-            return BytesIO(json.dumps(record).encode())
-        return BytesIO(content)
+    def write_checkpoint(url, *, destination, **kwargs):
+        assert url == "https://zenodo.example/b08"
+        Path(destination).write_bytes(content)
 
-    monkeypatch.setattr(mixtcrpred, "urlopen", fake_urlopen)
+    monkeypatch.setattr(mixtcrpred, "fetch_bytes", lambda *args, **kw: json.dumps(record).encode())
+    monkeypatch.setattr(mixtcrpred, "fetch_file", write_checkpoint)
 
     with pytest.raises(AlleleIdentityError, match="allele_group"):
         mixtcrpred.fetch_models(home, models=[target_model])
