@@ -24,6 +24,7 @@ from inspect import Parameter, signature
 import logging
 from multiprocessing import cpu_count
 import os
+import re
 from subprocess import CalledProcessError, check_output
 import tempfile
 from typing import Literal
@@ -77,6 +78,51 @@ _supported_alleles_cache = {}
 # e.g. many non-human BoLA/Mamu names). The raw_name is the predictor's own
 # spelling, which is what must be passed back on the command line.
 _normalized_supported_cache = {}
+
+
+# NetMHCpan 3.0/4.x prints its default `-allname` path in the `-listMHC`
+# header (e.g. `#\t[-allname filename]  /path/to/data/allelenames File with
+# print names for alleles`). At prediction time NetMHCpan rejects any allele
+# missing from column 1 of that table even when `-listMHC` listed it (#681).
+_ALLNAME_HEADER_RE = re.compile(
+    r"^#\s*\[-allname\s+filename\]\s+(.+?)\s+File with print names for alleles\s*$"
+)
+_ALLNAME_HEADER_FALLBACK_RE = re.compile(
+    r"^#\s*\[-allname\s+filename\]\s+(\S+)"
+)
+
+
+def _extract_allelenames_path(supported_alleles_str: str) -> str | None:
+    """Return the `-allname` table path from a `-listMHC` header, if any."""
+    for line in supported_alleles_str.splitlines():
+        if not line.startswith("#"):
+            continue
+        match = _ALLNAME_HEADER_RE.match(line) or _ALLNAME_HEADER_FALLBACK_RE.match(line)
+        if match is not None:
+            path = match.group(1).strip()
+            if path and not path.startswith("$"):
+                return path
+    return None
+
+
+def _load_allelenames_from_header(supported_alleles_str: str) -> set[str] | None:
+    """Load column-1 allele names from the header's `-allname` file, if readable."""
+    path = _extract_allelenames_path(supported_alleles_str)
+    if path is None or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="ascii", errors="ignore") as handle:
+            names = {
+                parts[0]
+                for line in handle
+                if line.strip() and not line.lstrip().startswith("#")
+                for parts in (line.split(),)
+                if parts
+            }
+    except OSError as exc:
+        logger.debug("Could not read allelenames file %s: %s", path, exc)
+        return None
+    return names or None
 
 
 def _read_command_outputs(commands):
@@ -320,6 +366,25 @@ class BaseCommandlinePredictor(BasePredictor):
             }
             if len(supported_alleles) == 0:
                 raise ValueError("Unable to determine supported alleles")
+
+            # Cross-check against the predictor's `-allname` table when the
+            # `-listMHC` header reports a readable file: NetMHCpan 4.x prints
+            # alleles in `-listMHC` that are missing from `data/allelenames`
+            # (e.g. `DLA-8850801` in NetMHCpan 4.2, #681) and fails at runtime
+            # if passed them.
+            allelenames = _load_allelenames_from_header(supported_alleles_str)
+            if allelenames is not None:
+                filtered = supported_alleles & allelenames
+                if filtered:
+                    dropped = len(supported_alleles) - len(filtered)
+                    if dropped:
+                        logger.debug(
+                            "Filtered %d allele(s) from %s %s absent from allelenames table",
+                            dropped,
+                            command,
+                            supported_allele_flag,
+                        )
+                    supported_alleles = filtered
 
             # Sanity check that this really is an allele list and not, e.g., a
             # mismatched executable's usage/error text (which would otherwise

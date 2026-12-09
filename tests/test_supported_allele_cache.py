@@ -228,3 +228,81 @@ def test_no_info_spam(monkeypatch, caplog):
             *_KEY,
             raw_names={"HLA-A02:01", "BoLA-amani.1"})
     assert "Skipping allele" not in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Cross-checking -listMHC against NetMHCpan's data/allelenames (#681)
+# ---------------------------------------------------------------------------
+
+def test_allelenames_header_filters_missing_alleles(monkeypatch, tmp_path):
+    allelenames_dir = tmp_path / "netmhcpan data"
+    allelenames_dir.mkdir()
+    allelenames_path = allelenames_dir / "allelenames"
+    allelenames_path.write_text(
+        "HLA-A02:01 HLA-A*02:01\n"
+        "BoLA-1:00901 BoLA-1:00901\n"
+        "DLA-8803401 DLA-8803401\n"
+        "DLA-8850101 DLA-8850101\n",
+        encoding="ascii",
+    )
+    listmhc = (
+        f"#\t[-allname filename]  {allelenames_path} File with print names for alleles\n"
+        "HLA-A02:01\n"
+        "BoLA-1:00901\n"
+        "BoLA-100901\n"
+        "DLA-8803401\n"
+        "DLA-8850101\n"
+        "DLA-8850801\n"
+    ).encode("ascii")
+
+    monkeypatch.setattr(bcp, "check_output", lambda args: listmhc)
+    supported = BaseCommandlinePredictor._determine_supported_alleles(*_KEY)
+    assert supported == {"HLA-A02:01", "BoLA-1:00901", "DLA-8803401", "DLA-8850101"}
+
+    ok = _StubResolve(["DLA-88*034:01"], supported)
+    ok._resolve_supported_alleles()
+    assert ok._allele_cli_names == {"DLA-88*034:01": "DLA-8803401"}
+
+    missing = _StubResolve(["DLA-88*508:01"], supported)
+    with pytest.raises(UnsupportedAllele, match="DLA-88"):
+        missing._resolve_supported_alleles()
+
+
+@pytest.mark.parametrize(
+    "header_path",
+    [
+        "$NETMHCpan/data/allelenames",
+        "/nonexistent/path/to/data/allelenames",
+    ],
+)
+def test_allelenames_header_missing_or_unexpanded_path_falls_back(
+    monkeypatch, header_path
+):
+    listmhc = (
+        f"#\t[-allname filename]  {header_path} File with print names for alleles\n"
+        "HLA-A02:01\n"
+        "DLA-8850801\n"
+    ).encode("ascii")
+    monkeypatch.setattr(bcp, "check_output", lambda args: listmhc)
+    supported = BaseCommandlinePredictor._determine_supported_alleles(*_KEY)
+    assert supported == {"HLA-A02:01", "DLA-8850801"}
+
+
+def test_netmhcpan42_rejects_missing_allelenames_entry_upfront():
+    import shutil
+    from mhctools import NetMHCpan42
+
+    if shutil.which("netMHCpan-4.2") is None:
+        pytest.skip("netMHCpan-4.2 not installed")
+
+    # Clear process cache for netMHCpan-4.2 so this test exercises fresh lookup.
+    bcp._supported_alleles_cache.pop(("netMHCpan-4.2", "-listMHC"), None)
+    ok = NetMHCpan42(alleles=["DLA-88*034:01"], default_peptide_lengths=[9])
+    assert "DLA-88*034:01" in ok.alleles
+
+    # Only assert UnsupportedAllele if this NetMHCpan 4.2 build omits DLA-8850801
+    # from data/allelenames (the #681 upstream packaging bug).
+    if "DLA-8850801" not in (ok._supported_allele_names or ()):
+        with pytest.raises(UnsupportedAllele):
+            NetMHCpan42(alleles=["DLA-88*508:01"], default_peptide_lengths=[9])
+
