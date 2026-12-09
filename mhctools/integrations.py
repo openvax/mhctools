@@ -78,7 +78,6 @@ _EXECUTABLE_ARGS = {
 
 # Import predictor modules only when their runtime is actually requested.
 _SIDECAR_PROBES = {
-    "deepimmuno": ("deepimmuno_runtime_available", "DEEPIMMUNO_PYTHON"),
     "deeptap": ("deeptap_runtime_available", "DEEPTAP_PYTHON"),
     "tlimmuno2": ("tlimmuno2_runtime_available", "TLIMMUNO2_PYTHON"),
     "mixtcrpred": ("mixtcrpred_runtime_available", "MIXTCRPRED_PYTHON"),
@@ -257,9 +256,31 @@ print(json.dumps({'score': prediction.score, 'expected': expected, 'atol': smoke
                         "WEIRDO released reference score %s" % ("reproduced" if reproduced else "did not match"))
 
 
+def _probe_deepimmuno(path):
+    try:
+        from .deepimmuno import DeepImmuno
+        score = DeepImmuno(
+            alleles=["HLA-A*02:01"], deepimmuno_home=path
+        ).predict(["GILGFVFTL"])[0].preds[0].score
+    except Exception as error:  # report optional integration failures verbatim
+        return _ProbeResult(
+            False, False, "native DeepImmuno reference inference failed: %s" % error)
+    expected = 0.887171
+    reproduced = math.isclose(score, expected, abs_tol=1e-4)
+    detail = (
+        "reproduced DeepImmuno reference score %.6f natively in NumPy" % expected
+        if reproduced else
+        "inference ran but score %.8g did not match reference %.6f"
+        % (score, expected)
+    )
+    return _ProbeResult(True, reproduced, detail)
+
+
 def _run_probe(status, timeout):
     if status.name in _SIDECAR_PROBES:
         return _probe_sidecar(status.name, timeout)
+    if status.name == "deepimmuno":
+        return _probe_deepimmuno(status.path)
     if status.name == "weirdo":
         return _probe_weirdo(timeout)
     if status.name == "calis":

@@ -167,12 +167,14 @@ Inference runs natively on Python 3.11–3.14 without external TFLite wheels
 ([#651](https://github.com/openvax/mhctools/issues/651)); `mhctools[nettcr]`
 is kept as an empty compatibility extra.
 
-## DeepImmuno, TLimmuno2, and NetCleave (isolated TensorFlow)
+## TLimmuno2 and NetCleave (isolated TensorFlow)
 
-[DeepImmuno](predictors/immunogenicity.md#deepimmuno) and [TLimmuno2](predictors/immunogenicity.md#tlimmuno2) ship weights from the Keras 2 era. Modern TensorFlow
-reaches that API through the `tf-keras` shim with `TF_USE_LEGACY_KERAS=1`, which the wrappers
-set for their subprocess. [NetCleave](predictors/processing.md#netcleave) uses modern Keras in the same isolated
-runtime, without that per-process setting:
+[TLimmuno2](predictors/immunogenicity.md#tlimmuno2) ships weights from the Keras 2 era. Modern TensorFlow
+reaches that API through the `tf-keras` shim with `TF_USE_LEGACY_KERAS=1`, which the wrapper
+sets for its subprocess. [NetCleave](predictors/processing.md#netcleave) uses modern Keras in the same isolated
+runtime, without that per-process setting. ([DeepImmuno](predictors/immunogenicity.md#deepimmuno) runs natively in
+pure NumPy without TensorFlow; `DEEPIMMUNO_PYTHON` is only needed to cross-check
+against upstream `deepimmuno-cnn.py`.)
 
 ```sh
 python scripts/setup_test_backends.py keras --accept-license

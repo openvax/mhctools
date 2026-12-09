@@ -237,7 +237,7 @@ ROWS = [
          kinds=["immunogenicity"], mhc_class="I",
          inputs="peptides + alleles", lengths="9-10 only",
          artifact="deepimmuno",
-         install="`mhctools fetch deepimmuno` + Keras-2-capable Python",
+         install="`mhctools fetch deepimmuno` (runs natively in NumPy; no TensorFlow required)",
          license="open", page="predictors/immunogenicity.md#deepimmuno"),
     dict(family="immunogenicity", name="TLimmuno2",
          classes=["TLimmuno2"], cli=["tlimmuno2"],

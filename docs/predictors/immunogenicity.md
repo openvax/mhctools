@@ -89,13 +89,13 @@ only, and supports a fixed set of ~62 alleles, snapping anything else to the
 nearest it knows. It emits one `immunogenicity` prediction per (peptide,
 allele); `score` is in 0–1 (higher = more immunogenic).
 
-DeepImmuno ships its weights in-repo and is MIT-licensed, but its script loads
-them with an old Keras 2 / TensorFlow stack, so mhctools shells out to
-DeepImmuno's own CLI in a separate checkout. Run `mhctools fetch deepimmuno`,
-or point at a manual clone with `DEEPIMMUNO_HOME`, and set `DEEPIMMUNO_PYTHON`
-to an interpreter that has TensorFlow with Keras 2, or newer TensorFlow plus
-the `tf-keras` shim, since the wrapper sets `TF_USE_LEGACY_KERAS=1` for the
-subprocess.
+DeepImmuno ships its trained CNN weights in-repo and is MIT-licensed. mhctools
+reads the upstream checkpoint directly and runs inference **in-process in pure
+NumPy** — no TensorFlow or Keras-2 environment is required. Run
+`mhctools fetch deepimmuno` (or point at a manual clone with `DEEPIMMUNO_HOME`).
+Passing `deepimmuno_python=` explicitly still runs upstream `deepimmuno-cnn.py`
+in a TensorFlow / `tf-keras` interpreter for legacy compatibility or
+cross-checking.
 
 ```python
 from mhctools import DeepImmuno
