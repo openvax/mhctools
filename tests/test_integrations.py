@@ -170,7 +170,7 @@ def test_predictors_is_canonical_command_and_integrations_remains_alias(
     assert canonical_output == alias_output
 
 
-@pytest.mark.parametrize("name", ["deepimmuno", "deeptap", "tlimmuno2", "mixtcrpred"])
+@pytest.mark.parametrize("name", ["deeptap", "tlimmuno2", "mixtcrpred"])
 @pytest.mark.parametrize("returncode", [0, 1])
 def test_sidecar_probe_uses_configured_interpreter_and_environment(
         name, returncode, tmp_path, monkeypatch):
@@ -192,7 +192,7 @@ def test_sidecar_probe_uses_configured_interpreter_and_environment(
     command, options = calls[0]
     assert command[0] == str(python)
     assert options["timeout"] == 7
-    if name in ("deepimmuno", "tlimmuno2"):
+    if name == "tlimmuno2":
         assert options["env"]["TF_USE_LEGACY_KERAS"] == "1"
         assert "tf_keras" in command[2]
     elif name == "mixtcrpred":
@@ -205,7 +205,7 @@ def test_sidecar_probe_uses_configured_interpreter_and_environment(
     assert str(python) in status.detail
 
 
-@pytest.mark.parametrize("name", ["deepimmuno", "deeptap", "tlimmuno2", "mixtcrpred"])
+@pytest.mark.parametrize("name", ["deeptap", "tlimmuno2", "mixtcrpred"])
 def test_invalid_sidecar_is_reported_without_falling_back(name, monkeypatch):
     monkeypatch.setenv(name.upper() + "_PYTHON", "/missing/mhctools-sidecar-python")
     monkeypatch.setattr(integrations, "artifact_status", lambda *a, **kw: _artifact(name))
@@ -214,6 +214,36 @@ def test_invalid_sidecar_is_reported_without_falling_back(name, monkeypatch):
     assert status.runnable is False
     assert name.upper() + "_PYTHON" in status.detail
     assert "/missing/mhctools-sidecar-python" in status.detail
+
+
+def test_deepimmuno_probe_runs_natively_without_sidecar(monkeypatch):
+    monkeypatch.delenv("DEEPIMMUNO_PYTHON", raising=False)
+    monkeypatch.setattr(integrations, "artifact_status", lambda *a, **kw: _artifact("deepimmuno"))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("subprocess should not be launched"))
+
+    class FakeDeepImmuno:
+        def __init__(self, alleles, deepimmuno_home=None):
+            self.alleles = alleles
+            self.deepimmuno_home = deepimmuno_home
+
+        def predict(self, peptides):
+            from mhctools import Kind, PeptideResult, Prediction
+            return [PeptideResult(preds=(
+                Prediction(
+                    kind=Kind.immunogenicity,
+                    score=0.887171,
+                    peptide=peptides[0],
+                    allele=self.alleles[0],
+                    predictor_name="deepimmuno",
+                ),
+            ))]
+
+    monkeypatch.setattr("mhctools.deepimmuno.DeepImmuno", FakeDeepImmuno)
+    status = integration_status("deepimmuno", check="reproduced")
+    assert status.runnable is True
+    assert status.reproduced is True
+    assert status.capability == "reproduced"
+    assert "NumPy" in status.detail
 
 
 def test_runtime_timeout_is_reported(monkeypatch):
@@ -276,6 +306,6 @@ def test_pepsickle_shared_interpreter_is_probed_once(monkeypatch):
 def test_every_artifact_has_a_probe_or_explicit_gap():
     names = {status.name for status in integrations.list_artifacts()}
     registered = set(integrations._EXECUTABLE_ARGS) | set(integrations._SIDECAR_PROBES) | {
-        "weirdo", "calis", "netchop", "mhcflurry", "mhcflurry-affinity", "pepsickle"}
+        "weirdo", "calis", "deepimmuno", "netchop", "mhcflurry", "mhcflurry-affinity", "pepsickle"}
     assert not registered.intersection(integrations._NO_RUNTIME_PROBE)
     assert names == registered | set(integrations._NO_RUNTIME_PROBE)

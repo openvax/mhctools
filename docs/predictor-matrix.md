@@ -288,7 +288,7 @@ See the [immunogenicity guide](predictors/immunogenicity.md) for examples and mo
 - CLI names: `deepimmuno`
 - Prediction kinds: `immunogenicity`
 - Default scanning lengths: 9-10 only
-- Installation: `mhctools fetch deepimmuno` + Keras-2-capable Python
+- Installation: `mhctools fetch deepimmuno` (runs natively in NumPy; no TensorFlow required)
 - License: open
 
 ### TLimmuno2
