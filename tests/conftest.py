@@ -58,3 +58,37 @@ class _RequireAllTests:
             terminalreporter.section("--require-all: incomplete test coverage", red=True)
             for nodeid in sorted(self.incomplete):
                 terminalreporter.write_line(nodeid)
+
+
+@pytest.fixture
+def artifact_http_server():
+    """Serve scripted (status, bytes, declared size) replies for artifact tests."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    routes, calls = {}, []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            calls.append(self.path)
+            replies = routes.get(self.path)
+            if not replies:
+                self.send_error(404)
+                return
+            status, body, size = replies.pop(0) if len(replies) > 1 else replies[0]
+            self.send_response(status)
+            self.send_header("Content-Length", str(size))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        try:
+            yield "http://127.0.0.1:%d" % server.server_port, routes, calls
+        finally:
+            server.shutdown()
+            thread.join()

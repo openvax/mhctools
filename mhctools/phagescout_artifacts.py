@@ -1,26 +1,17 @@
 """Pinned, optional CC BY 4.0 PhageScout DESeq2 peptide tables."""
 
 import errno
-import hashlib
 import json
-import logging
 import os
 from pathlib import Path
 import shutil
-import socket
 import tempfile
-import time
-from urllib.error import HTTPError, URLError
 from urllib.parse import quote
-from urllib.request import urlopen as _default_urlopen
 
 from datacache import fetch_file, require_online
 
 from ._resources import load_resource_bytes
 from .optional_backend import sha256_file
-
-urlopen = _default_urlopen
-
 
 RECORD = "21387981"
 LICENSE_URL = "https://creativecommons.org/licenses/by/4.0/legalcode"
@@ -31,59 +22,15 @@ FILES = (
     ("CTSG", "peptide_profile_cathepsin G.txt", 16304718,
      "e8d3a86c7d3fd4e44735f8036bc35f038342ebf8ea95c1f8669187337f7b6b0c"),
 )
-logger = logging.getLogger(__name__)
 
 
 def _download_profile(url, path, size, expected):
-    """Download, stream-bound, and verify one pinned Zenodo profile table.
-
-    Routes normal downloads through :func:`datacache.fetch_file` for atomic
-    staging, SHA-256 / size validation, retry backoff, and ``OPENVAX_OFFLINE``
-    enforcement. Preserves compatibility when ``urlopen`` is patched in tests.
-    """
-    require_online(url)
-    if urlopen is _default_urlopen:
-        fetch_file(
-            url,
-            destination=path,
-            force=True,
-            timeout=30,
-            expected_sha256=expected,
-            expected_size=size,
-            max_bytes=size,
-            max_retries=2,
-            retry_backoff=1,
-            raw=True,
-        )
-        return
-    for attempt in range(3):
-        try:
-            digest, downloaded = hashlib.sha256(), 0
-            with urlopen(url, timeout=30) as source, path.open("wb") as output:
-                for block in iter(lambda: source.read(1024 * 1024), b""):
-                    downloaded += len(block)
-                    if downloaded > size:
-                        raise ValueError("PhageScout download exceeds pinned size: " + path.name)
-                    digest.update(block)
-                    output.write(block)
-                output.flush()
-                os.fsync(output.fileno())
-            if downloaded != size or digest.hexdigest() != expected:
-                raise ValueError("PhageScout download checksum/size mismatch: " + path.name)
-            return
-        except (HTTPError, URLError, TimeoutError, socket.timeout) as error:
-            if isinstance(error, HTTPError):
-                retryable = error.code in (408, 429, 500, 502, 503, 504)
-                error.close()
-            else:
-                reason = error.reason if isinstance(error, URLError) else error
-                retryable = isinstance(reason, (TimeoutError, socket.timeout))
-            if not retryable or attempt == 2:
-                raise
-            delay = attempt + 1
-            logger.warning("PhageScout download failed for %s: %s; retrying in %ss (%s/3)",
-                           path.name, error, delay, attempt + 2)
-            time.sleep(delay)
+    """Stream and verify one pinned Zenodo profile table."""
+    fetch_file(
+        url, destination=path, force=True, timeout=30, raw=True,
+        expected_sha256=expected, expected_size=size, max_bytes=size,
+        max_retries=2, retry_backoff=1,
+    )
 
 
 def asset(enzyme):

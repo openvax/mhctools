@@ -28,12 +28,8 @@ import json
 import os
 import logging
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
-import time
-from urllib.error import HTTPError
-from urllib.request import urlopen as _default_urlopen
 
 from datacache import OfflineError, fetch_bytes, fetch_file, require_online
 from mhcgnomes import Allele, Pair, ParseError, parse
@@ -58,16 +54,11 @@ from .pred import (
 from .unsupported_residue import UnsupportedResidueError
 from .tcr import TCR
 
-urlopen = _default_urlopen
-
-
 logger = logging.getLogger(__name__)
 
 UPSTREAM_REVISION = "acd6f57444bde675840890207c74ca3b0c7ffac2"
 ZENODO_RECORD = "7930623"
 ZENODO_API_URL = "https://zenodo.org/api/records/%s" % ZENODO_RECORD
-ZENODO_RETRY_DELAYS: tuple[int, ...] = (2, 5)
-_RETRYABLE_HTTP_STATUS = frozenset((408, 429, 500, 502, 503, 504))
 _MODEL_MANIFEST = ".mhctools-mixtcrpred-models.json"
 _STANDARD_AMINO_ACIDS = frozenset("ACDEFGHIKLMNPQRSTVWYX-")
 
@@ -473,63 +464,17 @@ def select_catalog_models(
     return selected
 
 
-def _retry_zenodo(description, operation):
-    """Run an idempotent Zenodo read with bounded transient retries."""
-    attempts = len(ZENODO_RETRY_DELAYS) + 1
-    for attempt in range(1, attempts + 1):
-        try:
-            return operation()
-        except OfflineError:
-            raise
-        except (OSError, ValueError) as error:
-            retryable = (
-                not isinstance(error, HTTPError)
-                or error.code in _RETRYABLE_HTTP_STATUS
-            )
-            if not retryable or attempt == attempts:
-                raise RuntimeError(
-                    "Could not %s after %d attempt%s: %s" % (
-                        description,
-                        attempt,
-                        "" if attempt == 1 else "s",
-                        error,
-                    )) from error
-            delay = ZENODO_RETRY_DELAYS[attempt - 1]
-            logger.warning(
-                "MixTCRpred %s attempt %d/%d failed: %s; retrying in %ss",
-                description, attempt, attempts, error, delay,
-            )
-            time.sleep(delay)
-
-
 def _zenodo_files():
     require_online(ZENODO_API_URL)
-    if urlopen is _default_urlopen:
-        try:
-            raw = fetch_bytes(
-                ZENODO_API_URL,
-                timeout=60,
-                max_retries=len(ZENODO_RETRY_DELAYS),
-                retry_backoff=(
-                    ZENODO_RETRY_DELAYS[0] if ZENODO_RETRY_DELAYS else 0
-                ),
-            )
-            record = json.loads(raw.decode("utf-8"))
-        except OfflineError:
-            raise
-        except (OSError, ValueError) as error:
-            raise RuntimeError(
-                "Could not read MixTCRpred model metadata from %s: %s"
-                % (ZENODO_API_URL, error)) from error
-    else:
-        def read_metadata():
-            with urlopen(ZENODO_API_URL, timeout=60) as response:
-                return json.load(response)
-
-        record = _retry_zenodo(
-            "read MixTCRpred model metadata from %s" % ZENODO_API_URL,
-            read_metadata,
-        )
+    try:
+        raw = fetch_bytes(ZENODO_API_URL, timeout=60, max_retries=2, retry_backoff=2)
+        record = json.loads(raw.decode("utf-8"))
+    except OfflineError:
+        raise
+    except (OSError, ValueError) as error:
+        raise RuntimeError(
+            "Could not read MixTCRpred model metadata from %s: %s"
+            % (ZENODO_API_URL, error)) from error
     if str(record.get("id")) != ZENODO_RECORD:
         raise RuntimeError("Zenodo returned unexpected MixTCRpred record")
     return {entry["key"]: entry for entry in record.get("files", ())}
@@ -537,37 +482,18 @@ def _zenodo_files():
 
 def _download_zenodo_file(url, destination, expected_size=None):
     require_online(url)
-    if urlopen is _default_urlopen:
-        try:
-            fetch_file(
-                url,
-                destination=destination,
-                force=True,
-                timeout=120,
-                expected_size=expected_size,
-                max_bytes=expected_size,
-                max_retries=len(ZENODO_RETRY_DELAYS),
-                retry_backoff=(
-                    ZENODO_RETRY_DELAYS[0] if ZENODO_RETRY_DELAYS else 0
-                ),
-                raw=True,
-            )
-        except OfflineError:
-            raise
-        except (OSError, ValueError) as error:
-            raise RuntimeError(
-                "Could not download MixTCRpred checkpoint from %s: %s"
-                % (url, error)) from error
-        return
-
-    def download():
-        # Truncate on every attempt so a partial response is never appended to
-        # the retry. The caller checksum-verifies before atomic installation.
-        with urlopen(url, timeout=120) as response:
-            with Path(destination).open("wb") as output:
-                shutil.copyfileobj(response, output, length=1024 * 1024)
-
-    _retry_zenodo("download MixTCRpred checkpoint from %s" % url, download)
+    try:
+        fetch_file(
+            url, destination=destination, force=True, timeout=120,
+            expected_size=expected_size, max_bytes=expected_size,
+            max_retries=2, retry_backoff=2, raw=True,
+        )
+    except OfflineError:
+        raise
+    except (OSError, ValueError) as error:
+        raise RuntimeError(
+            "Could not download MixTCRpred checkpoint from %s: %s"
+            % (url, error)) from error
 
 
 def _hashes(path):
