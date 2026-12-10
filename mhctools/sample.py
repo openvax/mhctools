@@ -52,6 +52,8 @@ class MultiSample:
         -------
         dict mapping sample_name -> list of PeptideResult
         """
+        if not isinstance(peptides, str):
+            peptides = list(peptides)
         results = {}
         for sample_name, alleles in self.samples.items():
             predictor = self._make_predictor(alleles)
@@ -76,6 +78,8 @@ class MultiSample:
         -------
         dict mapping sample_name -> {sequence_name: list of PeptideResult}
         """
+        if peptide_lengths is not None and not isinstance(peptide_lengths, int):
+            peptide_lengths = list(peptide_lengths)
         results = {}
         for sample_name, alleles in self.samples.items():
             predictor = self._make_predictor(alleles)

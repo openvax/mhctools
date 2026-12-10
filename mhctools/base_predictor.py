@@ -89,6 +89,7 @@ def _peptide_contexts(
         n_flank_length = flank_length
     if c_flank_length is None:
         c_flank_length = flank_length
+    peptide_lengths = list(peptide_lengths)
 
     contexts = []
     for name, sequence in sequence_dict.items():

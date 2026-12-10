@@ -99,6 +99,33 @@ def test_prediction_uses_writable_scratch_not_model_checkout(tmp_path, monkeypat
     assert not list((checkout / "output").iterdir())
 
 
+def test_predict_proteins_accepts_one_shot_peptide_lengths(tmp_path, monkeypatch):
+    checkout = tmp_path / "netcleave"
+    checkout.mkdir()
+    populate_snapshot(checkout, "netcleave")
+    model = checkout / "model"
+    model.mkdir()
+    (model / "model_model.h5").touch()
+    predictor = NetCleave(netcleave_path=str(checkout), model_path=str(model))
+
+    captured = []
+
+    def fake_run_netcleave(requests):
+        captured.extend(requests)
+        return [0.5] * len(requests)
+
+    monkeypatch.setattr(predictor, "_run_netcleave", fake_run_netcleave)
+    results = predictor.predict_proteins(
+        {"p1": "SIINFEKLLDGH", "p2": "GILGFVFTLDGH"},
+        peptide_lengths=iter([9]),
+    )
+
+    assert set(results) == {"p1", "p2"}
+    assert [r.cleavage.peptide for r in results["p1"] if r.cleavage is not None] == ["SIINFEKLL"]
+    assert [r.cleavage.peptide for r in results["p2"] if r.cleavage is not None] == ["GILGFVFTL"]
+    assert [req[0] for req in captured] == ["SIINFEKLL", "GILGFVFTL"]
+
+
 # ---------------------------------------------------------------------------
 # Model tests — require a cloned NetCleave (weights) and a Python with
 # NetCleave's own deps (tensorflow/keras, scikit-learn, biopython).

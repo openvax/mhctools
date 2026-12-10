@@ -346,6 +346,8 @@ class NetTCR:
         """
         if isinstance(peptides, str):
             peptides = [peptides]
+        else:
+            peptides = list(peptides)
         if isinstance(tcrs, TCR):
             tcrs = [tcrs]
         tcrs = list(tcrs)
