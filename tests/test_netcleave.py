@@ -126,6 +126,65 @@ def test_predict_proteins_accepts_one_shot_peptide_lengths(tmp_path, monkeypatch
     assert [req[0] for req in captured] == ["SIINFEKLL", "GILGFVFTL"]
 
 
+@pytest.mark.parametrize("csv_body", [
+    # Missing requested row entirely.
+    "uniprot_id,epitope,cleavage_site,prediction\n",
+    # Row present with NaN prediction.
+    "uniprot_id,epitope,cleavage_site,prediction\n0,SIINFEKL,FEKLDGH,nan\n",
+])
+def test_run_netcleave_raises_on_missing_or_nan_output(tmp_path, monkeypatch, csv_body):
+    checkout = tmp_path / "netcleave"
+    checkout.mkdir()
+    populate_snapshot(checkout, "netcleave")
+    model = checkout / "model"
+    model.mkdir()
+    (model / "model_model.h5").touch()
+    predictor = NetCleave(netcleave_path=str(checkout), model_path=str(model))
+
+    def fake_run(command, *, cwd, capture_output, timeout):
+        workdir = Path(cwd)
+        input_csv = Path(command[command.index("--predict") + 1])
+        output_dir = workdir / "output"
+        output_dir.mkdir()
+        (output_dir / (input_csv.stem + "_NetCleave.csv")).write_text(csv_body)
+        return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr("mhctools.netcleave.subprocess.run", fake_run)
+    with pytest.raises(ValueError, match="missing valid prediction.*SIINFEKL"):
+        predictor._run_netcleave([("SIINFEKL", "SIINFEKLDGH", "FEKLDGH")])
+
+
+def test_netcleave_rejects_noncanonical_residues_before_running(tmp_path, monkeypatch):
+    from mhctools import UnsupportedResidueError
+
+    checkout = tmp_path / "netcleave"
+    checkout.mkdir()
+    populate_snapshot(checkout, "netcleave")
+    model = checkout / "model"
+    model.mkdir()
+    (model / "model_model.h5").touch()
+    predictor = NetCleave(netcleave_path=str(checkout), model_path=str(model))
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("subprocess should not be called on invalid residues")
+
+    monkeypatch.setattr("mhctools.netcleave.subprocess.run", fail_if_called)
+
+    with pytest.raises(UnsupportedResidueError) as exc_pep:
+        predictor.predict(["SIINXKL"], c_flanks=["DGH"])
+    assert exc_pep.value.field == "peptide"
+    assert exc_pep.value.residues == ("X",)
+
+    with pytest.raises(UnsupportedResidueError) as exc_flank:
+        predictor.predict(["SIINFEKL"], c_flanks=["DXH"])
+    assert exc_flank.value.field == "c_flank"
+    assert exc_flank.value.residues == ("X",)
+
+    with pytest.raises(UnsupportedResidueError) as exc_prot:
+        predictor.predict_proteins({"p1": "SIINFEKLLUXH"}, peptide_lengths=[9])
+    assert exc_prot.value.residues == ("U", "X")
+
+
 # ---------------------------------------------------------------------------
 # Model tests — require a cloned NetCleave (weights) and a Python with
 # NetCleave's own deps (tensorflow/keras, scikit-learn, biopython).

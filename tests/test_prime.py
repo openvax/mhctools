@@ -169,6 +169,21 @@ def test_prime_timeout_must_be_positive():
         PRIME(alleles=["HLA-A*02:01"], timeout=0)
 
 
+def test_prime_raises_when_output_omits_requested_peptide(monkeypatch):
+    predictor = PRIME(alleles=["HLA-A*02:01", "HLA-B*07:02"])
+
+    def fake_run(args, **kwargs):
+        with open(args[args.index("-o") + 1], "w") as handle:
+            handle.write(_PRIME_OUTPUT)
+
+    monkeypatch.setattr(
+        predictor, "_validate_mixmhcpred",
+        lambda: ("/opt/MixMHCpred", "3.0"))
+    monkeypatch.setattr("mhctools.prime.run_command", fake_run)
+    with pytest.raises(ValueError, match="missing 1 requested peptide.*MISSINGPEPTIDE"):
+        predictor.predict(["GILGFVFTL", "MISSINGPEPTIDE"])
+
+
 # --- end-to-end (requires a PRIME install) ----------------------------------
 
 PRIME_EXECUTABLE = os.environ.get("PRIME_EXECUTABLE") or shutil.which("PRIME")

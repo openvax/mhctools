@@ -515,8 +515,10 @@ class BasePredictor:
         # Avoid materializing the Cartesian product: scan observed pairs once,
         # checking membership against the allele/peptide sets, then compare
         # unique-pair count to the expected total.
-        alleles_set = set(alleles)
-        peptides_set = set(peptides)
+        alleles_list = list(alleles)
+        peptides_list = list(peptides)
+        alleles_set = set(alleles_list)
+        peptides_set = set(peptides_list)
         n_expected = len(alleles_set) * len(peptides_set)
         observed = set()
         for bp in binding_predictions:
@@ -531,8 +533,8 @@ class BasePredictor:
         # one expected pair is missing.
         if len(observed) < n_expected:
             # Iterate the original lists for a deterministic example pair.
-            for a in alleles:
-                for p in peptides:
+            for a in alleles_list:
+                for p in peptides_list:
                     if (a, p) not in observed:
                         raise ValueError(
                             "Missing predictions, example peptide='%s' allele='%s'. "

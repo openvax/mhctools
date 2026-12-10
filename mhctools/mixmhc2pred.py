@@ -226,6 +226,8 @@ def parse_mixmhc2pred_results(filename, alleles, cli_names):
     -------
     dict mapping peptide -> list of Prediction (one per allele)
     """
+    alleles = list(alleles)
+    cli_names = list(cli_names)
     df = pd.read_csv(filename, comment="#", sep="\t")
     if "Peptide" not in df.columns:
         raise ValueError("Unexpected MixMHC2pred output columns: %s"

@@ -553,6 +553,7 @@ def predict_cleavage_measurements(measurements, models):
     Only the exact canonical chemistry identifiers below can be represented
     by PeptideInput; all other chemistry remains an unsupported record.
     """
+    measurements = list(measurements)
     predictions = []
     for name in models:
         predictor, failure = _load_cleavage_predictor(name)

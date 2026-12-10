@@ -677,6 +677,18 @@ def test_peptide_contexts_accepts_one_shot_peptide_lengths():
     }
 
 
+def test_check_results_raises_on_missing_predictions_with_one_shot_iterators():
+    predictor = RandomBindingPredictor(
+        alleles=["HLA-A*02:01"],
+        default_peptide_lengths=[9])
+    with pytest.raises(ValueError, match="Missing predictions.*SIINFEKLL"):
+        predictor._check_results(
+            [],
+            peptides=iter(["SIINFEKLL"]),
+            alleles=iter(["HLA-A*02:01"]),
+        )
+
+
 # -- Compat layer --
 
 def test_binding_prediction_to_pred():

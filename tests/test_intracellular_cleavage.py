@@ -427,3 +427,19 @@ def test_cleavage_catalog_caches_until_rules_change():
         peptidases_module._RULES = original
 
     assert all(m.name != "custom-test-rule" for m in cleavage_models())
+
+
+def test_predict_cleavage_measurements_accepts_one_shot_iterator():
+    measurements = [
+        AssayMeasurement(**m) for m in _panel()["measurements"][:3]
+    ]
+    predictions = predict_cleavage_measurements(
+        iter(measurements),
+        ["thop1-observed", "nln-observed"],
+    )
+    by_model = {}
+    for pred in predictions:
+        by_model.setdefault(pred.model, []).append(pred)
+    assert set(by_model) == {"thop1-observed", "nln-observed"}
+    assert len(by_model["thop1-observed"]) == 3
+    assert len(by_model["nln-observed"]) == 3
