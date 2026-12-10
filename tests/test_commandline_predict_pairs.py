@@ -259,3 +259,44 @@ def test_predict_without_alleles_raises_rather_than_returning_nothing():
     with pytest.raises(ValueError, match="without alleles"):
         predictor.predict_peptides(["SIINFEKLL"])
     assert predictor.calls == []    # guarded before running any command
+
+
+@pytest.mark.parametrize("group_by_length", [False, True])
+def test_predict_peptides_accepts_one_shot_inputs(group_by_length):
+    predictor = _PairStubPredictor()
+    predictor.group_peptides_by_length = group_by_length
+    peptides = ["SIINFEKL", "GILGFVFTL"]
+    results = predictor.predict_peptides(iter(peptides))
+    assert sorted(p.peptide for p in results) == sorted(peptides)
+    assert len(predictor.predict_peptides(iter(()))) == 0
+
+
+@pytest.mark.parametrize("group_by_length", [False, True])
+def test_input_files_accept_iterators_without_a_size_limit(group_by_length):
+    from pathlib import Path
+    from mhctools.input_file_formats import create_input_peptides_files
+
+    peptides = ["SIINFEKL", "GILGFVFTL", "NLVPMVATV"]
+    paths = create_input_peptides_files(iter(peptides), group_by_length=group_by_length)
+    try:
+        groups = [Path(path).read_text().splitlines() for path in paths]
+        assert groups == ([peptides[:1], peptides[1:]] if group_by_length else [peptides])
+    finally:
+        for path in paths:
+            os.unlink(path)
+
+
+def test_failing_peptide_iterator_removes_partial_input_files(tmp_path, monkeypatch):
+    import tempfile
+    from mhctools.input_file_formats import create_input_peptides_files
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    def interrupted():
+        yield "SIINFEKL"
+        yield "GILGFVFTL"
+        raise ValueError("input interrupted")
+
+    with pytest.raises(ValueError, match="input interrupted"):
+        create_input_peptides_files(interrupted(), max_peptides_per_file=1)
+    assert list(tmp_path.iterdir()) == []

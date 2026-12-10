@@ -1090,6 +1090,9 @@ class BaseCommandlinePredictor(BasePredictor):
 
     def predict_peptides(self, peptides):
         self._require_alleles()
+        peptides = list(peptides)
+        if not peptides:
+            return BindingPredictionCollection([])
         return self._predict_binding_predictions_for_alleles(
             peptides=peptides,
             alleles=self.alleles,
