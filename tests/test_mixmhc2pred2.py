@@ -184,3 +184,15 @@ def test_predict_dataframe_validates_flanks(flank):
     predictor = MixMHC2pred(alleles=["DRB1_15_01"])
     with pytest.raises(ValueError, match=flank + " must have one entry per peptide"):
         predictor.predict_dataframe(["PKYVKQNTLKLAT"], **{flank: []})
+
+
+def test_predict_raises_when_output_omits_requested_peptide(monkeypatch):
+    predictor = MixMHC2pred(alleles=["DRB1_15_01", "HLA-DQA1*01:02-DQB1*06:02"])
+
+    def run(command, **kwargs):
+        with open(command[command.index("-o") + 1], "w") as output:
+            output.write(_MM2_OUTPUT)
+
+    monkeypatch.setattr("mhctools.mixmhc2pred.run_command", run)
+    with pytest.raises(ValueError, match="missing 1 requested peptide.*MISSINGPEPTIDE"):
+        predictor.predict(["PKYVKQNTLKLAT", "MISSINGPEPTIDE"])

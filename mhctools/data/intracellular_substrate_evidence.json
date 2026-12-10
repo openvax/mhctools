@@ -369,7 +369,7 @@
           "https://www.uniprot.org/uniprotkb/Q9UIQ6/entry"
         ],
         "assay": "Soluble recombinant human PLAP/IRAP trimming of antigenic peptide precursors, products identified by reverse-phase separation and mass spectrometry (Georgiadou et al. 2010, J Immunol 185:1584-1592)",
-        "limitations": "Exact-sequence lookup, not a trimming model. The source names this enzyme PLAP; the UniProt gene name is LNPEP and the mouse homolog is called IRAP. Digestions ran at pH 8.0 in Tris buffer with purified enzyme, which is not the acidified endosomal compartment the enzyme is proposed to act in; the paper performs no localization experiment. Reported bonds are those fixed by a single-residue product identity. Where the source detected trimming but no intermediate, cleavage is recorded without a bond rather than assigned to one. Non-detection is that assay's outcome and does not establish resistance elsewhere. The DIRSSVQNKL/DIRSSQVNKL resistant precursor is deliberately excluded pending mhctools issue 332."
+        "limitations": "Exact-sequence lookup, not a trimming model. The source names this enzyme PLAP; the UniProt gene name is LNPEP and the mouse homolog is called IRAP. Digestions ran at pH 8.0 in Tris buffer with purified enzyme, which is not the acidified endosomal compartment the enzyme is proposed to act in; the paper performs no localization experiment. Reported bonds are those fixed by a single-residue product identity. Where the source detected trimming but no intermediate, cleavage is recorded without a bond rather than assigned to one. Non-detection is that assay's outcome and does not establish resistance elsewhere. The resistant precursor DIRSSVQNKL matches Georgiadou 2010 results text, Table I, IEDB epitope 28403 (IRSSVQNKL), and natural source protein UniProt O84606 residues 100-109; the Figure 3F caption's DIRSSQVNKL is a VQ/QV transposition typo and remains excluded."
       },
       "cases": [
         {
@@ -485,6 +485,29 @@
             "observed_as": "accumulated product of the KSLYNTVATL digestion rather than a separately incubated substrate",
             "detection_limit": "not stated; resistance is the source's reported outcome under its own conditions",
             "source_location": "Figure 3E and Table I",
+            "nomenclature": "source calls the enzyme PLAP; UniProt gene name LNPEP"
+          }
+        },
+        {
+          "sequence": "DIRSSVQNKL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "no_cleavage_detected",
+          "bonds": [],
+          "interpretation": "Source reports this HLA-B*2705 precursor was highly resistant to PLAP with no detectable epitope or smaller peptide products, in contrast to high-concentration ERAP1 which produced 7-mer and 8-mer degradation products",
+          "source": "https://pubmed.ncbi.nlm.nih.gov/20592285/",
+          "source_measurement_id": "georgiadou2010-plap-fig3f",
+          "conditions": {
+            "pH": "8.0",
+            "temperature_C": "37",
+            "buffer": "50 mM Tris pH 8.0, 100 mM NaCl",
+            "substrate_concentration": "100 uM peptide with 90 nM or 810 nM enzyme; peptide in excess over enzyme",
+            "enzyme_preparation": "soluble human PLAP from residue 155 expressed in 293F cells, Ni-NTA and anion-exchange purified",
+            "incubation": "2 h",
+            "epitope_context": "HLA-B*2705 epitope IRSSVQNKL from Chlamydia trachomatis invasin repeat family phosphatase (UniProt O84606 residues 100-109, IEDB epitope 28403)",
+            "detection_limit": "not stated; resistance is the source's reported outcome under its own conditions",
+            "source_location": "Figure 3F and Table I",
+            "source_typo_note": "Figure 3F caption prints DIRSSQVNKL (VQ/QV transposition); results text, Table I, and natural source protein UniProt O84606 confirm DIRSSVQNKL",
             "nomenclature": "source calls the enzyme PLAP; UniProt gene name LNPEP"
           }
         },

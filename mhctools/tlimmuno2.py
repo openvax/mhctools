@@ -247,14 +247,23 @@ class TLimmuno2(NewModelPredictorMixin):
                     "TLimmuno2 produced no output file %r" % output_file_path)
             scores_by_pair = parse_tlimmuno2_results(output_file_path)
 
+        missing = [
+            (peptide, allele)
+            for peptide in dict.fromkeys(peptide_list)
+            for allele, key in zip(self.alleles, allele_keys)
+            if (peptide, key) not in scores_by_pair
+        ]
+        if missing:
+            sample = ", ".join("(%r, %r)" % pair for pair in missing[:5])
+            raise ValueError(
+                "TLimmuno2 output missing %d requested (peptide, allele) "
+                "prediction(s): %s" % (len(missing), sample))
+
         results = []
         for peptide in peptide_list:
             preds = []
             for allele, key in zip(self.alleles, allele_keys):
-                entry = scores_by_pair.get((peptide, key))
-                if entry is None:
-                    continue
-                score, percentile_rank = entry
+                score, percentile_rank = scores_by_pair[(peptide, key)]
                 preds.append(Prediction(
                     kind=Kind.immunogenicity,
                     score=score,

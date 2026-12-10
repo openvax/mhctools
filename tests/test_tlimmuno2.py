@@ -141,6 +141,24 @@ def test_peptide_validation(tmp_path):
     assert predictor.predict([]) == []
 
 
+def test_predict_raises_when_output_omits_requested_pair(tmp_path, monkeypatch):
+    predictor = TLimmuno2(
+        alleles=["DRB1_0803"], tlimmuno2_home=_stub_home(tmp_path))
+    predictor._valid_alleles = set(_VALID)
+
+    def fake_run(args, **kwargs):
+        outdir = args[args.index("--outdir") + 1]
+        with open(os.path.join(outdir, "result.csv"), "w") as handle:
+            handle.write(
+                ",pep,HLA,sequence,prediction,Rank\n"
+                "0,FHTMWHVTRGAVLMY,DRB1_0803,QEFFIASGAA,0.9874,0.0019\n"
+            )
+
+    monkeypatch.setattr("mhctools.tlimmuno2.run_command", fake_run)
+    with pytest.raises(ValueError, match="missing 1 requested .*GLLFRRLTSREVLLL"):
+        predictor.predict(["FHTMWHVTRGAVLMY", "GLLFRRLTSREVLLL"])
+
+
 # --- end-to-end (requires a TLimmuno2 checkout) -----------------------------
 
 try:
