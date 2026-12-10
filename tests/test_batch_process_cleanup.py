@@ -56,7 +56,11 @@ def _sleeper(tmp_path):
     child.write_text(
         "import os, signal, sys, time\nfrom pathlib import Path\n"
         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-        "Path(sys.argv[1]).write_text(str(os.getpid()))\ntime.sleep(30)\n")
+        "ready = Path(sys.argv[1])\n"
+        "tmp = ready.with_suffix('.tmp')\n"
+        "tmp.write_text(str(os.getpid()))\n"
+        "tmp.replace(ready)\n"
+        "time.sleep(30)\n")
     parent = tmp_path / "parent.py"
     parent.write_text(
         "import subprocess, sys\n"
