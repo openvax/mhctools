@@ -180,8 +180,17 @@ class MixMHC2pred(BasePredictor):
                     % (cli_names, stdout))
             remove(stdout_file_name)
 
+        missing = [
+            peptide for peptide in dict.fromkeys(peptide_list)
+            if peptide not in preds_by_peptide
+        ]
+        if missing:
+            raise ValueError(
+                "MixMHC2pred output missing %d requested peptide(s): %s"
+                % (len(missing), ", ".join(repr(p) for p in missing[:5])))
+
         return [
-            PeptideResult(preds=tuple(preds_by_peptide.get(peptide, ())))
+            PeptideResult(preds=tuple(preds_by_peptide[peptide]))
             for peptide in peptide_list
         ]
 

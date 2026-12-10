@@ -199,8 +199,17 @@ class DeepTAP(AlleleFreePredictor):
             preds_by_peptide = parse_deeptap_results(
                 output_file_path, self.task_type)
 
+        missing = [
+            peptide for peptide in dict.fromkeys(peptide_list)
+            if peptide not in preds_by_peptide
+        ]
+        if missing:
+            raise ValueError(
+                "DeepTAP output missing %d requested peptide(s): %s"
+                % (len(missing), ", ".join(repr(p) for p in missing[:5])))
+
         return [
-            PeptideResult(preds=tuple(preds_by_peptide.get(peptide, ())))
+            PeptideResult(preds=tuple(preds_by_peptide[peptide]))
             for peptide in peptide_list
         ]
 

@@ -149,6 +149,20 @@ def test_peptide_validation(tmp_path):
         predictor.predict([""])
 
 
+def test_predict_raises_when_output_omits_requested_peptide(tmp_path, monkeypatch):
+    predictor = DeepTAP(task_type="cla", deeptap_home=_stub_home(tmp_path))
+
+    def fake_run(args, **kwargs):
+        outdir = args[args.index("-o") + 1]
+        out_path = os.path.join(outdir, "deeptap_input_DeepTAP_cla_predresult.csv")
+        with open(out_path, "w") as handle:
+            handle.write("peptide,pred_score,pred_label\nAEASAAAAY,0.9795,1\n")
+
+    monkeypatch.setattr("mhctools.deeptap.run_command", fake_run)
+    with pytest.raises(ValueError, match="missing 1 requested peptide.*KADDDKPGA"):
+        predictor.predict(["AEASAAAAY", "KADDDKPGA"])
+
+
 # --- end-to-end (requires a DeepTAP checkout) -------------------------------
 
 try:

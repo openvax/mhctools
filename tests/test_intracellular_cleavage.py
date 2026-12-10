@@ -48,19 +48,27 @@ def test_reported_non_cleavage_never_becomes_a_site_label():
     assert lnpep.predict("SLYNTVATL").substrate_observation == "no_cleavage_detected"
 
 
-def test_disputed_source_sequence_is_excluded_from_curation():
-    # Georgiadou 2010 prints two different resistant precursors; see mhctools issue 332.
+def test_georgiadou_irap_resistant_precursor_resolved_via_uniprot():
+    # Georgiadou 2010 text, Table I, IEDB epitope 28403, and UniProt O84606
+    # residues 100-109 confirm DIRSSVQNKL; the Figure 3F caption's DIRSSQVNKL
+    # is a VQ/QV transposition typo (#332).
     catalog = load_json_resource("intracellular_substrate_evidence.json")
     panel = _panel()
     curated = {c["sequence"] for entry in catalog["models"] for c in entry["cases"]}
     curated |= {m["sequence"] for m in panel["measurements"]}
-    assert not curated & {"DIRSSVQNKL", "DIRSSQVNKL"}
-    # Both conflicting source strings stay on the record as an explicit exclusion.
-    lnpep = next(e for e in catalog["models"] if e["model"]["enzyme"] == "LNPEP")
-    for disputed in ("DIRSSVQNKL", "DIRSSQVNKL"):
-        assert disputed in lnpep["model"]["limitations"] or disputed in panel["notice"]
+    assert "DIRSSVQNKL" in curated
+    assert "DIRSSQVNKL" not in curated
+    # The Figure 3F caption typo remains documented in provenance.
+    lnpep_entry = next(e for e in catalog["models"] if e["model"]["enzyme"] == "LNPEP")
+    assert "DIRSSQVNKL" in lnpep_entry["model"]["limitations"]
+    assert "DIRSSQVNKL" in panel["notice"]
     lnpep = get_cleavage_model("lnpep-observed")
-    assert lnpep.predict("DIRSSVQNKL").unsupported_reason
+    resistant = lnpep.predict("DIRSSVQNKL")
+    assert resistant.substrate_observation == "no_cleavage_detected"
+    assert not resistant.sites
+    assert resistant.unsupported_reason is None
+    assert "O84606" in dict(resistant.conditions)["source_typo_note"]
+    assert lnpep.predict("DIRSSQVNKL").unsupported_reason
 
 
 def test_compartments_separate_cytosolic_and_endosomal_enzymes():
@@ -90,9 +98,9 @@ def test_intracellular_reference_reproduces_every_source_observation():
     predictions = predict_cleavage_measurements(measurements, data["models"])
     report = evaluate_benchmark(measurements, predictions, evaluation="reproduction")
     comparable = [r for r in report["records"] if r["exclusion"] is None]
-    assert len(measurements) == 42 and len(comparable) == 41
+    assert len(measurements) == 43 and len(comparable) == 42
     assert all(r["measurement"]["value"] == r["prediction"]["value"] for r in comparable)
-    assert sum(r["measurement"]["value"] == 0 for r in comparable) == 6
+    assert sum(r["measurement"]["value"] == 0 for r in comparable) == 7
     assert all(g["claim"] == "reproduction" for g in report["groups"])
     # Amidated substance P is outside the aminopeptidase P rule's documented input domain.
     amidated = [r for r in report["records"]
@@ -136,7 +144,8 @@ def test_intracellular_cli_reports_observations_and_missing_domains(capsys):
     main(["benchmark", "--reference-cleavage", "intracellular"])
     report = json.loads(capsys.readouterr().out)
     assert report["evaluation"] == "reproduction"
-    assert "issue 332" in report["dataset_notice"]
+    assert "DIRSSVQNKL" in report["dataset_notice"]
+    assert "O84606" in report["dataset_notice"]
     absent = [d for d in report["requested_domains"] if d["measurement_count"] == 0]
     assert {d["requested"]["name"] for d in absent} == {
         "antigen presentation in primary dendritic cells",
@@ -393,3 +402,28 @@ def test_predict_cleavage_enzyme_states_is_driven_by_requires_activation():
             predict_cleavage("MKTAYIAKQ", enzyme_states={"BOGUS": "active"})
     finally:
         peptidases_module._RULES = original
+
+
+def test_cleavage_catalog_caches_until_rules_change():
+    import mhctools.peptidases as peptidases_module
+    from dataclasses import replace as dc_replace
+
+    first = cleavage_models()
+    assert cleavage_models() is first
+    assert cleavage_models(include_optional=True) is cleavage_models(include_optional=True)
+
+    original = peptidases_module._RULES
+    try:
+        extra = dc_replace(
+            original[0],
+            model=dc_replace(original[0].model, name="custom-test-rule"),
+        )
+        peptidases_module._RULES = original + (extra,)
+        updated = cleavage_models()
+        assert updated is not first
+        assert any(m.name == "custom-test-rule" for m in updated)
+        assert get_cleavage_model("custom-test-rule").model.name == "custom-test-rule"
+    finally:
+        peptidases_module._RULES = original
+
+    assert all(m.name != "custom-test-rule" for m in cleavage_models())

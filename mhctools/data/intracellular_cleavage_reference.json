@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "license": "CC0-1.0",
-  "notice": "Manually curated factual observations with source identifiers for intracellular human peptidases. This is source reproduction, not independent validation, and it calibrates nothing about peptide lifetime in a cell. Every assay used purified or recombinant enzyme in buffer, not cytosol or endosome, and the IRAP digestions ran at pH 8.0 rather than an acidified compartment. Reported bonds are those a source's product identities pin down; other bonds are unlabelled rather than negative. Whole-substrate non-cleavage is recorded at the substrate_depletion endpoint as a binary detection label under the source's own limits, never as fractional depletion, and it retains that assay's scope. The disputed Georgiadou 2010 resistant precursor, reported as DIRSSVQNKL in the results and Table I but DIRSSQVNKL in the Figure 3F caption, is excluded pending mhctools issue 332. Thimet oligopeptidase contributes no non-cleavage record because every resistant peptide in its source is a hydroxyproline analogue or carries an N-terminal pyroglutamate, both outside the canonical-peptide input type. Cross-enzyme competition is unassessed.",
+  "notice": "Manually curated factual observations with source identifiers for intracellular human peptidases. This is source reproduction, not independent validation, and it calibrates nothing about peptide lifetime in a cell. Every assay used purified or recombinant enzyme in buffer, not cytosol or endosome, and the IRAP digestions ran at pH 8.0 rather than an acidified compartment. Reported bonds are those a source's product identities pin down; other bonds are unlabelled rather than negative. Whole-substrate non-cleavage is recorded at the substrate_depletion endpoint as a binary detection label under the source's own limits, never as fractional depletion, and it retains that assay's scope. The Georgiadou 2010 Figure 3F resistant precursor is curated as DIRSSVQNKL matching the results text, Table I, IEDB epitope 28403 (IRSSVQNKL), and natural source protein UniProt O84606 residues 100-109; the Figure 3F caption spelling DIRSSQVNKL is a VQ/QV transposition typo and is excluded. Thimet oligopeptidase contributes no non-cleavage record because every resistant peptide in its source is a hydroxyproline analogue or carries an N-terminal pyroglutamate, both outside the canonical-peptide input type. Cross-enzyme competition is unassessed.",
   "models": [
     "thop1-observed",
     "nln-observed",
@@ -1188,6 +1188,37 @@
       },
       "endpoint": "substrate_depletion",
       "value": 1
+    },
+    {
+      "measurement_id": "georgiadou2010-plap-fig3f-substrate",
+      "source_measurement_id": "georgiadou2010-plap-fig3f",
+      "source": "https://pubmed.ncbi.nlm.nih.gov/20592285/",
+      "dataset": "mhctools-intracellular-reference-v1",
+      "study": "https://pubmed.ncbi.nlm.nih.gov/20592285/",
+      "assay": "recombinant human enzyme precursor trimming with reverse-phase HPLC and mass spectrometry",
+      "sequence": "DIRSSVQNKL",
+      "chemistry": "linear_L_free",
+      "units": "binary",
+      "species": "Homo sapiens",
+      "matrix": "purified enzyme in buffer",
+      "split": "reference",
+      "family": "antigenic peptide precursor",
+      "enzyme": "LNPEP",
+      "conditions": {
+        "pH": "8.0",
+        "temperature_C": "37",
+        "buffer": "50 mM Tris pH 8.0, 100 mM NaCl",
+        "substrate_concentration": "100 uM peptide with 90 nM or 810 nM enzyme; peptide in excess over enzyme",
+        "enzyme_preparation": "soluble human PLAP from residue 155 expressed in 293F cells, Ni-NTA and anion-exchange purified",
+        "incubation": "2 h",
+        "epitope_context": "HLA-B*2705 epitope IRSSVQNKL from Chlamydia trachomatis invasin repeat family phosphatase (UniProt O84606 residues 100-109, IEDB epitope 28403)",
+        "detection_limit": "not stated; resistance is the source's reported outcome under its own conditions",
+        "source_location": "Figure 3F and Table I",
+        "source_typo_note": "Figure 3F caption prints DIRSSQVNKL (VQ/QV transposition); results text, Table I, and natural source protein UniProt O84606 confirm DIRSSVQNKL",
+        "nomenclature": "source calls the enzyme PLAP; UniProt gene name LNPEP"
+      },
+      "endpoint": "substrate_depletion",
+      "value": 0
     },
     {
       "measurement_id": "cottrell2000-xpnpep1-bradykinin-bond1",

@@ -48,9 +48,6 @@ exists. It is reviewed at release time.
   and NPEPPS also need exact substrate observations so their permissive rules
   gain reproduction records.
   [#334](https://github.com/openvax/mhctools/issues/334)
-- **Conflicting IRAP precursor sequence** in Georgiadou 2010 (`DIRSSVQNKL` in
-  the text and Table I, `DIRSSQVNKL` in the Figure 3F caption) blocks curating
-  that record. [#332](https://github.com/openvax/mhctools/issues/332)
 
 ## Benchmarks and validation
 

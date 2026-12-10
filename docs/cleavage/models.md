@@ -431,15 +431,14 @@ species-unspecified preparations and are excluded rather than relabelled human.
 a second ER enzyme. Its source digested peptides at pH 8.0 with purified
 enzyme, so the records describe that experiment, not an acidified endosome.
 
-The packaged intracellular reference contains 42 source observations across
-four models, including six reported non-cleavages. Forty-one reproduce; the
+The packaged intracellular reference contains 43 source observations across
+four models, including seven reported non-cleavages. Forty-two reproduce; the
 amidated substance P record abstains because C-amidation is outside the
-aminopeptidase P rule's documented input domain. One resistant IRAP precursor
-from Georgiadou 2010 is excluded entirely: the paper prints `DIRSSVQNKL` in
-its results and Table I but `DIRSSQVNKL` in the Figure 3F caption, and an
-exact-sequence catalog cannot silently pick one. Both strings are retained in
-the dataset notice, and the discrepancy is tracked in
-[known gaps](../known-gaps.md#cleavage-validation-and-coverage).
+aminopeptidase P rule's documented input domain. The resistant IRAP precursor
+from Georgiadou 2010 Figure 3F is curated as `DIRSSVQNKL`, matching the paper's
+results text, Table I, IEDB epitope 28403 (`IRSSVQNKL`), and natural source
+protein UniProt `O84606` (residues 100–109); the Figure 3F caption spelling
+`DIRSSQVNKL` is a `VQ`/`QV` transposition typo and remains excluded.
 
 Thimet oligopeptidase contributes no non-cleavage record at all. Every
 resistant peptide in its source is a hydroxyproline analogue or carries an
