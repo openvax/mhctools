@@ -94,7 +94,11 @@ def test_native_reference_timeout_stops_children(tmp_path):
     child.write_text(
         "import os, sys, time\nfrom pathlib import Path\n"
         "print('reference child active', flush=True)\n"
-        "Path(sys.argv[1]).write_text(str(os.getpid()))\ntime.sleep(60)\n")
+        "ready = Path(sys.argv[1])\n"
+        "tmp = ready.with_suffix('.tmp')\n"
+        "tmp.write_text(str(os.getpid()))\n"
+        "tmp.replace(ready)\n"
+        "time.sleep(60)\n")
     parent = tmp_path / "parent.py"
     parent.write_text(
         "import subprocess, sys\n"

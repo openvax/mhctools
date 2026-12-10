@@ -91,7 +91,11 @@ def test_timeout_stops_the_whole_process_group(
         "import os, signal, sys, time\nfrom pathlib import Path\n"
         "signal.signal(signal.SIGTERM, signal.SIG_IGN if sys.argv[2] == '1' "
         "else signal.SIG_DFL)\n"
-        "Path(sys.argv[1]).write_text(str(os.getpid()))\ntime.sleep(60)\n")
+        "ready = Path(sys.argv[1])\n"
+        "tmp = ready.with_suffix('.tmp')\n"
+        "tmp.write_text(str(os.getpid()))\n"
+        "tmp.replace(ready)\n"
+        "time.sleep(60)\n")
     parent = tmp_path / "parent.py"
     parent.write_text(
         "import signal, subprocess, sys, time\n"
