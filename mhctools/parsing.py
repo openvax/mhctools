@@ -36,14 +36,33 @@ NETMHC_TOKENS = {
     "Strong",
 }
 
+_COMMENT_ERROR_RE = re.compile(
+    r"^#\s*(?:fatal\s+)?error(?:\b|[:.!])",
+    re.IGNORECASE,
+)
+_WORD_ERROR_RE = re.compile(r"\berror\b", re.IGNORECASE)
+
+
 def check_stdout_error(stdout, program_name):
-    if "ERROR" in stdout.upper():
-        # if NetMHC* failed with an error then let's pull out the error
-        # message line and raise an exception with it
-        error_index = stdout.upper().index("ERROR")
-        stdout_after_error = stdout[error_index:]
-        error_line = stdout_after_error.split("\n")[0]
-        raise ValueError("%s failed - %s" % (program_name, error_line))
+    for raw_line in stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            # Banner comments echo working directories and file paths (e.g.
+            # "# PWD : /tmp/test_error_dir"); only flag explicit "# Error ..."
+            # diagnostics.
+            if _COMMENT_ERROR_RE.match(line):
+                raise ValueError("%s failed - %s" % (program_name, line))
+            continue
+        # Skip prediction table rows (which start with an integer position) and
+        # per-protein summary lines so sequence names containing "error" never
+        # trigger a false positive.
+        first_token = line.split(None, 1)[0]
+        if first_token.lstrip("-").isdigit() or line.startswith("Protein "):
+            continue
+        if _WORD_ERROR_RE.search(line):
+            raise ValueError("%s failed - %s" % (program_name, line))
 
 def split_stdout_lines(stdout):
     """
@@ -534,10 +553,10 @@ def _safe_float(fields, index):
 def _affinity_score(ic50, raw_score):
     """Compute a higher-is-better score from IC50 or raw log score.
 
-    If IC50 is valid, compute 1 - log(IC50)/log(50000).
+    If IC50 is strictly positive and finite, compute 1 - log(IC50)/log(50000).
     Otherwise fall back to raw_score (already higher-is-better for NetMHC tools).
     """
-    if ic50 is not None and valid_affinity(ic50):
+    if ic50 is not None and valid_affinity(ic50) and ic50 > 0:
         return 1.0 - (np.log(ic50) / np.log(50000))
     if raw_score is not None and np.isfinite(raw_score):
         return raw_score
@@ -923,11 +942,10 @@ def parse_netmhcstabpan(
     -----------------------------------------------------------------------------------------------------
     """
 
-    # the offset specified in "pos" (at index 0) is 1-based instead of 0-based. we adjust it to be
-    # 0-based, as in all the other netmhc predictors supported by this library.
-    transforms = {
-        0: lambda x: int(x) - 1,
-    }
+    check_stdout_error(stdout, "NetMHCstabpan")
+
+    # NetMHCstabpan already reports 0-based positions (0, 1, 2, ... in FASTA
+    # mode and 0 in peptide mode), unlike NetMHCpan 3+/4+ which are 1-based.
     return parse_stdout(
         stdout=stdout,
         prediction_method_name=prediction_method_name,
@@ -943,7 +961,7 @@ def parse_netmhcstabpan(
         # `value` in hours -- see BindingPrediction.to_pred. It deliberately
         # does NOT go through ic50_index: `affinity` is documented as an IC50,
         # and a duration must not be written there.
-        transforms=transforms)
+    )
 
 def parse_netmhciipan43_stdout(
         stdout,
