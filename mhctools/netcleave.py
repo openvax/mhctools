@@ -58,6 +58,7 @@ from .base_predictor import (
     _peptide_contexts,
 )
 from .pred import COLUMNS, Kind, PeptideResult, Prediction
+from .unsupported_residue import UnsupportedResidueError
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +67,10 @@ NETCLEAVE_TIMEOUT_SECONDS = 600
 # NetCleave needs 3 residues downstream of the peptide C-terminus to build
 # the 4+3 cleavage site; without them it cannot score the site.
 _C_FLANK_REQUIRED = 3
+
+# Upstream predict_csv.py encodes only the 20 canonical amino acids and
+# silently substitutes "YYYYYYY" for any unknown character.
+_VALID_AMINO_ACIDS = frozenset("ACDEFGHIKLMNPQRSTVWY")
 
 
 class NetCleave:
@@ -279,7 +284,12 @@ class NetCleave:
                     raise RuntimeError(
                         "NetCleave row %s epitope %r does not match the "
                         "requested peptide %r" % (key, seen, epitope))
-                scores.append(by_row.get(key, {}).get(expected_site.upper()))
+                score = by_row.get(key, {}).get(expected_site.upper())
+                if score is None:
+                    raise ValueError(
+                        "NetCleave output missing valid prediction for requested "
+                        "peptide %r (cleavage site %r)" % (epitope, expected_site))
+                scores.append(score)
             return scores
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -291,6 +301,32 @@ class NetCleave:
         if len(peptide) < 4 or len(c_flank) < _C_FLANK_REQUIRED:
             return ""
         return (peptide[-4:] + c_flank[:_C_FLANK_REQUIRED]).upper()
+
+    def _check_cleavage_residues(self, peptide, c_flank, *, index=None):
+        """Reject non-canonical residues before upstream silently maps them to YYYYYYY."""
+        invalid_pep = set(peptide.upper()) - _VALID_AMINO_ACIDS
+        if invalid_pep:
+            raise UnsupportedResidueError(
+                "Peptide %r contains characters NetCleave cannot encode: %s"
+                % (peptide, "".join(sorted(invalid_pep))),
+                peptides=(peptide,),
+                residues=invalid_pep,
+                input_indices=() if index is None else (index,),
+                field="peptide",
+                predictor_name=self.__class__.__name__,
+            )
+        downstream = c_flank[:_C_FLANK_REQUIRED]
+        invalid_flank = set(downstream.upper()) - _VALID_AMINO_ACIDS
+        if invalid_flank:
+            raise UnsupportedResidueError(
+                "c_flank %r for peptide %r contains characters NetCleave cannot encode: %s"
+                % (c_flank, peptide, "".join(sorted(invalid_flank))),
+                peptides=(c_flank,),
+                residues=invalid_flank,
+                input_indices=() if index is None else (index,),
+                field="c_flank",
+                predictor_name=self.__class__.__name__,
+            )
 
     # ------------------------------------------------------------------
     # Public API
@@ -340,6 +376,7 @@ class NetCleave:
                     peptide, c_flank, _C_FLANK_REQUIRED)
                 meta.append((peptide, n_flank, c_flank, None))
                 continue
+            self._check_cleavage_residues(peptide, c_flank, index=i)
             # Score each peptide in its own surrogate protein so its cleavage
             # site is well-defined regardless of repeats elsewhere.
             meta.append((peptide, n_flank, c_flank, len(requests)))
@@ -398,6 +435,7 @@ class NetCleave:
             if not expected_site:
                 meta.append((context, None))
                 continue
+            self._check_cleavage_residues(context.peptide, context.c_flank)
             meta.append((context, len(requests)))
             requests.append((
                 context.peptide,

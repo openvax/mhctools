@@ -196,3 +196,16 @@ def test_predict_raises_when_output_omits_requested_peptide(monkeypatch):
     monkeypatch.setattr("mhctools.mixmhc2pred.run_command", run)
     with pytest.raises(ValueError, match="missing 1 requested peptide.*MISSINGPEPTIDE"):
         predictor.predict(["PKYVKQNTLKLAT", "MISSINGPEPTIDE"])
+
+
+def test_parse_mixmhc2pred_accepts_one_shot_iterators():
+    alleles = ["HLA-DRA1*01:01-DRB1*15:01", "HLA-DQA1*01:02-DQB1*06:02"]
+    cli_names = ["DRB1_15_01", "DQA1_01_02__DQB1_06_02"]
+    path = _write_output()
+    try:
+        by_peptide = parse_mixmhc2pred_results(
+            path, iter(alleles), iter(cli_names))
+    finally:
+        os.remove(path)
+    assert set(by_peptide) == {"PKYVKQNTLKLAT", "GELIGTLNAAKVPAD"}
+    assert len(by_peptide["PKYVKQNTLKLAT"]) == 2
