@@ -12,6 +12,8 @@
 
 """Helpers for writing temporary peptide input files for external predictors."""
 
+from contextlib import ExitStack
+from pathlib import Path
 import tempfile
 
 def make_writable_tempfile(prefix_number, prefix_name, suffix):
@@ -31,31 +33,32 @@ def create_input_peptides_files(
     returns names of files.
     """
     if group_by_length:
-        peptide_lengths = {len(p) for p in peptides}
-        peptide_groups = {plen: [] for plen in peptide_lengths}
+        peptide_groups = {}
         for p in peptides:
-            peptide_groups[len(p)].append(p)
+            peptide_groups.setdefault(len(p), []).append(p)
     else:
         peptide_groups = {"": peptides}
 
-    file_names = []
-    for key, group in peptide_groups.items():
-        n_peptides = len(group)
-        if not max_peptides_per_file:
-            max_peptides_per_file = n_peptides
-        input_file = None
-        for i, p in enumerate(group):
-            if i % max_peptides_per_file == 0:
-                if input_file is not None:
+    with ExitStack() as rollback:
+        file_names = []
+        for key, group in peptide_groups.items():
+            file_number = 0
+            input_file = None
+            for i, p in enumerate(group):
+                if input_file is None or (max_peptides_per_file and i % max_peptides_per_file == 0):
+                    if input_file is not None:
+                        input_file.close()
+                    input_file = make_writable_tempfile(
+                        prefix_number=file_number,
+                        prefix_name=key,
+                        suffix=".txt")
+                    rollback.callback(Path(input_file.name).unlink, missing_ok=True)
+                    rollback.callback(input_file.close)
                     file_names.append(input_file.name)
-                    input_file.close()
-                input_file = make_writable_tempfile(
-                    prefix_number=i // max_peptides_per_file,
-                    prefix_name=key,
-                    suffix=".txt")
-            assert input_file is not None
-            input_file.write("%s\n" % p)
-        if input_file is not None:
-            file_names.append(input_file.name)
-            input_file.close()
+                    file_number += 1
+                assert input_file is not None
+                input_file.write("%s\n" % p)
+            if input_file is not None:
+                input_file.close()
+        rollback.pop_all()  # The caller now owns the completed files.
     return file_names
