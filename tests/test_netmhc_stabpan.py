@@ -186,3 +186,32 @@ def test_zero_half_life_is_kept_and_not_reconstructed_as_an_affinity():
     prediction = parse_netmhcstabpan(_zero_half_life_fixture())[0]
     assert prediction.affinity is None
     assert prediction.to_pred(kind=Kind.pMHC_stability).value == 0.0
+
+
+def test_parse_netmhcstabpan_preserves_zero_based_offsets():
+    from mhctools.parsing import parse_netmhcstabpan
+
+    fasta_fixture = "\n".join([
+        "# NetMHCstabpan version 1.0",
+        "-" * 100,
+        " pos      HLA         peptide         Identity       Pred     Thalf(h) %Rank_Stab BindLevel",
+        "-" * 100,
+        "    0  HLA-A*02:01    SIINFEKLL              p1      0.226       0.47      10.00",
+        "    1  HLA-A*02:01    IINFEKLLA              p1      0.210       0.44      11.00",
+        "    2  HLA-A*02:01    INFEKLLAA              p1      0.171       0.39      12.00",
+        "-" * 100,
+    ])
+    predictions = parse_netmhcstabpan(fasta_fixture)
+    assert [p.offset for p in predictions] == [0, 1, 2]
+    assert parse_netmhcstabpan(_STABPAN_FIXTURE)[0].offset == 0
+
+
+def test_parse_netmhcstabpan_raises_on_stdout_error():
+    from mhctools.parsing import parse_netmhcstabpan
+
+    error_stdout = (
+        "# NetMHCstabpan version 1.0\n"
+        "Error. NOT_AN_ALLELE cannot be found in hla_pseudo list\n"
+    )
+    with pytest.raises(ValueError, match="NetMHCstabpan failed"):
+        parse_netmhcstabpan(error_stdout)
