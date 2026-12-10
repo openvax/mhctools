@@ -636,6 +636,35 @@ def _nettcr_dataframe(column_names=None):
     return pd.DataFrame(values)
 
 
+def test_predict_accepts_one_shot_iterators():
+    predictor = _FakeNetTCR()
+    peptides = ["SPRWYFYYL", "AVFDRKSDAK"]
+    tcrs = [
+        TCR(cdr1a="KALYS", cdr2a="LLKGGEQ", cdr3a="GTEIGGGTSYGKLT",
+            cdr1b="MNHEY", cdr2b="SMNVEV", cdr3b="ASGTETQY"),
+        TCR(cdr1a="VGISA", cdr2a="LSSGK", cdr3a="AVFNTGNQFY",
+            cdr1b="SGDLS", cdr2b="YYNGEE", cdr3b="ASTPWGRGTDTQY"),
+    ]
+
+    results = predictor.predict(iter(peptides), iter(tcrs))
+
+    assert len(results) == 2
+    assert [[p.peptide for p in r.preds] for r in results] == [
+        ["SPRWYFYYL", "SPRWYFYYL"],
+        ["AVFDRKSDAK", "AVFDRKSDAK"],
+    ]
+    assert [[p.tcr for p in r.preds] for r in results] == [
+        ["GTEIGGGTSYGKLT/ASGTETQY", "AVFNTGNQFY/ASTPWGRGTDTQY"],
+        ["GTEIGGGTSYGKLT/ASGTETQY", "AVFNTGNQFY/ASTPWGRGTDTQY"],
+    ]
+
+    df = predictor.predict_dataframe(iter(peptides), iter(tcrs), sample_name="s1")
+    assert len(df) == 4
+    assert df["peptide"].tolist() == [
+        "SPRWYFYYL", "SPRWYFYYL", "AVFDRKSDAK", "AVFDRKSDAK",
+    ]
+
+
 def test_predict_dataframe_builds_tcrs_from_canonical_columns():
     predictor = _FakeNetTCR()
     df = _nettcr_dataframe()

@@ -620,6 +620,63 @@ def test_multi_sample_predict_dataframe():
     assert set(df["sample_name"]) == {"pat001", "pat002"}
 
 
+def test_multi_sample_predict_accepts_one_shot_iterators():
+    ms = MultiSample(
+        samples={
+            "pat001": ["HLA-A*02:01"],
+            "pat002": ["HLA-B*07:02"],
+        },
+        predictor_class=RandomBindingPredictor,
+        default_peptide_lengths=[9],
+    )
+    peptides = ["SIINFEKLL", "GILGFVFTL"]
+    results = ms.predict(iter(peptides))
+    assert set(results) == {"pat001", "pat002"}
+    for sample_name in ("pat001", "pat002"):
+        assert [pp.preds[0].peptide for pp in results[sample_name]] == peptides
+
+    df = ms.predict_dataframe(iter(peptides))
+    assert set(df["sample_name"]) == {"pat001", "pat002"}
+    assert len(df) == 4
+
+
+def test_multi_sample_predict_proteins_accepts_one_shot_peptide_lengths():
+    ms = MultiSample(
+        samples={
+            "pat001": ["HLA-A*02:01"],
+            "pat002": ["HLA-B*07:02"],
+        },
+        predictor_class=RandomBindingPredictor,
+        default_peptide_lengths=[9],
+    )
+    seqs = {"TP53": "SIINFEKLLAA"}
+    results = ms.predict_proteins(seqs, peptide_lengths=iter([9]))
+    assert set(results) == {"pat001", "pat002"}
+    for sample_name in ("pat001", "pat002"):
+        assert "TP53" in results[sample_name]
+        assert len(results[sample_name]["TP53"]) == 3
+
+    df = ms.predict_proteins_dataframe(seqs, peptide_lengths=iter([9]))
+    assert set(df["sample_name"]) == {"pat001", "pat002"}
+    assert len(df) == 6
+
+
+def test_peptide_contexts_accepts_one_shot_peptide_lengths():
+    from mhctools.base_predictor import _peptide_contexts
+
+    contexts = _peptide_contexts(
+        {"p1": "SIINFEKLL", "p2": "GILGFVFTL"},
+        iter([8, 9]),
+    )
+    by_protein = {}
+    for ctx in contexts:
+        by_protein.setdefault(ctx.source_sequence_name, []).append(ctx.peptide)
+    assert by_protein == {
+        "p1": ["SIINFEKL", "IINFEKLL", "SIINFEKLL"],
+        "p2": ["GILGFVFT", "ILGFVFTL", "GILGFVFTL"],
+    }
+
+
 # -- Compat layer --
 
 def test_binding_prediction_to_pred():

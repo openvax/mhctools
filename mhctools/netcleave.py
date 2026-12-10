@@ -376,8 +376,10 @@ class NetCleave:
         sequence_dict = _normalize_sequence_dict(sequence_dict)
         if peptide_lengths is None:
             peptide_lengths = [9] if self.mhc_class == "I" else [15]
-        if isinstance(peptide_lengths, int):
+        elif isinstance(peptide_lengths, int):
             peptide_lengths = [peptide_lengths]
+        else:
+            peptide_lengths = list(peptide_lengths)
 
         # Ensure at least 3 downstream residues are captured for the cleavage
         # site, even if the caller asks for a shorter recorded flank.
