@@ -20,6 +20,7 @@ fresh random scores on each call, so it can only be used for a structural
 smoke test).
 """
 
+import csv
 import math
 
 import pandas as pd
@@ -602,6 +603,51 @@ def test_predictor_info_includes_units(tmp_path):
         "predictor", "output_column", "score_field", "units",
         "higher_is_better"]
     assert list(info.units) == ["nM", "", "percentile", "hours"]
+
+
+def test_predict_table_preserves_csv_cells(tmp_path):
+    source, output = tmp_path / "input.csv", tmp_path / "result.csv"
+    source.write_text(
+        "peptide,allele,sample,cohort,measurement\n"
+        "SIINFEKL,HLA-A*02:01,001,NA,000.500\n"
+        "SIINFEKL,HLA-A*02:01,1,UK,1e-09\n"
+        "NaN,,null,,\n")
+    cli_main(["--input", str(source), "--out", str(output),
+              "--alleles-column", "allele", "--predictor", "random:score:score"])
+    with source.open() as f, output.open() as g:
+        rows = list(csv.DictReader(g))
+        scores = [row.pop("score") for row in rows]
+        assert [row.pop("score_best_allele") for row in rows] == ["HLA-A*02:01", "HLA-A*02:01", ""]
+        assert rows == list(csv.DictReader(f))
+    assert scores[0] and scores[1] and not scores[2]
+
+
+@pytest.mark.parametrize("target", ["input", "output", "symlink", "hardlink", "new"])
+def test_predictor_info_cannot_overwrite_tables(tmp_path, target, monkeypatch):
+    source, output = tmp_path / "input.csv", tmp_path / "result.csv"
+    source.write_text("peptide\nSIINFEKL\n")
+    output.write_text("previous results\n")
+    info = tmp_path / "info.csv"
+    if target == "input":
+        info = source
+    elif target == "output":
+        info = output
+    elif target == "symlink":
+        info.symlink_to(source)
+    elif target == "hardlink":
+        info.hardlink_to(output)
+    else:
+        output = tmp_path / "new.csv"
+        info = tmp_path / ".." / tmp_path.name / "new.csv"
+    monkeypatch.setattr("mhctools.annotate.annotate_table",
+                        lambda *a, **kw: pytest.fail("predictor ran before path validation"))
+    with pytest.raises(SystemExit) as error:
+        cli_main(["--input", str(source), "--out", str(output), "--overwrite",
+                  "--predictor-info", str(info), "--predictor", "random:score:score"])
+    assert error.value.code == 2
+    assert source.read_text() == "peptide\nSIINFEKL\n"
+    assert (tmp_path / "result.csv").read_text() == "previous results\n"
+    assert not (tmp_path / "new.csv").exists()
 
 
 def test_predict_table_csv_rounds_predictions_but_not_input_floats(
