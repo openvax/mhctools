@@ -19,6 +19,8 @@ CSV (optionally compressed), runs the requested predictors, and writes the
 input table back with one appended score column per predictor.
 """
 
+from pathlib import Path
+
 from .help import HelpArgumentParser as ArgumentParser
 
 from ..annotation_fields import output_field_tokens
@@ -117,19 +119,37 @@ def main(args_list=None):
     from ..annotate import annotate_table, parse_annotation_spec
 
     try:
-        df = pd.read_csv(args.input)
+        if args.predictor_info:
+            info = Path(args.predictor_info).resolve()
+            for option, path in (("--input", args.input), ("--out", args.out)):
+                table = Path(path).resolve()
+                if info == table or (info.exists() and table.exists() and info.samefile(table)):
+                    parser.error("--predictor-info must be a different file from %s" % option)
+
+        # Keep all input cells verbatim. Interpret missing markers only for
+        # prediction, without replacing labels in the exported CSV.
+        df = pd.read_csv(args.input, dtype=str, keep_default_na=False)
         logger.info("Read %d rows, %d columns from %s",
                     len(df), len(df.columns), args.input)
 
         specs = [parse_annotation_spec(token) for token in args.predictors]
 
+        inputs = df.copy(deep=False)
+        prediction_inputs = {args.peptide_column, args.alleles_column} & set(df.columns)
+        for column in prediction_inputs:
+            inputs[column] = df[column].replace(["NaN", "nan", "NA", "N/A", "<NA>", "null"], None)
         annotated = annotate_table(
-            df,
+            inputs,
             specs,
             peptide_column=args.peptide_column,
             allele_column=args.alleles_column,
             overwrite=args.overwrite)
 
+        outputs = {spec.output_column for spec in specs}
+        if args.alleles_column:
+            outputs.update(spec.resolved_best_allele_column() for spec in specs if spec.add_best_allele)
+        for column in prediction_inputs - outputs:
+            annotated[column] = df[column]
         serialized = _format_prediction_columns(annotated, specs)
         serialized.to_csv(args.out, index=False)
         print("Wrote: %s (%d rows, %d columns)"
