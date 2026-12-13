@@ -91,9 +91,12 @@ mhctools --sequence AAAQQQSIINFEKL --extract-subsequences \
 
 ## Annotate a table (`predict-table`)
 
-Reads a CSV, runs each requested predictor once, and appends one score column
-per predictor, choosing the best allele per row, while preserving every input
-column:
+The input CSV must have unique column names and the same number of fields
+in every record. Quote cells containing commas or line breaks. An empty field
+still needs its delimiter. The command checks the table before running any
+predictor or writing either output.
+
+Each predictor adds a score column and selects the best allele for each row.
 
 ```sh
 mhctools predict-table \
