@@ -33,6 +33,9 @@ def make_parser():
         "--mixtcrpred-python",
         help="Python with the MixTCRpred optional dependencies")
     parser.add_argument(
+        "--subprocess-timeout", type=float, default=3600,
+        help="Time limit per child process in seconds (default: %(default)s)")
+    parser.add_argument(
         "--batch-size", type=int, default=256,
         help="TCRs scored per upstream invocation (default: %(default)s)")
     parser.add_argument(
@@ -57,6 +60,7 @@ def main(args_list=None):
             mixtcrpred_path=args.mixtcrpred_path,
             mixtcrpred_python=args.mixtcrpred_python,
             batch_size=args.batch_size,
+            subprocess_timeout=args.subprocess_timeout,
             allow_non_specific_target=args.allow_non_specific,
         )
         dataframe = pd.read_csv(args.input, keep_default_na=False)

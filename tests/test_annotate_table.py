@@ -20,7 +20,9 @@ fresh random scores on each call, so it can only be used for a structural
 smoke test).
 """
 
+import bz2
 import csv
+import gzip
 import math
 
 import pandas as pd
@@ -603,6 +605,54 @@ def test_predictor_info_includes_units(tmp_path):
         "predictor", "output_column", "score_field", "units",
         "higher_is_better"]
     assert list(info.units) == ["nM", "", "percentile", "hours"]
+
+
+@pytest.mark.parametrize("rows, line, fields", [
+    ("S1,S2,SIINFEKL,HLA-A*02:01\n", 2, 4),
+    ("S1,SIINFEKL,HLA-A*02:01\nS2,SIINFEKL,HLA-A*02:01,\n", 3, 4),
+    ("S1,SIINFEKL\n", 2, 2),
+])
+def test_predict_table_rejects_ragged_csv_before_writing(
+        tmp_path, capsys, rows, line, fields):
+    source, output, info = (tmp_path / name for name in ("in.csv", "out.csv", "info.csv"))
+    source.write_text("sample,peptide,allele\n" + rows)
+    output.write_text("previous output")
+    info.write_text("previous info")
+    with pytest.raises(SystemExit) as error:
+        cli_main(["--input", str(source), "--out", str(output),
+                  "--predictor-info", str(info), "--alleles-column", "allele",
+                  "--predictor", "random:score:score"])
+    assert error.value.code == 2
+    assert f"Expected 3 fields in line {line}, saw {fields}" in capsys.readouterr().err
+    assert output.read_text() == "previous output"
+    assert info.read_text() == "previous info"
+
+
+@pytest.mark.parametrize("suffix, opener", [("", open), (".gz", gzip.open), (".bz2", bz2.open)])
+def test_predict_table_counts_logical_csv_fields(tmp_path, suffix, opener):
+    path, out = tmp_path / ("input.csv" + suffix), tmp_path / "output.csv"
+    with opener(path, "wt", encoding="utf-8-sig", newline="") as f:
+        f.write('sample,peptide,allele,note\r\n\r\n"001,A",SIINFEKL,HLA-A*02:01,"x\r\ny"\r\n')
+    cli_main(["--input", str(path), "--out", str(out), "--alleles-column", "allele",
+              "--predictor", "random:score:score"])
+    with out.open(newline="") as f:
+        [row] = list(csv.DictReader(f))
+    assert row["sample"] == "001,A"
+    assert row["note"] == "x\r\ny"
+
+
+@pytest.mark.parametrize("text", [
+    "",
+    "sample,sample,peptide\nS1,S2,SIINFEKL\n",
+    'sample,peptide\n"unclosed,SIINFEKL\n',
+])
+def test_predict_table_invalid_csv_does_not_create_output(tmp_path, text):
+    path, out = tmp_path / "input.csv", tmp_path / "output.csv"
+    path.write_text(text)
+    with pytest.raises(SystemExit) as error:
+        cli_main(["--input", str(path), "--out", str(out), "--predictor", "random:score:score"])
+    assert error.value.code == 2
+    assert not out.exists()
 
 
 def test_predict_table_preserves_csv_cells(tmp_path):

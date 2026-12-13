@@ -10,6 +10,7 @@ from mhctools.artifacts import _SNAPSHOTS
 from functools import lru_cache
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -111,6 +112,52 @@ def _sidecar_output(count=1):
         "cdr2b_derived": ["SQIVND"] * count,
         "warning": ["-"] * count,
     })
+
+
+@pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf"), None])
+def test_sidecar_requires_bounded_timeout(tmp_path, timeout):
+    with pytest.raises(ValueError, match="subprocess_timeout"):
+        MixTCRpred(MODEL, mixtcrpred_path=_make_home(tmp_path), subprocess_timeout=timeout)
+
+
+@pytest.mark.parametrize("script, seconds, message", [
+    ("import time; time.sleep(5)", 0.1, "timed out after 0.1 seconds"),
+    ("import sys; sys.stderr.write('child failed'); sys.exit(7)", 10,
+     r"failed \(exit 7\):\nchild failed"),
+])
+def test_sidecar_reports_child_failure(tmp_path, monkeypatch, script, seconds, message):
+    monkeypatch.setattr(mixtcrpred, "__file__", str(tmp_path / "mixtcrpred.py"))
+    (tmp_path / "mixtcrpred_sidecar.py").write_text(script)
+    predictor = MixTCRpred(
+        MODEL, mixtcrpred_path=_make_home(tmp_path),
+        mixtcrpred_python=sys.executable, subprocess_timeout=seconds)
+    with pytest.raises(RuntimeError, match=message):
+        predictor._run_sidecar([_tcr()])
+
+
+def test_sidecar_restores_input_order_and_qc(tmp_path, monkeypatch):
+    monkeypatch.setattr(mixtcrpred, "__file__", str(tmp_path / "mixtcrpred.py"))
+    (tmp_path / "mixtcrpred_sidecar.py").write_text("""
+import csv, os, sys
+from pathlib import Path
+
+args = dict(zip(sys.argv[1::2], sys.argv[2::2]))
+assert Path.cwd() == Path(args["--home"]).resolve()
+assert os.environ["HF_HUB_OFFLINE"] == os.environ["PYTHONNOUSERSITE"] == "1"
+assert os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] == "1"
+with open(args["--input"]) as f:
+    ids = [row["__mhctools_id"] for row in csv.DictReader(f)]
+with open(args["--output"], "w", newline="") as f:
+    writer = csv.writer(f)
+    writer.writerow(["__mhctools_id", "score", "percentile_rank", "note"])
+    for i in reversed(ids):
+        writer.writerow([i, i, 0, "row" + i])
+""")
+    predictor = MixTCRpred(
+        MODEL, mixtcrpred_path=_make_home(tmp_path), mixtcrpred_python=sys.executable)
+    result = predictor._run_sidecar([_tcr("first"), _tcr("second")])
+    assert result.score.tolist() == [0, 1]
+    assert predictor.last_qc.note.tolist() == ["row0", "row1"]
 
 
 def test_model_catalog_includes_target_metadata_and_weight_status(tmp_path):
@@ -323,15 +370,16 @@ def test_prediction_cli_preserves_input_and_appends_all_outputs(
         "TRBV": "TRBV19",
         "TRBJ": "TRBJ2-6",
     }]).to_csv(input_path, index=False)
-    monkeypatch.setattr(
-        MixTCRpred,
-        "_run_sidecar",
-        lambda self, tcrs: _sidecar_output(len(tcrs)),
-    )
+
+    def run_stub(self, tcrs):
+        assert self.subprocess_timeout == 2.5
+        return _sidecar_output(len(tcrs))
+
+    monkeypatch.setattr(MixTCRpred, "_run_sidecar", run_stub)
 
     main([
         "mixtcrpred", "--model", MODEL,
-        "--mixtcrpred-path", str(home),
+        "--mixtcrpred-path", str(home), "--subprocess-timeout", "2.5",
         "--input", str(input_path), "--out", str(output_path),
     ])
 

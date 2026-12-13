@@ -40,7 +40,7 @@ def make_arg_parser():
     parser.add_argument(
         "--input",
         required=True,
-        help="Input CSV (compression inferred from extension: .csv, .bz2, .gz).")
+        help="Input CSV (.csv, .bz2, .gz). Each row must match the header width.")
     parser.add_argument(
         "--out",
         required=True,
@@ -111,11 +111,34 @@ def _format_prediction_columns(dataframe, specs):
     return output
 
 
+def read_prediction_table(path):
+    """Read text cells without allowing pandas to infer an index from extra fields."""
+    import pandas as pd
+
+    # Reading the header as a record fixes the width before the first data
+    # row. Otherwise pandas can consume surplus fields as an implicit index.
+    table = pd.read_csv(path, header=None, engine="python", dtype=str, keep_default_na=False)
+    header = table.iloc[0].tolist()
+    if len(set(header)) != len(header):
+        raise ValueError(f"{path}: duplicate CSV column names")
+
+    # The Python parser rejects long rows. Only absent trailing fields are
+    # null here, so an explicit empty cell or a literal NA remains valid.
+    short = table.iloc[:, -1].isna()
+    if short.any():
+        row = short.argmax()
+        found = table.iloc[row].count()
+        raise ValueError(f"Expected {len(header)} fields in line {row + 1}, saw {found}")
+
+    data = table.iloc[1:].reset_index(drop=True)
+    data.columns = header
+    return data
+
+
 def main(args_list=None):
     parser = make_arg_parser()
     args = parser.parse_args(args_list)
 
-    import pandas as pd
     from ..annotate import annotate_table, parse_annotation_spec
 
     try:
@@ -128,7 +151,7 @@ def main(args_list=None):
 
         # Keep all input cells verbatim. Interpret missing markers only for
         # prediction, without replacing labels in the exported CSV.
-        df = pd.read_csv(args.input, dtype=str, keep_default_na=False)
+        df = read_prediction_table(args.input)
         logger.info("Read %d rows, %d columns from %s",
                     len(df), len(df.columns), args.input)
 
