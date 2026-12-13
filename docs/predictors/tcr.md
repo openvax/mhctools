@@ -75,6 +75,10 @@ You may instead provide your own checkout and interpreter:
 
 ## MixTCRpred
 
+Each child process has a one-hour time limit. Set `subprocess_timeout` in
+Python or `--subprocess-timeout` on the CLI to change the limit in seconds.
+The value must be positive and finite.
+
 [MixTCRpred](#mixtcrpred) has a different, deliberately explicit shape: each checkpoint is
 trained for one fixed peptide/MHC target. Its catalog currently contains 146
 models (43 marked high-confidence by upstream), spanning human/mouse class I

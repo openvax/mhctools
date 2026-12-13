@@ -28,7 +28,7 @@ import json
 import os
 import logging
 from pathlib import Path
-import subprocess
+import math
 import tempfile
 
 from datacache import OfflineError, fetch_bytes, fetch_file, require_online
@@ -36,6 +36,7 @@ from mhcgnomes import Allele, Pair, ParseError, parse
 import pandas as pd
 
 from .artifacts import resolve_artifact_path
+from .optional_backend import run_python_sidecar
 from .process_helpers import python_imports_available, resolve_sidecar_python
 from .allele_normalization import (
     AlleleIdentityError,
@@ -739,6 +740,9 @@ class MixTCRpred:
         haplotype, allele group, or serotype rather than a single canonical
         allele. Default ``False``. Non-specific models are never advertised as
         ``single_allele`` and leave ``Prediction.allele`` empty.
+    subprocess_timeout : float, optional
+        Positive, finite time limit in seconds for each child process
+        (default 3600). A timeout raises RuntimeError.
 
     Notes
     -----
@@ -827,7 +831,12 @@ class MixTCRpred:
             mixtcrpred_python=None,
             checkpoint_path=None,
             batch_size=256,
-            allow_non_specific_target=False):
+            allow_non_specific_target=False,
+            subprocess_timeout=3600):
+        if (subprocess_timeout is None or not math.isfinite(subprocess_timeout)
+                or subprocess_timeout <= 0):
+            raise ValueError("subprocess_timeout must be finite and positive")
+        self.subprocess_timeout = subprocess_timeout
         self.mixtcrpred_home = resolve_artifact_path("mixtcrpred", mixtcrpred_path)
         self.mixtcrpred_python = resolve_sidecar_python(mixtcrpred_python, "MIXTCRPRED_PYTHON")
         catalog = partition_model_catalog(mixtcrpred_path=self.mixtcrpred_home)
@@ -922,15 +931,7 @@ class MixTCRpred:
             input_path = Path(tmp) / "input.csv"
             output_path = Path(tmp) / "output.csv"
             pd.DataFrame(rows).to_csv(input_path, index=False)
-            sidecar = Path(__file__).with_name("mixtcrpred_sidecar.py")
-            command = [
-                self.mixtcrpred_python,
-                "-c",
-                (
-                    "import runpy,sys; sys.argv=sys.argv[1:]; "
-                    "runpy.run_path(sys.argv[0],run_name='__main__')"
-                ),
-                str(sidecar),
+            args = [
                 "--home", str(self.mixtcrpred_home),
                 "--model", self.model_info.name,
                 "--peptide", self.model_info.peptide,
@@ -940,25 +941,16 @@ class MixTCRpred:
                 "--batch-size", str(self.batch_size),
                 "--host", self.model_info.host_species,
             ]
-            environment = os.environ.copy()
-            # PyTorch 2.6 changed the default and otherwise rejects upstream's
-            # Lightning 1.6 checkpoints before loading their state dict. A
-            # checkpoint can execute code, so managed files are source-pinned
-            # or checksummed and custom/user-managed paths must be trusted.
-            environment["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] = "1"
-            environment["PYTHONNOUSERSITE"] = "1"
-            process = subprocess.run(
-                command,
-                cwd=str(self.mixtcrpred_home),
-                env=environment,
-                capture_output=True,
-                text=True,
+            # Upstream Lightning checkpoints require trusted full-object loading.
+            run_python_sidecar(
+                backend_name="MixTCRpred",
+                python=self.mixtcrpred_python,
+                sidecar=Path(__file__).with_name("mixtcrpred_sidecar.py"),
+                args=args,
+                cwd=self.mixtcrpred_home,
+                timeout=self.subprocess_timeout,
+                environment={**os.environ, "TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD": "1"},
             )
-            if process.returncode != 0:
-                raise RuntimeError(
-                    "MixTCRpred inference failed (exit %d):\n%s" % (
-                        process.returncode,
-                        (process.stderr or process.stdout).strip()))
             output = pd.read_csv(output_path, keep_default_na=False)
 
         expected_ids = list(range(len(tcrs)))
