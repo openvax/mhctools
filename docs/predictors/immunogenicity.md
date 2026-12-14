@@ -7,6 +7,7 @@ peptide; the others also need an allele.
 | Predictor | Class | Needs | Notes |
 |---|---|---|---|
 | [Calis](#calis) | I | peptides only | Built in; the baseline |
+| [NeoAg GBM](#neoag-gbm) | I | (mut, ref) SNV pairs | Built in (Smith et al. 2019); 8–11mers |
 | [PRIME](#prime) | I | peptides + alleles | Calls [MixMHCpred](binding.md#mixmhcpred) |
 | [DeepImmuno](#deepimmuno) | I | peptides + alleles | 9- and 10-mers only |
 | [TLimmuno2](#tlimmuno2) | II | peptides + class II alleles | Slow percentile rank |
@@ -137,3 +138,30 @@ TLimmuno2's %Rank is computed against ~90,000 background peptides for each
 distinct allele, so a call costs about a minute per allele no matter how many
 peptides you pass. Batch peptides by allele. Class-II immunogenicity is noisier
 than class-I, so use the score to prioritize, not as ground truth.
+
+## NeoAg GBM
+
+[NeoAg GBM](#neoag-gbm) implements the 7-feature gradient-boosted tree SNV
+neoantigen immunogenicity model from Smith et al. (*Cancer Immunology Research*
+2019; Apache-2.0 upstream `vincentlaboratories/neoag`). The 150 trained Gaussian
+GBM trees from `Final_gbm_model.rds` are bundled in JSON form and evaluated in
+pure Python/NumPy with zero R dependency, reproducing R's `predict(..., type="raw")`
+outputs bit-for-bit.
+
+It is allele-independent and accepts class-I SNV pairs `(mut_peptide, ref_peptide)`
+of length 8–11 residues (with optional explicit 1-based `variant_position`,
+inferred automatically when the two sequences differ at one residue). It emits
+one `immunogenicity` prediction per pair (empty `allele`; higher = more
+immunogenic).
+
+```python
+from mhctools import NeoAgGBM, neoag_gbm_score
+
+predictor = NeoAgGBM()
+results = predictor.predict(
+    ["MVMAYDHYV", "YEHNNKLVT"],
+    reference_peptides=["MVMAYDRYV", "YEHNNELVT"],
+)
+results[0].immunogenicity.score                    # 151.0670
+neoag_gbm_score("MVMAYDHYV", "MVMAYDRYV")          # 151.0670
+```
