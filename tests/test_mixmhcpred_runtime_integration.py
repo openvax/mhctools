@@ -19,6 +19,11 @@ from mhctools.mixmhcpred import (
     _collect_artifacts, parse_mixmhcpred_output,
     resolve_mixmhcpred_path,
 )
+from mhctools.mixmhcpred_runtime import (
+    format_mafft_diagnostics,
+    mafft_diagnostic_environment,
+    read_mafft_diagnostics,
+)
 from mhctools.prime import parse_prime_results
 from mhctools.process_helpers import run_command
 from .common import process_is_running
@@ -54,7 +59,7 @@ def native_runtime():
     assert changed == []
 
 
-def _native(args, environment, timeout=180):
+def _native(args, environment, timeout=180, extra_diagnostics=None):
     started = time.monotonic()
     with TemporaryFile() as output:
         try:
@@ -69,9 +74,11 @@ def _native(args, environment, timeout=180):
             reason = (f"timed out (limit {timeout:g}s)"
                       if isinstance(error, subprocess.TimeoutExpired)
                       else f"exited with status {error.returncode}")
+            extra = extra_diagnostics() if extra_diagnostics is not None else ""
+            suffix = f"\n{extra}" if extra else ""
             pytest.fail(
                 f"{args[0]} {reason} after {time.monotonic() - started:.2f}s.\n"
-                f"Output tail:\n{tail or '(empty output)'}", pytrace=False)
+                f"Output tail:\n{tail or '(empty output)'}{suffix}", pytrace=False)
 
 
 def test_native_reference_failure_reports_bounded_output():
@@ -114,6 +121,88 @@ def test_native_reference_timeout_stops_children(tmp_path):
     finally:
         if ready.exists() and process_is_running(int(ready.read_text())):
             os.kill(int(ready.read_text()), signal.SIGKILL)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX shell shim behavior")
+def test_mafft_diagnostic_shim_captures_suppressed_stderr_and_exit_code(tmp_path):
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_mafft = fake_bin / "mafft"
+    fake_mafft.write_text(
+        "#!/bin/sh\n"
+        "echo 'mafft-diagnostic-stderr: disk full in /tmp' >&2\n"
+        "exit 42\n"
+    )
+    fake_mafft.chmod(0o755)
+    base_env = dict(os.environ, PATH=str(fake_bin) + os.pathsep + os.environ.get("PATH", os.defpath))
+    alignment_path = tmp_path / "final_alignment.fasta"
+    alignment_path.write_text("")
+
+    with mafft_diagnostic_environment(base_env) as (shim_env, diag_dir):
+        # Reproduce upstream main_sequences.py redirecting mafft stderr to /dev/null
+        completed = subprocess.run(
+            f"mafft --keeplength --add a.fa b.fa > {alignment_path} 2>/dev/null",
+            shell=True,
+            env=shim_env,
+        )
+        assert completed.returncode == 42
+        info = read_mafft_diagnostics(diag_dir)
+        assert info["called"] is True
+        assert info["returncode"] == 42
+        assert "disk full in /tmp" in info["stderr_tail"]
+        summary = format_mafft_diagnostics(diag_dir, alignment_path=alignment_path)
+        assert "exit_code: 42" in summary
+        assert "disk full in /tmp" in summary
+        assert "empty (0 bytes)" in summary
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX shell shim behavior")
+def test_mafft_diagnostic_environment_fails_fast_when_mafft_missing(tmp_path):
+    empty_bin = tmp_path / "empty"
+    empty_bin.mkdir()
+    with pytest.raises(FileNotFoundError, match="requires 'mafft' on PATH"):
+        with mafft_diagnostic_environment({"PATH": str(empty_bin)}):
+            pass
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX shell shim behavior")
+def test_predict_allele_sequences_surfaces_mafft_failure_on_upstream_index_error(
+        tmp_path, monkeypatch):
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_mafft = fake_bin / "mafft"
+    fake_mafft.write_text(
+        "#!/bin/sh\n"
+        "echo 'mafft: cannot create temporary directory' >&2\n"
+        "exit 1\n"
+    )
+    fake_mafft.chmod(0o755)
+    fake_mixmhcpred = fake_bin / "MixMHCpred"
+    fake_mixmhcpred.write_text(
+        f"#!{sys.executable}\n"
+        "import subprocess, sys\n"
+        "from pathlib import Path\n"
+        "if '--help' in sys.argv:\n"
+        "    print('MixMHCpred (v3.0)')\n"
+        "    sys.exit(0)\n"
+        "out = Path(sys.argv[sys.argv.index('-o') + 1])\n"
+        "out.mkdir(parents=True, exist_ok=True)\n"
+        "subprocess.run(f'mafft --keeplength --add x y > {out}/final_alignment.fasta 2>/dev/null', shell=True)\n"
+        "raise IndexError('string index out of range')\n"
+    )
+    fake_mixmhcpred.chmod(0o755)
+
+    monkeypatch.delenv("MIXMHCPRED_PYTHON", raising=False)
+    monkeypatch.setenv("PATH", str(fake_bin) + os.pathsep + os.environ.get("PATH", os.defpath))
+    predictor = MixMHCpred(program_name=str(fake_mixmhcpred))
+    with pytest.raises(RuntimeError) as error:
+        predictor.predict_allele_sequences({"HLA-A*01:07": "GSHSMRYFFTSVSRPGRGEPRFIAVGYVDDTQFVRFDSDAASQRMEPRAPWIEQEGPEYW"})
+    message = str(error.value)
+    assert "IndexError: string index out of range" in message
+    assert "MAFFT diagnostics:" in message
+    assert "exit_code: 1" in message
+    assert "cannot create temporary directory" in message
+    assert "empty (0 bytes)" in message
 
 
 def _input(tmp_path):
@@ -171,8 +260,14 @@ def test_isolated_sequence_alignment_prediction_and_artifacts_match_native(nativ
     sequences = Path(executable).parent / "input" / "To_align_sequences.fasta"
     assert sequences.is_file()
     reference_dir = tmp_path / "native-sequences"
-    _native([executable, "-s", str(sequences), "-i", _input(tmp_path),
-             "-o", str(reference_dir), "-p", "1", "-m", "1"], environment)
+    with mafft_diagnostic_environment(environment) as (mafft_env, diag_dir):
+        _native(
+            [executable, "-s", str(sequences), "-i", _input(tmp_path),
+             "-o", str(reference_dir), "-p", "1", "-m", "1"],
+            mafft_env,
+            extra_diagnostics=lambda: format_mafft_diagnostics(
+                diag_dir, alignment_path=reference_dir / "final_alignment.fasta"),
+        )
     aligned = tuple(read_fasta_records(reference_dir / "final_alignment.fasta"))
     expected = parse_mixmhcpred_output(
         reference_dir / "Binding_predictions.txt", alleles=[name for name, _ in aligned],

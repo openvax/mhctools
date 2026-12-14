@@ -113,3 +113,146 @@ def runtime_environment(runtime):
     else:
         with runtime.environment() as environment:
             yield environment
+
+
+def read_mafft_diagnostics(diag_dir):
+    """Read captured MAFFT invocation diagnostics from ``diag_dir``.
+
+    Parameters
+    ----------
+    diag_dir : path-like
+        Directory created by :func:`mafft_diagnostic_environment`.
+
+    Returns
+    -------
+    dict
+        Keys ``executable``, ``called``, ``returncode``, and ``stderr_tail``.
+    """
+    root = Path(diag_dir)
+    executable_file = root / "mafft.executable"
+    status_file = root / "mafft.status"
+    stderr_file = root / "mafft.stderr"
+
+    executable = (
+        executable_file.read_text(encoding="utf-8", errors="replace").strip()
+        if executable_file.is_file() else "")
+    called = status_file.is_file()
+    returncode = None
+    if called:
+        raw = status_file.read_text(encoding="utf-8", errors="replace").strip()
+        try:
+            returncode = int(raw)
+        except ValueError:
+            returncode = None
+    stderr_tail = ""
+    if stderr_file.is_file():
+        data = stderr_file.read_bytes()
+        stderr_tail = data[-2000:].decode("utf-8", errors="replace").strip()
+    return {
+        "executable": executable,
+        "called": called,
+        "returncode": returncode,
+        "stderr_tail": stderr_tail,
+    }
+
+
+def format_mafft_diagnostics(diag_dir, alignment_path=None):
+    """Format captured MAFFT and alignment-artifact diagnostics for errors.
+
+    Parameters
+    ----------
+    diag_dir : path-like
+        Directory created by :func:`mafft_diagnostic_environment`.
+    alignment_path : path-like, optional
+        Path to MixMHCpred's ``final_alignment.fasta`` output, if known.
+
+    Returns
+    -------
+    str
+        Multi-line diagnostic block detailing MAFFT status, stderr tail, and
+        alignment file state.
+    """
+    info = read_mafft_diagnostics(diag_dir)
+    lines = ["MAFFT diagnostics:"]
+    if info["executable"]:
+        lines.append("  executable: %s" % info["executable"])
+    if not info["called"]:
+        lines.append("  status: not invoked before failure")
+    else:
+        lines.append("  exit_code: %s" % info["returncode"])
+    if info["stderr_tail"]:
+        lines.append("  stderr_tail: %s" % info["stderr_tail"])
+    if alignment_path is not None:
+        path = Path(alignment_path)
+        if not path.exists():
+            lines.append("  alignment_file: missing (%s)" % path)
+        else:
+            size = path.stat().st_size
+            if size == 0:
+                lines.append("  alignment_file: empty (0 bytes) at %s" % path)
+            else:
+                records = sum(
+                    1 for line in path.read_text(
+                        encoding="utf-8", errors="replace").splitlines()
+                    if line.startswith(">")
+                )
+                lines.append(
+                    "  alignment_file: %d bytes, %d FASTA record(s) at %s"
+                    % (size, records, path))
+    return "\n".join(lines)
+
+
+@contextmanager
+def mafft_diagnostic_environment(base_env=None):
+    """Wrap ``mafft`` in a transparent per-run shim that captures diagnostics.
+
+    MixMHCpred 3.0's ``code/main_sequences.py`` runs ``mafft ... 2>/dev/null``
+    via ``shell=True`` without checking MAFFT's exit code. When MAFFT fails,
+    ``final_alignment.fasta`` is empty and upstream crashes with an opaque
+    ``IndexError: string index out of range`` in ``transform_allele``.
+
+    This context manager resolves the real ``mafft`` binary on ``PATH``, fails
+    early if absent, and prepends a temporary shim that invokes the real binary
+    with stdout and exit status unchanged while recording stderr and exit code
+    to a diagnostic directory.
+
+    Parameters
+    ----------
+    base_env : mapping, optional
+        Environment mapping to extend. Defaults to ``os.environ``.
+
+    Yields
+    ------
+    tuple of (dict, Path)
+        ``(environment, diag_dir)`` where ``environment`` has the shim directory
+        prepended to ``PATH`` and ``diag_dir`` holds captured MAFFT logs.
+    """
+    environment = dict(os.environ if base_env is None else base_env)
+    search_path = environment.get("PATH", os.defpath)
+    real_mafft = shutil.which("mafft", path=search_path)
+    if real_mafft is None:
+        raise FileNotFoundError(
+            "MixMHCpred allele-sequence alignment requires 'mafft' on PATH.")
+    real_mafft = str(Path(real_mafft).absolute())
+
+    with TemporaryDirectory(prefix="mhctools-mixmhcpred-mafft-") as directory:
+        diag_dir = Path(directory)
+        (diag_dir / "mafft.executable").write_text(real_mafft + "\n", encoding="utf-8")
+        status_path = diag_dir / "mafft.status"
+        stderr_path = diag_dir / "mafft.stderr"
+        shim = diag_dir / "mafft"
+        shim.write_text(
+            "#!/bin/sh\n"
+            "%s \"$@\" 2>%s\n"
+            "status=$?\n"
+            "printf '%%s\\n' \"$status\" >%s\n"
+            "exit \"$status\"\n" % (
+                shlex.quote(real_mafft),
+                shlex.quote(str(stderr_path)),
+                shlex.quote(str(status_path)),
+            ),
+            encoding="utf-8",
+        )
+        shim.chmod(0o755)
+        environment["PATH"] = str(diag_dir) + os.pathsep + search_path
+        yield environment, diag_dir

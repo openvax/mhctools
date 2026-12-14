@@ -49,7 +49,12 @@ from .binding_prediction import BindingPrediction
 from .binding_prediction_collection import BindingPredictionCollection
 from .pred import Kind, PeptideResult, Prediction
 from .process_helpers import run_command
-from .mixmhcpred_runtime import resolve_runtime, runtime_environment
+from .mixmhcpred_runtime import (
+    format_mafft_diagnostics,
+    mafft_diagnostic_environment,
+    resolve_runtime,
+    runtime_environment,
+)
 
 _VERSION_RE = re.compile(r"MixMHCpred\s*(?:\(v)?([0-9]+(?:\.[0-9]+)+)")
 _CLOSEST_RE = re.compile(r"(.+?)\s*\(([-+0-9.eE]+)\)\s*$")
@@ -425,6 +430,10 @@ class MixMHCpred(BasePredictor):
         Python interpreter for all upstream v3 stages. Overrides
         ``MIXMHCPRED_PYTHON``. Configure a separate pandas<3 venv to keep
         pandas 3 in the mhctools host; omission preserves existing launchers.
+    timeout : float, optional
+        Maximum wall-clock seconds for each MixMHCpred subprocess invocation
+        (default ``None`` for no timeout). When exceeded, the owned process
+        group is terminated.
     """
 
     mhc_class = "I"
@@ -435,7 +444,8 @@ class MixMHCpred(BasePredictor):
             default_peptide_lengths=(9,),
             program_name=None,
             exclude_peptides_with_cysteine=False,
-            python_executable=None):
+            python_executable=None,
+            timeout=None):
         if isinstance(alleles, str):
             alleles = alleles.split(",")
         normalized = []
@@ -461,8 +471,10 @@ class MixMHCpred(BasePredictor):
         self.exclude_peptides_with_cysteine = exclude_peptides_with_cysteine
         self._version = None
         self.python_executable = python_executable
+        self.timeout = timeout
         self._runtime = None
         self._runtime_resolved = False
+        self._last_mafft_diagnostics: str = ""
 
     @property
     def runtime(self):
@@ -514,23 +526,57 @@ class MixMHCpred(BasePredictor):
 
     def _run_command(self, args, stdout_path):
         runtime = self.runtime
-        try:
-            with runtime_environment(runtime) as environment, open(stdout_path, "w") as stdout_file:
+        sequence_mode = "-s" in args
+        alignment_path = None
+        if sequence_mode and "-o" in args:
+            out_index = args.index("-o")
+            if out_index + 1 < len(args):
+                alignment_path = Path(args[out_index + 1]) / "final_alignment.fasta"
+        self._last_mafft_diagnostics = ""
+
+        def execute(environment):
+            with open(stdout_path, "w") as stdout_file:
                 run_command(
                     args,
                     suppress_stderr=False,
                     redirect_stdout_file=stdout_file,
                     redirect_stderr_to_stdout=True,
                     env=environment,
+                    timeout=self.timeout,
+                    terminate_process_group=True,
                 )
-        except (CalledProcessError, OSError) as e:
+
+        def raise_failure(error, diag_dir=None):
             stdout = (
-                Path(stdout_path).read_text()
+                Path(stdout_path).read_text(encoding="utf-8", errors="replace")
                 if Path(stdout_path).exists() else "")
-            raise RuntimeError(
-                f"MixMHCpred failed: {e}\n{stdout.strip()}\n"
-                "For an isolated backend, configure MIXMHCPRED_PYTHON or python_executable.") from e
-        return Path(stdout_path).read_text()
+            parts = [f"MixMHCpred failed: {error}"]
+            if stdout.strip():
+                parts.append(stdout.strip()[-2000:])
+            if diag_dir is not None:
+                detail = format_mafft_diagnostics(
+                    diag_dir, alignment_path=alignment_path)
+                self._last_mafft_diagnostics = detail
+                parts.append(detail)
+            parts.append(
+                "For an isolated backend, configure MIXMHCPRED_PYTHON or python_executable.")
+            raise RuntimeError("\n".join(parts)) from error
+
+        with runtime_environment(runtime) as runtime_env:
+            if sequence_mode:
+                with mafft_diagnostic_environment(runtime_env) as (mafft_env, diag_dir):
+                    try:
+                        execute(mafft_env)
+                    except (CalledProcessError, TimeoutExpired, OSError) as error:
+                        raise_failure(error, diag_dir=diag_dir)
+                    self._last_mafft_diagnostics = format_mafft_diagnostics(
+                        diag_dir, alignment_path=alignment_path)
+            else:
+                try:
+                    execute(runtime_env)
+                except (CalledProcessError, TimeoutExpired, OSError) as error:
+                    raise_failure(error)
+        return Path(stdout_path).read_text(encoding="utf-8", errors="replace")
 
     def predict_detailed(self, peptides, output_dir=None, output_motifs=False):
         """Run allele-based prediction and retain every MixMHCpred output.
@@ -702,16 +748,19 @@ class MixMHCpred(BasePredictor):
             if output_motifs:
                 args.extend(("-m", "1"))
             stdout = self._run_command(args, stdout_path)
+            last_diag = self._last_mafft_diagnostics
+            diag_suffix = f"\n{last_diag}" if last_diag else ""
 
             alignment_path = run_output_dir / "final_alignment.fasta"
             if not alignment_path.is_file() or alignment_path.stat().st_size == 0:
                 raise RuntimeError(
                     "MixMHCpred exited without a non-empty sequence alignment. "
-                    "Ensure MAFFT is installed and runnable. stdout: "
-                    f"{stdout.strip()}")
+                    f"Ensure MAFFT is installed and runnable.{diag_suffix}\n"
+                    f"stdout: {stdout.strip()}")
             aligned = tuple(read_fasta_records(alignment_path))
             if not aligned:
-                raise RuntimeError("MixMHCpred alignment contains no FASTA records")
+                raise RuntimeError(
+                    f"MixMHCpred alignment contains no FASTA records.{diag_suffix}")
             artifacts = (
                 _collect_artifacts(persistent_dir) if persistent_dir else None)
 
@@ -732,7 +781,7 @@ class MixMHCpred(BasePredictor):
             if not prediction_path.is_file():
                 raise RuntimeError(
                     "MixMHCpred exited without sequence-driven predictions at "
-                    f"{prediction_path}. stdout: {stdout.strip()}")
+                    f"{prediction_path}.{diag_suffix}\nstdout: {stdout.strip()}")
             result = parse_mixmhcpred_output(
                 prediction_path,
                 alleles=names,

@@ -103,6 +103,32 @@ MAFFT exit status and diagnostics. The pinned upstream sequence script suppresse
 MAFFT stderr and does not check its exit status; this is a diagnostic limitation,
 not evidence that MAFFT caused the reported `IndexError`.
 
+## Root-cause hardening and crash diagnostics (4.15.12)
+
+Inspection of upstream `MixMHCpred` `code/main_sequences.py` established the
+mechanism behind the opaque `IndexError: string index out of range` reported in
+[#547](https://github.com/openvax/mhctools/issues/547): upstream invokes
+`mafft --keeplength --add ... > final_alignment.fasta 2>/dev/null` through
+`shell=True` without checking MAFFT's exit code. Whenever MAFFT fails (missing
+binary, unwritable temp directory, or resource exhaustion), upstream writes an
+empty `final_alignment.fasta`, appends `""` to `sequences`, and crashes at
+`Alleles_seq[i][z]` inside `transform_allele`.
+
+- `MixMHCpred.predict_allele_sequences` and the native sequence-alignment test
+  helper now run through `mafft_diagnostic_environment`, which verifies `mafft`
+  is on `PATH` up front and installs a transparent per-run shim that captures
+  MAFFT's stderr and exit code even when upstream redirects `2>/dev/null`.
+  Failures report MAFFT exit status, stderr tail, and `final_alignment.fasta`
+  size/record count alongside MixMHCpred output.
+- `MixMHCpred` also terminates its owned process group on timeout via
+  `MixMHCpred(..., timeout=...)`.
+- For [#599](https://github.com/openvax/mhctools/issues/599),
+  `scripts/test-backends/run_netmhc.py` now inspects non-zero exiting containers
+  with `docker inspect` before `docker rm --force`, recording container
+  platform, status, exit code, decoded POSIX signal (such as `SIGSEGV` for exit
+  code `139`), `OOMKilled`, and Docker runtime error on stderr without altering
+  the predictor exit code or skipping failures.
+
 Worker defaults and the documented two-worker release configuration remain
 unchanged. No prediction retries, skips, or increased timeout were introduced.
 The next scheduling change needs repeated measurements or a captured failure
