@@ -119,6 +119,11 @@ if TYPE_CHECKING:
         extract_neoag_gbm_features as extract_neoag_gbm_features,
         neoag_gbm_score as neoag_gbm_score,
     )
+    from .repitope import (
+        Repitope as Repitope,
+        load_repitope_score_table as load_repitope_score_table,
+        repitope_runtime_available as repitope_runtime_available,
+    )
     from .weirdo import (
         WEIRDO as WEIRDO,
     )
@@ -464,6 +469,9 @@ _LAZY_IMPORTS = {
     "derive_snv_variant_position": (".neoag_gbm", "derive_snv_variant_position"),
     "extract_neoag_gbm_features": (".neoag_gbm", "extract_neoag_gbm_features"),
     "neoag_gbm_score": (".neoag_gbm", "neoag_gbm_score"),
+    "Repitope": (".repitope", "Repitope"),
+    "load_repitope_score_table": (".repitope", "load_repitope_score_table"),
+    "repitope_runtime_available": (".repitope", "repitope_runtime_available"),
     "WEIRDO": (".weirdo", "WEIRDO"),
     "BLOSUM62_AMINO_ACIDS": (".local_alignment", "BLOSUM62_AMINO_ACIDS"),
     "BLOSUM62_MATRIX": (".local_alignment", "BLOSUM62_MATRIX"),
@@ -643,7 +651,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.17.0"
+__version__ = "4.18.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

@@ -8,6 +8,7 @@ peptide; the others also need an allele.
 |---|---|---|---|
 | [Calis](#calis) | I | peptides only | Built in; the baseline |
 | [NeoAg GBM](#neoag-gbm) | I | (mut, ref) SNV pairs | Built in (Smith et al. 2019); 8–11mers |
+| [Repitope](#repitope) | I | peptides only | Optional Docker / R+Java or score table; 8–11mers |
 | [PRIME](#prime) | I | peptides + alleles | Calls [MixMHCpred](binding.md#mixmhcpred) |
 | [DeepImmuno](#deepimmuno) | I | peptides + alleles | 9- and 10-mers only |
 | [TLimmuno2](#tlimmuno2) | II | peptides + class II alleles | Slow percentile rank |
@@ -189,4 +190,35 @@ res = tesla_score(
     agretopicity=0.586, foreignness=6.15e-13,
 )
 assert res.presented and res.recognized and res.immunogenic
+```
+
+## Repitope
+
+[Repitope](#repitope) wraps the MIT-licensed Repitope 3.1.7 MHC-I Contact
+Peptide Profiling (CPP) immunogenicity predictor (Ogishi & Yotsuyanagi,
+*Frontiers in Immunology* 2019). It is allele-independent and scores canonical
+8–11mer peptides against a public TCR CDR3β fragment library.
+
+Because upstream Repitope runs in R + Java (`extraTrees`, `rJava`, `fst`,
+~32 GB heap in full mode), `Repitope` supports three explicit backends:
+
+- `backend="table"`: fast offline lookup against a precomputed CSV such as
+  `ScoreDF_MHCI_RepitopeV3.csv` (`score_table_path=...` or
+  `REPITOPE_SCORE_TABLE`; supports URLs cached via `datacache`).
+- `backend="docker"`: invokes a Repitope 3.1.7 container image (`repitope:latest`)
+  over mounted `.fst` / `.rds` artifacts (`repitope_data_dir=...` or
+  `REPITOPE_DATA_DIR`).
+- `backend="rscript"`: invokes a local `Rscript` with `Repitope` 3.1.7 installed.
+
+Set `fast_mode=False` with `docker` or `rscript` backends to run in-silico
+mutagenesis (`predict_escape_potential`) and neighbor-network clustering
+(`predict_cluster_average`).
+
+```python
+from mhctools import Repitope
+
+# Fast offline table lookup (e.g. ScoreDF_MHCI_RepitopeV3.csv)
+predictor = Repitope(score_table_path="/path/to/ScoreDF_MHCI_RepitopeV3.csv")
+results = predictor.predict(["GILGFVFTL", "NLVPMVATV", "ELAGIGILTV"])
+results[0].immunogenicity.score  # 0.9776
 ```
