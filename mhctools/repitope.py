@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from numbers import Real
 import os
 from pathlib import Path
 import re
@@ -46,6 +47,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 from typing import Iterable
+from uuid import uuid4
 
 from datacache import fetch_file
 import pandas as pd
@@ -481,8 +483,13 @@ class Repitope(AlleleFreePredictor):
                 f"java_mem must match e.g. '32G' or '4096M', got {java_mem!r}")
         if isinstance(cores, bool) or not isinstance(cores, int) or cores < 1:
             raise ValueError(f"cores must be a positive integer, got {cores!r}")
-        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
-            raise ValueError(f"timeout must be a positive number, got {timeout!r}")
+        if isinstance(frag_depth, bool) or not isinstance(frag_depth, int) or frag_depth < 1:
+            raise ValueError(
+                f"frag_depth must be a positive integer, got {frag_depth!r}")
+        if (isinstance(timeout, bool) or not isinstance(timeout, Real)
+                or not math.isfinite(float(timeout)) or float(timeout) <= 0):
+            raise ValueError(
+                f"timeout must be a positive finite number, got {timeout!r}")
 
         env_table = os.environ.get(REPITOPE_SCORE_TABLE_ENV)
         resolved_table = score_table_path if score_table_path is not None else env_table
@@ -619,8 +626,9 @@ class Repitope(AlleleFreePredictor):
             stdout_path = work / "stdout.txt"
             pd.DataFrame({"Peptide": unique_peptides}).to_csv(in_csv, index=False)
 
+            container_name = f"mhctools-repitope-{uuid4().hex}"
             args = [
-                docker_bin, "run", "--rm",
+                docker_bin, "run", "--rm", "--name", container_name,
                 "-e", f"JAVA_MEM={self.java_mem}",
                 "-e", f"CORES={self.cores}",
                 "-v", f"{work}:/work",
@@ -650,6 +658,7 @@ class Repitope(AlleleFreePredictor):
             if self.model_path is not None:
                 args.extend(["--model", "/data/model.rds"])
 
+            succeeded = False
             try:
                 with open(stdout_path, "w", encoding="utf-8") as log_file:
                     run_command(
@@ -660,6 +669,7 @@ class Repitope(AlleleFreePredictor):
                         timeout=self.timeout,
                         terminate_process_group=True,
                     )
+                succeeded = True
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
                 tail = (
                     stdout_path.read_text(encoding="utf-8", errors="replace")[-2000:]
@@ -668,6 +678,19 @@ class Repitope(AlleleFreePredictor):
                 raise RuntimeError(
                     f"Repitope Docker backend failed: {error}\n{tail.strip()}"
                 ) from error
+            finally:
+                if not succeeded:
+                    # Killing the host `docker run` client does not guarantee
+                    # the daemon stops the container; remove by name explicitly.
+                    try:
+                        subprocess.run(
+                            [docker_bin, "rm", "--force", container_name],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=5,
+                        )
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
 
             if not out_csv.is_file():
                 tail = stdout_path.read_text(encoding="utf-8", errors="replace")[-2000:]
@@ -769,6 +792,13 @@ class Repitope(AlleleFreePredictor):
                 "Repitope output is missing required 'Peptide' or "
                 f"'ImmunogenicityScore' columns (got {list(unique_df.columns)})")
 
+        unique_df = unique_df.copy()
+        unique_df["Peptide"] = unique_df["Peptide"].astype(str).str.strip().str.upper()
+        if unique_df["Peptide"].duplicated().any():
+            dups = unique_df.loc[unique_df["Peptide"].duplicated(), "Peptide"].unique().tolist()
+            raise RuntimeError(
+                f"Repitope backend returned duplicate rows for peptide(s): {dups[:5]}")
+
         indexed = unique_df.set_index("Peptide")
         missing = [p for p in unique_peptides if p not in indexed.index]
         if missing:
@@ -840,7 +870,15 @@ class Repitope(AlleleFreePredictor):
         if "EscapePotential" not in frame.columns:
             raise RuntimeError(
                 "Repitope output is missing 'EscapePotential' column")
-        return [float(v) for v in frame["EscapePotential"].tolist()]
+        values = []
+        for peptide, raw in zip(
+                frame["Peptide"].tolist(), frame["EscapePotential"].tolist()):
+            val = float(raw)
+            if not math.isfinite(val):
+                raise RuntimeError(
+                    f"Repitope returned non-finite EscapePotential for {peptide!r}: {raw!r}")
+            values.append(val)
+        return values
 
     def predict_cluster_average(self, peptides: str | Iterable[str]) -> list[float]:
         """Compute neighbor-network cluster-average immunogenicity (requires ``fast_mode=False``)."""
@@ -854,4 +892,14 @@ class Repitope(AlleleFreePredictor):
         if "ImmunogenicityScore_Cluster_Average" not in frame.columns:
             raise RuntimeError(
                 "Repitope output is missing 'ImmunogenicityScore_Cluster_Average' column")
-        return [float(v) for v in frame["ImmunogenicityScore_Cluster_Average"].tolist()]
+        values = []
+        for peptide, raw in zip(
+                frame["Peptide"].tolist(),
+                frame["ImmunogenicityScore_Cluster_Average"].tolist()):
+            val = float(raw)
+            if not math.isfinite(val):
+                raise RuntimeError(
+                    "Repitope returned non-finite ImmunogenicityScore_Cluster_Average "
+                    f"for {peptide!r}: {raw!r}")
+            values.append(val)
+        return values

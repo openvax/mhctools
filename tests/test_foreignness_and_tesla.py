@@ -353,3 +353,37 @@ def test_tesla_strict_boundaries_dataframe_and_predictor_composition():
     assert [r.immunogenicity.score for r in results] == [1.0, 0.0]
     assert [r.immunogenicity.measurement_context.class_label for r in results] == [
         "immunogenic", "non_immunogenic"]
+
+    with pytest.raises(ValueError, match="abundances"):
+        wired.predict_pairs(["ATRYNYTSEK"], ["ATRYNYTSEV"], [True])  # type: ignore[list-item]
+    with pytest.raises(ValueError, match="abundances"):
+        wired.predict_pairs(["ATRYNYTSEK"], ["ATRYNYTSEV"], [-5.0])
+
+
+def test_proteome_seed_index_handles_repeated_query_3mers():
+    # Query has repeated 3-mer "WWW" at q_pos=0 and q_pos=6.
+    # Protein contains the full alignment only ending with "WWW" (no leading "WWW"),
+    # preceded by 10 unrelated residues. If q_pos=6 were skipped as a duplicate seed,
+    # the window anchored at q_pos=0 would truncate the prefix "WWWHHH".
+    query = "WWWHHHWWW"
+    # High-scoring suffix match "YYYHHHWWW" where only "WWW" at q_pos=6 hits seed_threshold=20
+    protein = "AAAAAAAAAAYYYHHHWWWAAAAAAAAAA"
+    exact_score = smith_waterman_score(query, protein, gap_convention="biostrings")
+    index = ProteomeSeedIndex([protein], seed_threshold=20, window_pad=1, exact_residue_cutoff=1)
+    seeded_scores = index.score_query(query, gap_convention="biostrings")
+    assert int(np.max(seeded_scores)) == exact_score
+
+
+def test_local_alignment_and_boltzmann_reject_invalid_parameters():
+    with pytest.raises(ValueError, match="gap_open"):
+        smith_waterman_score("GILGFVFTL", "GILGFVFTL", gap_open=11)
+    with pytest.raises(ValueError, match="gap_extend"):
+        smith_waterman_score("GILGFVFTL", "GILGFVFTL", gap_extend=1)
+    with pytest.raises(ValueError, match="finite"):
+        boltzmann_recognition_potential([26.0, float("nan")])
+    with pytest.raises(ValueError, match="finite"):
+        boltzmann_dissimilarity([32.0, float("inf")])
+    with pytest.raises(ValueError, match="k must be"):
+        boltzmann_recognition_potential([26.0], k=0.0)
+    with pytest.raises(ValueError, match="a must be"):
+        boltzmann_dissimilarity([32.0], a=float("nan"))

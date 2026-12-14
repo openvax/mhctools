@@ -222,3 +222,91 @@ def test_repitope_validation_and_empty_inputs(tmp_path):
         Repitope(java_mem="bad", score_table_path=csv_path)
     with pytest.raises(ValueError, match="cores"):
         Repitope(cores=0, score_table_path=csv_path)
+    with pytest.raises(ValueError, match="frag_depth"):
+        Repitope(frag_depth=0, score_table_path=csv_path)
+    with pytest.raises(ValueError, match="frag_depth"):
+        Repitope(frag_depth=True, score_table_path=csv_path)
+    with pytest.raises(ValueError, match="timeout"):
+        Repitope(timeout=float("inf"), score_table_path=csv_path)
+    with pytest.raises(ValueError, match="timeout"):
+        Repitope(timeout=float("nan"), score_table_path=csv_path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX executable stub")
+def test_repitope_docker_timeout_removes_named_container(tmp_path):
+    data_dir = _make_fake_data_dir(tmp_path)
+    log_path = tmp_path / "docker.log"
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_docker = fake_bin / "docker"
+    fake_docker.write_text(
+        f"#!{sys.executable}\n"
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        f"with Path({str(log_path)!r}).open('a') as f:\n"
+        "    f.write(' '.join(sys.argv[1:]) + '\\n')\n"
+        "if sys.argv[1] == 'run':\n"
+        "    time.sleep(30)\n"
+        "sys.exit(0)\n"
+    )
+    fake_docker.chmod(0o755)
+
+    predictor = Repitope(
+        backend="docker",
+        repitope_data_dir=data_dir,
+        docker_executable=str(fake_docker),
+        timeout=0.3,
+    )
+    with pytest.raises(RuntimeError, match="Repitope Docker backend failed"):
+        predictor.predict(["GILGFVFTL"])
+
+    lines = log_path.read_text().splitlines()
+    assert len(lines) == 2
+    run_tokens = lines[0].split()
+    name = run_tokens[run_tokens.index("--name") + 1]
+    assert name.startswith("mhctools-repitope-")
+    assert lines[1] == f"rm --force {name}"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX executable stub")
+def test_repitope_rejects_duplicate_and_non_finite_backend_rows(tmp_path):
+    data_dir = _make_fake_data_dir(tmp_path)
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_r = fake_bin / "Rscript"
+    fake_r.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        "from pathlib import Path\n"
+        "import pandas as pd\n"
+        "args = sys.argv[1:]\n"
+        "in_csv = Path(args[args.index('--peptides') + 1])\n"
+        "out_csv = Path(args[args.index('--output') + 1])\n"
+        "peps = pd.read_csv(in_csv)['Peptide'].tolist()\n"
+        "if 'DAPPPETID' in peps:\n"
+        "    pd.DataFrame({\n"
+        "        'Peptide': ['DAPPPETID', 'DAPPPETID'],\n"
+        "        'ImmunogenicityScore': [0.5, 0.6],\n"
+        "    }).to_csv(out_csv, index=False)\n"
+        "else:\n"
+        "    pd.DataFrame({\n"
+        "        'Peptide': peps,\n"
+        "        'ImmunogenicityScore': [0.5] * len(peps),\n"
+        "        'EscapePotential': [float('nan')] * len(peps),\n"
+        "        'ImmunogenicityScore_Cluster_Average': [float('inf')] * len(peps),\n"
+        "    }).to_csv(out_csv, index=False)\n"
+    )
+    fake_r.chmod(0o755)
+
+    predictor = Repitope(
+        backend="rscript",
+        repitope_data_dir=data_dir,
+        rscript_executable=str(fake_r),
+        fast_mode=False,
+    )
+    with pytest.raises(RuntimeError, match="duplicate rows"):
+        predictor.predict(["DAPPPETID"])
+    with pytest.raises(RuntimeError, match="non-finite EscapePotential"):
+        predictor.predict_escape_potential(["GILGFVFTL"])
+    with pytest.raises(RuntimeError, match="non-finite ImmunogenicityScore_Cluster_Average"):
+        predictor.predict_cluster_average(["GILGFVFTL"])

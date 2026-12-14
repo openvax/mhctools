@@ -130,15 +130,17 @@ def read_mafft_diagnostics(diag_dir):
     """
     root = Path(diag_dir)
     executable_file = root / "mafft.executable"
+    invoked_file = root / "mafft.invoked"
     status_file = root / "mafft.status"
     stderr_file = root / "mafft.stderr"
 
     executable = (
         executable_file.read_text(encoding="utf-8", errors="replace").strip()
         if executable_file.is_file() else "")
-    called = status_file.is_file()
+    has_status = status_file.is_file()
+    called = invoked_file.is_file() or has_status
     returncode = None
-    if called:
+    if has_status:
         raw = status_file.read_text(encoding="utf-8", errors="replace").strip()
         try:
             returncode = int(raw)
@@ -178,6 +180,8 @@ def format_mafft_diagnostics(diag_dir, alignment_path=None):
         lines.append("  executable: %s" % info["executable"])
     if not info["called"]:
         lines.append("  status: not invoked before failure")
+    elif info["returncode"] is None:
+        lines.append("  status: invoked (interrupted before exit)")
     else:
         lines.append("  exit_code: %s" % info["returncode"])
     if info["stderr_tail"]:
@@ -238,15 +242,18 @@ def mafft_diagnostic_environment(base_env=None):
     with TemporaryDirectory(prefix="mhctools-mixmhcpred-mafft-") as directory:
         diag_dir = Path(directory)
         (diag_dir / "mafft.executable").write_text(real_mafft + "\n", encoding="utf-8")
+        invoked_path = diag_dir / "mafft.invoked"
         status_path = diag_dir / "mafft.status"
         stderr_path = diag_dir / "mafft.stderr"
         shim = diag_dir / "mafft"
         shim.write_text(
             "#!/bin/sh\n"
+            ": >%s\n"
             "%s \"$@\" 2>%s\n"
             "status=$?\n"
             "printf '%%s\\n' \"$status\" >%s\n"
             "exit \"$status\"\n" % (
+                shlex.quote(str(invoked_path)),
                 shlex.quote(real_mafft),
                 shlex.quote(str(stderr_path)),
                 shlex.quote(str(status_path)),

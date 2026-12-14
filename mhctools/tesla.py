@@ -348,7 +348,11 @@ class TESLAClassifier:
         """Run end-to-end TESLA classification using wired ``mhctools`` predictors."""
         muts = [str(p).strip().upper() for p in mut_peptides]
         refs = [str(p).strip().upper() for p in ref_peptides]
-        ab_list = [float(a) for a in abundances]
+        ab_list: list[float] = []
+        for idx, raw_ab in enumerate(abundances):
+            validated = _validate_nonneg_float(raw_ab, f"abundances[{idx}]")
+            assert validated is not None
+            ab_list.append(validated)
         if not (len(muts) == len(refs) == len(ab_list)):
             raise ValueError(
                 "mut_peptides, ref_peptides, and abundances must have equal length")
