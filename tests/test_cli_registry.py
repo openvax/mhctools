@@ -85,6 +85,9 @@ _UNREGISTERED_BY_DESIGN = {
     # reference epitope/proteome corpus (reference_peptides / reference_fasta).
     "IEDBForeignness",
     "SelfDissimilarity",
+    # Repitope requires an optional Docker/R+Java backend or precomputed score
+    # table artifact that --mhc-predictor cannot supply.
+    "Repitope",
 }
 
 
