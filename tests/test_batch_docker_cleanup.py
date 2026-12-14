@@ -110,8 +110,9 @@ def test_launcher_preserves_errors_and_reports_failed_cleanup(
     docker.write_text(
         f"#!{sys.executable}\nimport sys\nfrom pathlib import Path\n"
         f"with Path({str(commands)!r}).open('a') as output: output.write(sys.argv[1] + '\\n')\n"
-        f"statuses = {{'create': {create_status}, 'start': {start_status}, 'rm': {cleanup_status}}}\n"
+        f"statuses = {{'create': {create_status}, 'start': {start_status}, 'inspect': 0, 'rm': {cleanup_status}}}\n"
         "status = statuses[sys.argv[1]]\n"
+        "if sys.argv[1] == 'inspect': print('linux/amd64|exited|13|false|')\n"
         "if status: print(sys.argv[1] + ' failed', file=sys.stderr)\n"
         "sys.exit(status)\n")
     docker.chmod(0o755)
@@ -121,8 +122,12 @@ def test_launcher_preserves_errors_and_reports_failed_cleanup(
                  PATH=str(fake_bin) + os.pathsep + os.environ.get("PATH", os.defpath)),
         capture_output=True, text=True, timeout=10)
     assert completed.returncode == expected, completed.stderr
-    assert commands.read_text().splitlines() == (
-        ["create", "rm"] if create_status else ["create", "start", "rm"])
+    expected_commands = (
+        ["create", "rm"] if create_status
+        else ["create", "start", "inspect", "rm"] if start_status
+        else ["create", "start", "rm"]
+    )
+    assert commands.read_text().splitlines() == expected_commands
     if cleanup_status:
         assert "Could not remove mhctools-netmhc-" in completed.stderr
         assert "rm failed" in completed.stderr
@@ -254,3 +259,63 @@ def test_launcher_subprocess_times_out_stalled_docker_create(tmp_path):
     assert commands.read_text().splitlines() == ["create", "rm"]
     assert "docker create" in completed.stderr
     assert "mhctools-netmhc-" in completed.stderr
+
+
+@pytest.mark.parametrize("exit_code,inspect_stdout,expected_tokens", [
+    (
+        139,
+        "linux/amd64|exited|139|false|\n",
+        ["platform=linux/amd64", "exit_code=139", "oom_killed=false", "SIGSEGV"],
+    ),
+    (
+        137,
+        "linux/amd64|exited|137|true|container OOM\n",
+        ["platform=linux/amd64", "exit_code=137", "oom_killed=true", "SIGKILL", "error=container OOM"],
+    ),
+])
+def test_failed_container_reports_guest_signal_and_oom_diagnostics(
+        monkeypatch, capsys, exit_code, inspect_stdout, expected_tokens):
+    launcher = _load_launcher_module()
+    run_calls = []
+
+    def fake_run(cmd, **kwargs):
+        run_calls.append((cmd, kwargs))
+        if cmd[:2] == ["docker", "create"]:
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if cmd[:2] == ["docker", "inspect"]:
+            return SimpleNamespace(returncode=0, stdout=inspect_stdout, stderr="")
+        if cmd[:3] == ["docker", "rm", "--force"]:
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        raise AssertionError("Unexpected subprocess.run command: %r" % (cmd,))
+
+    monkeypatch.setattr(launcher.subprocess, "run", fake_run)
+    monkeypatch.setattr(launcher.subprocess, "call", lambda *args, **kwargs: exit_code)
+
+    returncode = launcher.run_container(["image:1", "cmd"], startup_timeout=5.0)
+    stderr = capsys.readouterr().err
+    assert returncode == exit_code
+    assert [cmd[1] for cmd, _ in run_calls] == ["create", "inspect", "rm"]
+    for token in expected_tokens:
+        assert token in stderr
+
+
+def test_failed_container_inspect_timeout_preserves_exit_code(monkeypatch, capsys):
+    launcher = _load_launcher_module()
+
+    def fake_run(cmd, **kwargs):
+        if cmd[:2] == ["docker", "create"]:
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if cmd[:2] == ["docker", "inspect"]:
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs["timeout"])
+        if cmd[:3] == ["docker", "rm", "--force"]:
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        raise AssertionError("Unexpected subprocess.run command: %r" % (cmd,))
+
+    monkeypatch.setattr(launcher.subprocess, "run", fake_run)
+    monkeypatch.setattr(launcher.subprocess, "call", lambda *args, **kwargs: 139)
+
+    returncode = launcher.run_container(["image:1", "cmd"], startup_timeout=5.0)
+    stderr = capsys.readouterr().err
+    assert returncode == 139
+    assert "SIGSEGV" in stderr
+    assert "inspect unavailable" in stderr

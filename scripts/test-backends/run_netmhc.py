@@ -37,6 +37,72 @@ def resolve_startup_timeout(startup_timeout=None):
     return value
 
 
+def describe_exit_signal(exit_code):
+    """Return a human-readable POSIX signal description for exit codes > 128."""
+    if exit_code is None or exit_code <= 128:
+        return ""
+    signum = exit_code - 128
+    try:
+        name = signal.Signals(signum).name
+    except ValueError:
+        name = "signal %d" % signum
+    return "signal %d (%s)" % (signum, name)
+
+
+def inspect_failed_container(name, start_returncode, inspect_timeout=2.0):
+    """Inspect a non-zero exiting container before removal to retain diagnostics.
+
+    Captures platform, state, exit code, OOMKilled flag, and Docker runtime
+    error so intermittent QEMU/emulation crashes retain guest context without
+    masking the predictor's exit status.
+    """
+    signal_note = describe_exit_signal(start_returncode)
+    fmt = "{{.Platform}}|{{.State.Status}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|{{.State.Error}}"
+    try:
+        inspected = subprocess.run(
+            ["docker", "inspect", "--format", fmt, name],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=inspect_timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        summary = "Docker container %s exited with status %d" % (
+            name, start_returncode)
+        if signal_note:
+            summary += " [%s]" % signal_note
+        return "%s; container inspect unavailable: %s" % (summary, error)
+
+    if inspected.returncode != 0:
+        detail = (inspected.stderr or inspected.stdout).strip()[-500:]
+        summary = "Docker container %s exited with status %d" % (
+            name, start_returncode)
+        if signal_note:
+            summary += " [%s]" % signal_note
+        return "%s; docker inspect failed: %s" % (
+            summary, detail or "no output")
+
+    raw = inspected.stdout.strip()
+    parts = raw.split("|", 4)
+    if len(parts) != 5:
+        return "Docker container %s exited with status %d; inspect=%s" % (
+            name, start_returncode, raw[-500:])
+
+    platform_name, status, exit_code, oom_killed, state_error = parts
+    fields = [
+        "container=%s" % name,
+        "platform=%s" % (platform_name or "unknown"),
+        "status=%s" % (status or "unknown"),
+        "exit_code=%s" % (exit_code or start_returncode),
+        "oom_killed=%s" % (oom_killed or "unknown"),
+    ]
+    if signal_note:
+        fields.append("signal=%s" % signal_note)
+    if state_error:
+        fields.append("error=%s" % state_error)
+    return "Docker container failure diagnostics: " + " ".join(fields)
+
+
 def run_container(arguments, startup_timeout=None):
     """Own the container independently of the attached Docker client."""
     timeout = resolve_startup_timeout(startup_timeout)
@@ -68,6 +134,11 @@ def run_container(arguments, startup_timeout=None):
             returncode = 124
         if returncode == 0:
             returncode = subprocess.call(["docker", "start", "--attach", name])
+            if returncode != 0:
+                print(
+                    inspect_failed_container(name, returncode),
+                    file=sys.stderr,
+                )
     finally:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         try:
