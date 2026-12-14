@@ -81,6 +81,10 @@ _UNREGISTERED_BY_DESIGN = {
     # Paired SNV (mut_peptide, ref_peptide) immunogenicity predictor requires
     # wildtype reference peptides that --mhc-predictor cannot supply.
     "NeoAgGBM",
+    # Alignment-based foreignness/dissimilarity predictors require an explicit
+    # reference epitope/proteome corpus (reference_peptides / reference_fasta).
+    "IEDBForeignness",
+    "SelfDissimilarity",
 }
 
 

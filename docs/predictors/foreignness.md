@@ -42,3 +42,58 @@ immutable artifact, score policy and reference host. Keep the entire version in 
 Prediction never downloads weights. `artifact_status("weirdo")` reports locally
 available files; `integration_status("weirdo", check="reproduced")` verifies the actual
 artifact and reference output. `models_path` accepts an identical explicit local copy.
+
+## IEDBForeignness
+
+`IEDBForeignness` implements Łuksza et al. 2017 (*Nature*) pathogen-homology
+TCR recognition potential `R(s)` via exact BLOSUM62 Smith-Waterman local
+alignment against a reference corpus of positive IEDB epitopes (no `blastp`
+binary required):
+
+$$R(s) = \frac{\sum_{e \in \text{IEDB}_+} \exp\bigl(-k (a - |s, e|)\bigr)}{1 + \sum_{e \in \text{IEDB}_+} \exp\bigl(-k (a - |s, e|)\bigr)}$$
+
+with defaults `k = 4.86936` and `a = 26.0`. Unlike `WEIRDO` (which scores
+human-self k-mer category membership), `IEDBForeignness` measures sequence
+homology to known immunogenic pathogen epitopes and emits `Kind.foreignness`
+with `score_semantics="iedb-pathogen-homology-R"` and the reference corpus
+SHA256 embedded in `predictor_version`.
+
+Supply `reference_peptides` (in-memory sequences), `reference_fasta` (local
+FASTA or HTTP(S) URL cached via `datacache`), or `MHCTOOLS_IEDB_EPITOPES_FASTA`.
+Pair `R(s)` with mutant/wildtype MHC binding affinities via `luksza_amplitude`,
+`neoantigen_fitness`, or `NeoantigenFitness` to compute `A * R` and clone
+fitness `F = -(A * R)`.
+
+```python
+from mhctools import IEDBForeignness, neoantigen_fitness
+
+foreignness = IEDBForeignness(reference_fasta="/path/to/iedb_positives.fasta")
+r_val = foreignness.score_peptide("IVLQLSFCK")
+fit = neoantigen_fitness(wt_affinity=500.0, mut_affinity=25.0, foreignness=r_val)
+print(fit.amplitude, fit.recognition_potential, fit.fitness)
+```
+
+## SelfDissimilarity
+
+`SelfDissimilarity` implements Richman et al. 2019 (*Cell Systems*,
+Antigen.Garnish) self-proteome alignment dissimilarity `1 - R_self(s)` against a
+non-mutated reference self proteome (`k = 4.86936`, `a = 32.0`,
+`gap_convention="biostrings"`). It uses exact vectorized Smith-Waterman for
+small reference sets and a BLOSUM62 3-mer neighborhood seed index with exact
+Smith-Waterman refinement for full proteomes, preserving float64 precision in
+log-space even for small dissimilarity values.
+
+Supply `reference_proteome`, `reference_fasta` (plain or `.gz`, or URL cached
+via `datacache`), or `MHCTOOLS_SELF_PROTEOME_FASTA`. Use
+`differential_agretopicity_index(wt_affinity, mut_affinity)` and
+`antigen_garnish_classify(affinity, dai, dissimilarity, foreignness)` for
+composite Antigen.Garnish filtering.
+
+```python
+from mhctools import SelfDissimilarity, antigen_garnish_classify, differential_agretopicity_index
+
+diss = SelfDissimilarity(reference_fasta="/path/to/human_proteome.fasta.gz")
+score = diss.score_peptide("ALNDSIISV")
+dai = differential_agretopicity_index(wt_affinity=1115.0, mut_affinity=6.87)
+passed = antigen_garnish_classify(affinity=6.87, dai=dai, dissimilarity=score, foreignness=1e-4)
+```
