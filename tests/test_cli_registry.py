@@ -78,6 +78,9 @@ _UNREGISTERED_BY_DESIGN = {
     "PhageScout",
     # Whole-substrate results and ensembles, served by `mhctools cleavenet`.
     "CleaveNet",
+    # Paired SNV (mut_peptide, ref_peptide) immunogenicity predictor requires
+    # wildtype reference peptides that --mhc-predictor cannot supply.
+    "NeoAgGBM",
 }
 
 

@@ -260,6 +260,7 @@ See the [immunogenicity guide](predictors/immunogenicity.md) for examples and mo
 | Predictor | MHC class | Input |
 |---|---|---|
 | [Calis](predictors/immunogenicity.md#calis) | I | peptides only |
+| [NeoAg GBM (Smith et al. 2019)](predictors/immunogenicity.md#neoag-gbm) | I | (mut_peptide, ref_peptide[, variant_position]) SNV pairs |
 | [PRIME](predictors/immunogenicity.md#prime) | I | peptides + alleles |
 | [DeepImmuno](predictors/immunogenicity.md#deepimmuno) | I | peptides + alleles |
 | [TLimmuno2](predictors/immunogenicity.md#tlimmuno2) | II | peptides + class II alleles |
@@ -272,6 +273,15 @@ See the [immunogenicity guide](predictors/immunogenicity.md) for examples and mo
 - Default scanning lengths: (any)
 - Installation: built in
 - License: builtin
+
+### NeoAg GBM (Smith et al. 2019)
+
+- Python classes: `NeoAgGBM`
+- CLI names: (none)
+- Prediction kinds: `immunogenicity`
+- Default scanning lengths: 8-11
+- Installation: built in (pure Python/NumPy; Apache-2.0 weights)
+- License: open
 
 ### PRIME
 

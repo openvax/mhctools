@@ -113,6 +113,12 @@ if TYPE_CHECKING:
     from .calis import (
         Calis as Calis,
     )
+    from .neoag_gbm import (
+        NeoAgGBM as NeoAgGBM,
+        derive_snv_variant_position as derive_snv_variant_position,
+        extract_neoag_gbm_features as extract_neoag_gbm_features,
+        neoag_gbm_score as neoag_gbm_score,
+    )
     from .weirdo import (
         WEIRDO as WEIRDO,
     )
@@ -425,6 +431,10 @@ _LAZY_IMPORTS = {
     "PRIME": (".prime", "PRIME"),
     "DeepTAP": (".deeptap", "DeepTAP"),
     "Calis": (".calis", "Calis"),
+    "NeoAgGBM": (".neoag_gbm", "NeoAgGBM"),
+    "derive_snv_variant_position": (".neoag_gbm", "derive_snv_variant_position"),
+    "extract_neoag_gbm_features": (".neoag_gbm", "extract_neoag_gbm_features"),
+    "neoag_gbm_score": (".neoag_gbm", "neoag_gbm_score"),
     "WEIRDO": (".weirdo", "WEIRDO"),
     "ERAMER": (".eramer", "ERAMER"),
     "DeepImmuno": (".deepimmuno", "DeepImmuno"),
@@ -581,7 +591,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.15.12"
+__version__ = "4.16.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;
