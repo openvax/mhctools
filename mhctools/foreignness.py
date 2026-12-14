@@ -415,6 +415,10 @@ class NeoantigenFitness:
         by_pep: dict[str, list[float]] = {}
         for pred in preds:
             by_pep.setdefault(pred.peptide, []).append(float(pred.affinity))
+        missing = [pep for pep in unique if pep not in by_pep]
+        if missing:
+            raise ValueError(
+                f"affinity_predictor did not return an affinity value for {missing[:5]}")
         return {pep: min(by_pep[pep]) for pep in unique}
 
     def score_pairs(

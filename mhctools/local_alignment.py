@@ -78,13 +78,23 @@ def _effective_gap_open(gap_open, gap_extend, gap_convention):
         raise ValueError(
             f"gap_convention must be one of {sorted(GAP_CONVENTIONS)}, "
             f"got {gap_convention!r}")
-    # Both gap_open and gap_extend are stored as negative penalties.
+    if isinstance(gap_open, bool) or not isinstance(gap_open, (int, np.integer)):
+        raise ValueError(f"gap_open must be a non-positive integer, got {gap_open!r}")
+    if isinstance(gap_extend, bool) or not isinstance(gap_extend, (int, np.integer)):
+        raise ValueError(f"gap_extend must be a non-positive integer, got {gap_extend!r}")
+    # Both gap_open and gap_extend are stored as non-positive penalties.
     # - pairwise2 (Bio.pairwise2.align.localds): length-L gap costs
     #   gap_open + (L - 1) * gap_extend (first gap = gap_open).
     # - biostrings (Biostrings::pairwiseAlignment / BLASTP): length-L gap costs
     #   gap_open + L * gap_extend (first gap = gap_open + gap_extend).
     gap_open_int = int(gap_open)
     gap_extend_int = int(gap_extend)
+    if gap_open_int > 0:
+        raise ValueError(
+            f"gap_open must be <= 0 (penalty, e.g. -11), got {gap_open_int}")
+    if gap_extend_int > 0:
+        raise ValueError(
+            f"gap_extend must be <= 0 (penalty, e.g. -1), got {gap_extend_int}")
     first_gap = (
         gap_open_int
         if gap_convention == "pairwise2"
@@ -255,10 +265,23 @@ def smith_waterman_scores(
 
 
 def _log_partition_sum(alignment_scores, k, a):
+    if isinstance(k, bool) or not isinstance(k, (int, float, np.number)):
+        raise ValueError(f"k must be a positive finite number, got {k!r}")
+    k_val = float(k)
+    if not math.isfinite(k_val) or k_val <= 0.0:
+        raise ValueError(f"k must be a positive finite number, got {k!r}")
+    if isinstance(a, bool) or not isinstance(a, (int, float, np.number)):
+        raise ValueError(f"a must be a finite number, got {a!r}")
+    a_val = float(a)
+    if not math.isfinite(a_val):
+        raise ValueError(f"a must be a finite number, got {a!r}")
+
     scores = np.asarray(alignment_scores, dtype=np.float64)
     if scores.size == 0:
         return float("-inf")
-    exponents = -float(k) * (float(a) - scores)
+    if not np.all(np.isfinite(scores)):
+        raise ValueError("alignment_scores must contain only finite numbers")
+    exponents = -k_val * (a_val - scores)
     max_exp = float(np.max(exponents))
     if not math.isfinite(max_exp):
         return max_exp
@@ -416,14 +439,17 @@ class ProteomeSeedIndex:
             return np.empty(0, dtype=np.int32)
 
         # Map each protein index to merged candidate windows around seed hits.
+        # Cache neighborhood expansion by 3-mer, but evaluate every q_pos so
+        # repeated 3-mers in the query still generate windows at every offset.
         raw_windows: dict[int, list[tuple[int, int]]] = defaultdict(list)
-        seen_seeds: set[str] = set()
+        neighborhood_cache: dict[str, list[str]] = {}
         for q_pos in range(q_len - 2):
             seed_kmer = q[q_pos : q_pos + 3]
-            if seed_kmer in seen_seeds:
-                continue
-            seen_seeds.add(seed_kmer)
-            for neighbor in _neighborhood_3mers(seed_kmer, self.seed_threshold):
+            neighbors = neighborhood_cache.get(seed_kmer)
+            if neighbors is None:
+                neighbors = _neighborhood_3mers(seed_kmer, self.seed_threshold)
+                neighborhood_cache[seed_kmer] = neighbors
+            for neighbor in neighbors:
                 hits = self._kmer_postings.get(neighbor)
                 if not hits:
                     continue
@@ -462,7 +488,7 @@ def sequences_sha256(sequences: Sequence[str]) -> str:
     """Compute a deterministic SHA256 digest over canonicalized sequences."""
     hasher = hashlib.sha256()
     for seq in sequences:
-        hasher.update(seq.encode("ascii"))
+        hasher.update(seq.encode("utf-8"))
         hasher.update(b"\n")
     return hasher.hexdigest()
 

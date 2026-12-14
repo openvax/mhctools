@@ -30,6 +30,8 @@ Upstream: https://github.com/GfellerLab/MixMHCpred
 
 from __future__ import annotations
 
+import math
+from numbers import Real
 import os
 import platform
 import re
@@ -471,6 +473,12 @@ class MixMHCpred(BasePredictor):
         self.exclude_peptides_with_cysteine = exclude_peptides_with_cysteine
         self._version = None
         self.python_executable = python_executable
+        if timeout is not None:
+            if (isinstance(timeout, bool) or not isinstance(timeout, Real)
+                    or not math.isfinite(float(timeout)) or float(timeout) <= 0):
+                raise ValueError(
+                    f"timeout must be a positive finite number or None, got {timeout!r}")
+            timeout = float(timeout)
         self.timeout = timeout
         self._runtime = None
         self._runtime_resolved = False

@@ -166,6 +166,37 @@ def test_mafft_diagnostic_environment_fails_fast_when_mafft_missing(tmp_path):
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX shell shim behavior")
+def test_mafft_diagnostic_shim_reports_interrupted_run_distinct_from_not_invoked(tmp_path):
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_mafft = fake_bin / "mafft"
+    fake_mafft.write_text("#!/bin/sh\necho 'mafft started' >&2\nsleep 30\n")
+    fake_mafft.chmod(0o755)
+    base_env = dict(os.environ, PATH=str(fake_bin) + os.pathsep + os.environ.get("PATH", os.defpath))
+
+    with mafft_diagnostic_environment(base_env) as (shim_env, diag_dir):
+        with pytest.raises(subprocess.TimeoutExpired):
+            run_command(
+                ["mafft", "--keeplength"],
+                env=shim_env,
+                timeout=0.3,
+                terminate_process_group=True,
+            )
+        info = read_mafft_diagnostics(diag_dir)
+        assert info["called"] is True
+        assert info["returncode"] is None
+        summary = format_mafft_diagnostics(diag_dir)
+        assert "invoked (interrupted before exit)" in summary
+        assert "not invoked before failure" not in summary
+
+
+def test_mixmhcpred_timeout_validation():
+    for bad in (0, -1, True, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="timeout"):
+            MixMHCpred(alleles=["HLA-A*02:01"], timeout=bad)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX shell shim behavior")
 def test_predict_allele_sequences_surfaces_mafft_failure_on_upstream_index_error(
         tmp_path, monkeypatch):
     fake_bin = tmp_path / "bin"
