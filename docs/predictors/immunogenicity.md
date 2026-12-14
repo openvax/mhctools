@@ -165,3 +165,28 @@ results = predictor.predict(
 results[0].immunogenicity.score                    # 151.0670
 neoag_gbm_score("MVMAYDHYV", "MVMAYDRYV")          # 151.0670
 ```
+
+## TESLA rule-based classifier
+
+`TESLAClassifier` and the pure feature-level helpers (`tesla_agretopicity`,
+`tesla_is_presented`, `tesla_is_recognized`, `tesla_score`) implement the Wells
+et al. 2020 (*Cell*) TESLA consortium presentation and recognition rules using
+strict inequalities:
+
+- **Presented:** `affinity < 34 nM` AND `stability > 1.4 h` AND `abundance > 33 TPM`
+- **Recognized:** `agretopicity (BA_mut / BA_WT) < 0.1` OR `foreignness R(s) > 1e-16`
+- **Immunogenic:** `presented AND recognized`
+
+Use `tesla_score` or `TESLAClassifier.score_dataframe` on precomputed feature
+tables (e.g. from `topiary`), or wire `mhctools` binding, `NetMHCstabpan`, and
+`IEDBForeignness` predictors into `TESLAClassifier.predict_pairs`.
+
+```python
+from mhctools import TESLAClassifier, tesla_score
+
+res = tesla_score(
+    affinity=32.4, stability=5.06, abundance=50.38,
+    agretopicity=0.586, foreignness=6.15e-13,
+)
+assert res.presented and res.recognized and res.immunogenic
+```

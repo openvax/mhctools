@@ -122,6 +122,35 @@ if TYPE_CHECKING:
     from .weirdo import (
         WEIRDO as WEIRDO,
     )
+    from .local_alignment import (
+        BLOSUM62_AMINO_ACIDS as BLOSUM62_AMINO_ACIDS,
+        BLOSUM62_MATRIX as BLOSUM62_MATRIX,
+        ProteomeSeedIndex as ProteomeSeedIndex,
+        ReferenceAlignmentIndex as ReferenceAlignmentIndex,
+        boltzmann_dissimilarity as boltzmann_dissimilarity,
+        boltzmann_recognition_potential as boltzmann_recognition_potential,
+        load_reference_sequences as load_reference_sequences,
+        smith_waterman_score as smith_waterman_score,
+        smith_waterman_scores as smith_waterman_scores,
+    )
+    from .foreignness import (
+        IEDBForeignness as IEDBForeignness,
+        NeoantigenFitness as NeoantigenFitness,
+        NeoantigenFitnessResult as NeoantigenFitnessResult,
+        SelfDissimilarity as SelfDissimilarity,
+        antigen_garnish_classify as antigen_garnish_classify,
+        differential_agretopicity_index as differential_agretopicity_index,
+        luksza_amplitude as luksza_amplitude,
+        neoantigen_fitness as neoantigen_fitness,
+    )
+    from .tesla import (
+        TESLAClassifier as TESLAClassifier,
+        TESLAResult as TESLAResult,
+        tesla_agretopicity as tesla_agretopicity,
+        tesla_is_presented as tesla_is_presented,
+        tesla_is_recognized as tesla_is_recognized,
+        tesla_score as tesla_score,
+    )
     from .eramer import (
         ERAMER as ERAMER,
     )
@@ -436,6 +465,29 @@ _LAZY_IMPORTS = {
     "extract_neoag_gbm_features": (".neoag_gbm", "extract_neoag_gbm_features"),
     "neoag_gbm_score": (".neoag_gbm", "neoag_gbm_score"),
     "WEIRDO": (".weirdo", "WEIRDO"),
+    "BLOSUM62_AMINO_ACIDS": (".local_alignment", "BLOSUM62_AMINO_ACIDS"),
+    "BLOSUM62_MATRIX": (".local_alignment", "BLOSUM62_MATRIX"),
+    "ProteomeSeedIndex": (".local_alignment", "ProteomeSeedIndex"),
+    "ReferenceAlignmentIndex": (".local_alignment", "ReferenceAlignmentIndex"),
+    "boltzmann_dissimilarity": (".local_alignment", "boltzmann_dissimilarity"),
+    "boltzmann_recognition_potential": (".local_alignment", "boltzmann_recognition_potential"),
+    "load_reference_sequences": (".local_alignment", "load_reference_sequences"),
+    "smith_waterman_score": (".local_alignment", "smith_waterman_score"),
+    "smith_waterman_scores": (".local_alignment", "smith_waterman_scores"),
+    "IEDBForeignness": (".foreignness", "IEDBForeignness"),
+    "NeoantigenFitness": (".foreignness", "NeoantigenFitness"),
+    "NeoantigenFitnessResult": (".foreignness", "NeoantigenFitnessResult"),
+    "SelfDissimilarity": (".foreignness", "SelfDissimilarity"),
+    "antigen_garnish_classify": (".foreignness", "antigen_garnish_classify"),
+    "differential_agretopicity_index": (".foreignness", "differential_agretopicity_index"),
+    "luksza_amplitude": (".foreignness", "luksza_amplitude"),
+    "neoantigen_fitness": (".foreignness", "neoantigen_fitness"),
+    "TESLAClassifier": (".tesla", "TESLAClassifier"),
+    "TESLAResult": (".tesla", "TESLAResult"),
+    "tesla_agretopicity": (".tesla", "tesla_agretopicity"),
+    "tesla_is_presented": (".tesla", "tesla_is_presented"),
+    "tesla_is_recognized": (".tesla", "tesla_is_recognized"),
+    "tesla_score": (".tesla", "tesla_score"),
     "ERAMER": (".eramer", "ERAMER"),
     "DeepImmuno": (".deepimmuno", "DeepImmuno"),
     "PeptiVerse": (".peptiverse", "PeptiVerse"),
@@ -591,7 +643,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.16.0"
+__version__ = "4.17.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

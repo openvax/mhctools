@@ -317,6 +317,8 @@ See the [descriptive foreignness guide](predictors/foreignness.md) for examples 
 | Predictor | MHC class | Input |
 |---|---|---|
 | [WEIRDO](predictors/foreignness.md) | none | peptides only; human reference policy |
+| [IEDBForeignness (Luksza et al. 2017)](predictors/foreignness.md#iedbforeignness) | I | peptides + positive IEDB epitope reference corpus |
+| [SelfDissimilarity (Richman et al. 2019)](predictors/foreignness.md#selfdissimilarity) | I | peptides + self-proteome reference FASTA |
 
 ### WEIRDO
 
@@ -326,6 +328,24 @@ See the [descriptive foreignness guide](predictors/foreignness.md) for examples 
 - Default scanning lengths: 8-11
 - Installation: installed with mhctools
 - License: open
+
+### IEDBForeignness (Luksza et al. 2017)
+
+- Python classes: `IEDBForeignness`
+- CLI names: (none)
+- Prediction kinds: `foreignness`
+- Default scanning lengths: 8-11
+- Installation: built in (pure Python/NumPy Smith-Waterman; user/datacache reference FASTA)
+- License: builtin
+
+### SelfDissimilarity (Richman et al. 2019)
+
+- Python classes: `SelfDissimilarity`
+- CLI names: (none)
+- Prediction kinds: `foreignness`
+- Default scanning lengths: 8-14
+- Installation: built in (pure Python/NumPy seed-indexed Smith-Waterman; user/datacache proteome FASTA)
+- License: builtin
 
 ## TCR specificity
 
