@@ -123,11 +123,41 @@ def test_default_parser_requires_a_predictor(capsys):
     with pytest.raises(SystemExit) as exc:
         make_mhc_arg_parser().parse_args([])
     assert exc.value.code == 2
-    assert "required: --mhc-predictor" in capsys.readouterr().err
+    assert "required: --predictor/--mhc-predictor" in capsys.readouterr().err
 
 
 def test_standalone_prediction_cli_requires_a_predictor(capsys):
     with pytest.raises(SystemExit) as exc:
         main(["--sequence", "SIINFEKL", "--mhc-alleles", "HLA-A*02:01"])
     assert exc.value.code == 2
-    assert "required: --mhc-predictor" in capsys.readouterr().err
+    assert "required: --predictor/--mhc-predictor" in capsys.readouterr().err
+
+
+def test_unified_predictor_aliases_share_mhc_destinations():
+    args = make_mhc_arg_parser().parse_args([
+        "--predictor", "random", "calis",
+        "--predictor-path", "/opt/bin/custom",
+        "--predictor-models-path", "/opt/models",
+        "--mhc-alleles", "HLA-A*02:01",
+    ])
+    assert args.mhc_predictor == [["random"], ["calis"]]
+    assert args.mhc_predictor_path == "/opt/bin/custom"
+    assert args.mhc_predictor_models_path == "/opt/models"
+
+    comma_args = make_mhc_arg_parser().parse_args([
+        "--predictor", "random,calis",
+        "--mhc-alleles", "HLA-A*02:01",
+    ])
+    predictors = predictors_from_args(comma_args)
+    assert [type(p).__name__ for p in predictors] == [
+        "RandomBindingPredictor", "Calis"]
+
+    # Backwards-compatible --mhc-predictor* flags still populate the same fields.
+    legacy = make_mhc_arg_parser().parse_args([
+        "--mhc-predictor", "calis",
+        "--mhc-predictor-path", "/legacy/bin",
+        "--mhc-predictor-models-path", "/legacy/models",
+    ])
+    assert legacy.mhc_predictor == [["calis"]]
+    assert legacy.mhc_predictor_path == "/legacy/bin"
+    assert legacy.mhc_predictor_models_path == "/legacy/models"

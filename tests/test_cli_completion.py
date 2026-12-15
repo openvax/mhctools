@@ -49,7 +49,11 @@ def complete(tmp_path, line, selected="", point=None):
 
 def test_completes_commands_aliases_and_prediction_flags(tmp_path):
     choices = complete(tmp_path, "mhctools ")
-    assert {"--version", "-V", "--sequence", "--mhc-predictor"} <= choices
+    assert {
+        "--version", "-V", "--sequence",
+        "--predictor", "--predictor-path", "--predictor-models-path",
+        "--mhc-predictor",
+    } <= choices
     for command in SUBCOMMANDS:
         assert {command.name, *command.aliases} <= choices
 
@@ -74,9 +78,10 @@ def test_completes_each_commands_options_without_loading_others(tmp_path, comman
 
 
 def test_completes_predictor_names_and_comma_separated_names(tmp_path):
-    for prefix in ("", "random,"):
-        choices = complete(tmp_path, f"mhctools --mhc-predictor {prefix}netmhcpan4")
-        assert {prefix + "netmhcpan4", prefix + "netmhcpan42-ba"} <= choices
+    for flag in ("--predictor", "--mhc-predictor"):
+        for prefix in ("", "random,"):
+            choices = complete(tmp_path, f"mhctools {flag} {prefix}netmhcpan4")
+            assert {prefix + "netmhcpan4", prefix + "netmhcpan42-ba"} <= choices
 
 
 def test_completes_selected_command_choices(tmp_path):

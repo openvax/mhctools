@@ -214,36 +214,46 @@ def add_mhc_args(arg_parser, *, predictor_required=True):
     arg_parser : argparse.ArgumentParser
         Parser to extend.
     predictor_required : bool, optional
-        Require --mhc-predictor during parsing (default True). Set False for
-        applications that can replay saved predictions. Calling
-        predictors_from_args still requires an explicit predictor selection.
+        Require ``--predictor`` / ``--mhc-predictor`` during parsing (default
+        True). Set False for applications that can replay saved predictions.
+        Calling ``predictors_from_args`` still requires an explicit predictor
+        selection.
     """
     mhc_options_arg_group = arg_parser.add_argument_group(
         title="Prediction Options",
         description="Model selection and prediction options")
 
     mhc_options_arg_group.add_argument(
+        "--predictor",
         "--mhc-predictor",
+        dest="mhc_predictor",
         nargs="+",
         type=_parse_predictor_names,
         required=predictor_required,
         help=(
-            "One or more predictor names, space or comma separated. "
-            "E.g. '--mhc-predictor netmhcpan42' or "
-            "'--mhc-predictor netmhcpan42 bigmhc-el pepsickle' or "
-            "'--mhc-predictor netmhcpan42,bigmhc-el,pepsickle'. "
+            "One or more predictor names, space or comma separated "
+            "('--mhc-predictor' is an alias). "
+            "E.g. '--predictor netmhcpan42' or "
+            "'--predictor mhcflurry calis weirdo' or "
+            "'--predictor netmhcpan42,bigmhc-el,pepsickle'. "
             "Available: %s" % ", ".join(sorted(_predictor_names()))
         )).completer = _complete_predictor_names
 
     mhc_options_arg_group.add_argument(
+        "--predictor-path",
         "--mhc-predictor-path",
-        help="Path to executable program or model directory",
+        dest="mhc_predictor_path",
+        help="Path to executable program or model directory "
+             "('--mhc-predictor-path' is an alias)",
         default=None,
         required=False)
 
     mhc_options_arg_group.add_argument(
+        "--predictor-models-path",
         "--mhc-predictor-models-path",
-        help="Path to models to use with predictor (e.g. mhcflurry).")
+        dest="mhc_predictor_models_path",
+        help="Path to models to use with predictor, e.g. mhcflurry "
+             "('--mhc-predictor-models-path' is an alias).")
 
     mhc_options_arg_group.add_argument(
         "--mixmhcpred-python",
@@ -315,7 +325,7 @@ def _flatten_predictor_names(args):
     raw = args.mhc_predictor or []  # list of lists, or None when optional
     names = [name for group in raw for name in group]
     if not names:
-        raise ValueError("MHC predictor required (use --mhc-predictor)")
+        raise ValueError("MHC predictor required (use --predictor or --mhc-predictor)")
     return names
 
 def _build_predictor(cls, name, alleles, peptide_lengths, args):
