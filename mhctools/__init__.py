@@ -271,6 +271,13 @@ if TYPE_CHECKING:
     from .phagescout import (
         PhageScout as PhageScout,
     )
+    from .phagescout_preprocessing import (
+        PHAGESCOUT_CLASSIFIER_FEATURES as PHAGESCOUT_CLASSIFIER_FEATURES,
+        PhageScoutImputationMedians as PhageScoutImputationMedians,
+        PhageScoutParentContext as PhageScoutParentContext,
+        extract_phagescout_landscape_features as extract_phagescout_landscape_features,
+        prepare_phagescout_classifier_matrix as prepare_phagescout_classifier_matrix,
+    )
     from .tlimmuno2 import (
         TLimmuno2 as TLimmuno2,
     )
@@ -570,6 +577,11 @@ _LAZY_IMPORTS = {
     "ERAMERCleavage": (".eramer_cleavage", "ERAMERCleavage"),
     "ITCellCleavage": (".itcell_cleavage", "ITCellCleavage"),
     "PhageScout": (".phagescout", "PhageScout"),
+    "PHAGESCOUT_CLASSIFIER_FEATURES": (".phagescout_preprocessing", "PHAGESCOUT_CLASSIFIER_FEATURES"),
+    "PhageScoutImputationMedians": (".phagescout_preprocessing", "PhageScoutImputationMedians"),
+    "PhageScoutParentContext": (".phagescout_preprocessing", "PhageScoutParentContext"),
+    "extract_phagescout_landscape_features": (".phagescout_preprocessing", "extract_phagescout_landscape_features"),
+    "prepare_phagescout_classifier_matrix": (".phagescout_preprocessing", "prepare_phagescout_classifier_matrix"),
     "TLimmuno2": (".tlimmuno2", "TLimmuno2"),
     "ProcessingPredictor": (".processing_predictor", "ProcessingPredictor"),
     "SCORING_MODES": (".processing_predictor", "SCORING_MODES"),
@@ -663,7 +675,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.22.0"
+__version__ = "4.23.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;
