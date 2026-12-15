@@ -50,6 +50,7 @@ import pandas as pd
 from .annotation_fields import (
     OUTPUT_FIELDS as _OUTPUT_FIELDS,
     OUTPUT_UNITS as _OUTPUT_UNITS,
+    default_fields_for_predictor as default_fields_for_predictor,
     output_field_tokens as output_field_tokens,
 )
 from .allele_normalization import normalize_allele_name_or_raw
@@ -125,7 +126,7 @@ class AnnotationSpec:
 
     def direction_op(self):
         """``max`` or ``min`` callable for reducing candidate predictions."""
-        if self.kind == Kind.peptide_half_life:
+        if self.kind in (Kind.peptide_half_life, Kind.cpp_classification):
             return max
         return reduce_op(self.kind, self.prediction_field)
 
@@ -140,35 +141,52 @@ class AnnotationSpec:
         return observed == self.matrix or observed.endswith(" " + self.matrix)
 
 
-def parse_annotation_spec(token):
-    """Parse a CLI predictor spec ``NAME:OUTPUT_COLUMN:FIELD``.
+def parse_annotation_specs(token):
+    """Parse a CLI predictor spec ``NAME[:OUTPUT_COLUMN[:FIELD]]`` into specs.
 
-    ``OUTPUT_COLUMN`` and ``FIELD`` are optional; they default to
-    ``f"{NAME}_{FIELD}"`` and ``"affinity"`` respectively. ``NAME`` must be a
-    key in :data:`mhctools.cli.args.mhc_predictors`.
+    When ``FIELD`` is omitted, the natural output field(s) for ``NAME`` are
+    inferred via :func:`default_fields_for_predictor`:
 
-    Examples
-    --------
-    ``"netmhcpan42-ba:netmhcpan4.2.ba:affinity"``,
-    ``"netmhcpan42-el:netmhcpan4.2.el:score"``, ``"mixmhcpred"``.
+    * Single-output predictors (such as ``calis``, ``weirdo``, ``mixmhcpred``,
+      ``netmhcpan42-el``, ``cavaco``, ``pepsickle``) produce one
+      :class:`AnnotationSpec` using their natural field and column
+      ``f"{NAME}_{FIELD}"`` (or ``OUTPUT_COLUMN`` if given).
+    * Multi-output predictors (such as ``mhcflurry``, ``netmhcpan42``,
+      ``caphla``) expand bare ``NAME`` into one :class:`AnnotationSpec` per
+      natural output sharing a single predictor factory so
+      :func:`annotate_table` invokes ``predict()`` once. Providing
+      ``NAME:OUTPUT_COLUMN`` without ``:FIELD`` on a multi-output predictor
+      raises ``ValueError`` because one column cannot unambiguously hold
+      multiple kinds.
+
+    Parameters
+    ----------
+    token : str
+        Spec string ``NAME``, ``NAME:OUTPUT_COLUMN``, ``NAME::FIELD``, or
+        ``NAME:OUTPUT_COLUMN:FIELD``.
+
+    Returns
+    -------
+    list of AnnotationSpec
+        One or more specs parsed from ``token``.
     """
     # Import the registry lazily to keep the core module free of the CLI's
     # (heavier) import graph and avoid an import cycle.
     from .cli.args import mhc_predictors, _cls_accepts
 
     parts = [p.strip() for p in str(token).split(":")]
+    if len(parts) > 3:
+        raise ValueError(
+            "Invalid predictor spec %r; expected NAME[:OUTPUT_COLUMN[:FIELD]]"
+            % (token,))
     name = parts[0].lower()
-    field = parts[2].lower() if len(parts) > 2 and parts[2] else "affinity"
-    output_column = parts[1] if len(parts) > 1 and parts[1] else "%s_%s" % (name, field)
+    explicit_column = parts[1] if len(parts) > 1 and parts[1] else None
+    explicit_field = parts[2].lower() if len(parts) > 2 and parts[2] else None
 
     if name not in mhc_predictors:
         raise ValueError(
             "Unknown predictor %r. Available: %s"
             % (name, ", ".join(sorted(mhc_predictors.keys()))))
-    if field not in _OUTPUT_FIELDS:
-        raise ValueError(
-            "Unknown output field %r in spec %r. Available: %s"
-            % (field, token, ", ".join(output_field_tokens())))
 
     cls = mhc_predictors[name]
 
@@ -177,8 +195,78 @@ def parse_annotation_spec(token):
             return cls(alleles=alleles)
         return cls()
 
-    return AnnotationSpec(
-        predictor=factory, output_column=output_column, field=field)
+    if explicit_field is not None:
+        if explicit_field not in _OUTPUT_FIELDS:
+            raise ValueError(
+                "Unknown output field %r in spec %r. Available: %s"
+                % (explicit_field, token, ", ".join(output_field_tokens())))
+        output_column = explicit_column or ("%s_%s" % (name, explicit_field))
+        return [AnnotationSpec(
+            predictor=factory,
+            output_column=output_column,
+            field=explicit_field,
+        )]
+
+    default_fields = default_fields_for_predictor(name)
+    if explicit_column is not None:
+        if len(default_fields) > 1:
+            raise ValueError(
+                "Predictor %r produces multiple default outputs (%s) and "
+                "cannot map to single column %r without an explicit field. "
+                "Specify %r (e.g. %r) or pass bare %r to emit all default "
+                "columns."
+                % (
+                    name,
+                    ", ".join(default_fields),
+                    explicit_column,
+                    "%s:%s:FIELD" % (name, explicit_column),
+                    "%s:%s:%s" % (name, explicit_column, default_fields[0]),
+                    name,
+                ))
+        return [AnnotationSpec(
+            predictor=factory,
+            output_column=explicit_column,
+            field=default_fields[0],
+        )]
+
+    return [
+        AnnotationSpec(
+            predictor=factory,
+            output_column="%s_%s" % (name, field),
+            field=field,
+        )
+        for field in default_fields
+    ]
+
+
+def parse_annotation_spec(token):
+    """Parse a single-output CLI predictor spec ``NAME[:OUTPUT_COLUMN[:FIELD]]``.
+
+    For single-output predictors or specs with an explicit ``FIELD``, returns
+    the single :class:`AnnotationSpec`. For a bare multi-output predictor name
+    (such as ``"mhcflurry"`` or ``"netmhcpan42"``), use
+    :func:`parse_annotation_specs` or specify ``:FIELD`` explicitly.
+
+    Parameters
+    ----------
+    token : str
+        Spec string ``NAME``, ``NAME:OUTPUT_COLUMN``, ``NAME::FIELD``, or
+        ``NAME:OUTPUT_COLUMN:FIELD``.
+
+    Returns
+    -------
+    AnnotationSpec
+        Parsed annotation specification.
+    """
+    specs = parse_annotation_specs(token)
+    if len(specs) != 1:
+        fields = ", ".join(spec.field for spec in specs)
+        raise ValueError(
+            "Spec %r expands to multiple default outputs (%s). Use "
+            "parse_annotation_specs(%r) to keep all outputs, or specify "
+            "a single field such as '%s::%s'."
+            % (token, fields, token, token, specs[0].field))
+    return specs[0]
 
 
 def _normalize_peptide(peptide):
@@ -344,9 +432,26 @@ def annotate_table(
         peptide for peptide in peptides if peptide is not None))
     union_alleles = sorted({a for alleles in row_alleles for a in alleles})
 
+    # Share built predictor instances and prediction results across specs
+    # pointing to the same factory or predictor object (e.g. a multi-output
+    # predictor expanded by parse_annotation_specs), so predict() runs once.
+    built_by_factory = {}
+    results_by_predictor_id = {}
     for spec in specs:
-        predictor = spec.build_predictor(union_alleles or None)
-        results = predictor.predict(union_peptides)
+        factory_key = id(spec.predictor)
+        if factory_key in built_by_factory:
+            predictor = built_by_factory[factory_key][1]
+        else:
+            predictor = spec.build_predictor(union_alleles or None)
+            built_by_factory[factory_key] = (spec.predictor, predictor)
+
+        predictor_key = id(predictor)
+        if predictor_key in results_by_predictor_id:
+            results = results_by_predictor_id[predictor_key][1]
+        else:
+            results = predictor.predict(union_peptides)
+            results_by_predictor_id[predictor_key] = (predictor, results)
+
         by_pair, by_peptide = _build_lookup(results, spec)
         reducer = spec.direction_op()
         field = spec.prediction_field

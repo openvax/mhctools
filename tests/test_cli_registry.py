@@ -429,24 +429,114 @@ def test_netcleave_family_registered():
     assert mhc_predictors["netcleave-ii"] == NetCleave_II
 
 
-def test_legacy_cli_rejects_new_model_only_predictor():
-    # New-model-only predictors (predict() but no predict_peptides) must give a
-    # clear "use predict-table" error on the legacy CLI, not an AttributeError.
+def test_top_level_cli_runs_new_model_predictors_directly():
+    """New-model predictors implementing predict() run directly on top-level CLI."""
+    from mhctools.cli.script import parse_args, run_predictor
+
+    args = parse_args([
+        "--predictor", "calis",
+        "--predictor", "cavaco",
+        "--sequence", "SIINFEKL", "GILGFVFTL",
+    ])
+    collection = run_predictor(args)
+    df = collection.to_dataframe()
+    assert set(df["prediction_method_name"]) == {"calis", "cavaco"}
+    assert set(df["peptide"]) == {"SIINFEKL", "GILGFVFTL"}
+    assert len(df) == 4
+    assert df["score"].notna().all()
+
+
+def test_top_level_cli_mixes_legacy_and_new_model_predictors():
+    """Mixed legacy (random) + new-model (calis) runs produce a unified table."""
+    from mhctools.cli.script import parse_args, run_predictor
+
+    args = parse_args([
+        "--predictor", "random",
+        "--predictor", "calis",
+        "--mhc-alleles", "HLA-A*02:01",
+        "--sequence", "SIINFEKL",
+    ])
+    collection = run_predictor(args)
+    df = collection.to_dataframe()
+    assert set(df["prediction_method_name"]) == {"random", "calis"}
+    assert len(df) == 2
+
+
+def test_top_level_cli_extracts_subsequences_for_new_model_predictor():
+    """New-model predictors support --extract-subsequences with --mhc-peptide-lengths."""
+    from mhctools.cli.script import parse_args, run_predictor
+
+    args = parse_args([
+        "--predictor", "calis",
+        "--sequence", "AAASIINFEKL",
+        "--extract-subsequences",
+        "--mhc-peptide-lengths", "8",
+    ])
+    collection = run_predictor(args)
+    df = collection.to_dataframe()
+    assert list(df["peptide"]) == ["AAASIINF", "AASIINFE", "ASIINFEK", "SIINFEKL"]
+    assert list(df["offset"]) == [0, 1, 2, 3]
+    assert list(df["source_sequence_name"]) == ["seq_0"] * 4
+
+
+def test_top_level_cli_labels_multikind_new_model_outputs():
+    """Multi-kind new-model predictors tag prediction_method_name with predictor:kind."""
     from mhctools.cli.script import _run_single_predictor
+    from mhctools.pred import Kind, PeptideResult, Prediction
 
-    class _NewModelOnly:
+    class _MultiKindNewModel:
         def predict(self, peptides):
-            return []
+            return [
+                PeptideResult(preds=(
+                    Prediction(
+                        kind=Kind.pMHC_affinity,
+                        peptide=p,
+                        allele="HLA-A*02:01",
+                        score=0.7,
+                        value=50.0,
+                    ),
+                    Prediction(
+                        kind=Kind.pMHC_presentation,
+                        peptide=p,
+                        allele="HLA-A*02:01",
+                        score=0.9,
+                    ),
+                ))
+                for p in peptides
+            ]
 
-    with pytest.raises(ValueError, match="predict-table"):
-        _run_single_predictor(_NewModelOnly(), Namespace())
+    rows = _run_single_predictor(
+        _MultiKindNewModel(),
+        Namespace(sequence=["SIINFEKL"]),
+        predictor_name="demo",
+    )
+    assert len(rows) == 2
+    by_method = {row.prediction_method_name: row for row in rows}
+    assert set(by_method) == {"demo:pMHC_affinity", "demo:pMHC_presentation"}
+    assert by_method["demo:pMHC_affinity"].affinity == 50.0
+    assert by_method["demo:pMHC_presentation"].affinity is None
+    assert by_method["demo:pMHC_presentation"].score == 0.9
 
 
-def test_whole_peptide_predictor_directs_to_predict_table():
-    """PeptiVerse has no protein-scan path; the legacy CLI must say so (#319)."""
+def test_whole_peptide_predictor_requires_lengths_for_subsequence_extraction():
+    """Whole-peptide predictors without default_peptide_lengths fail clearly on windowing."""
     from mhctools.cli.script import _run_single_predictor
     from mhctools import PeptiVerse
 
     predictor = PeptiVerse.__new__(PeptiVerse)  # no artifacts needed for the guard
+    with pytest.raises(ValueError, match="default_peptide_lengths"):
+        _run_single_predictor(
+            predictor,
+            Namespace(sequence=["AAASIINFEKL"], extract_subsequences=True),
+            predictor_name="peptiverse",
+        )
+
+
+def test_predictor_without_predict_methods_still_directs_to_predict_table():
+    from mhctools.cli.script import _run_single_predictor
+
+    class _Unsupported:
+        pass
+
     with pytest.raises(ValueError, match="predict-table"):
-        _run_single_predictor(predictor, Namespace())
+        _run_single_predictor(_Unsupported(), Namespace())

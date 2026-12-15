@@ -57,6 +57,7 @@ if TYPE_CHECKING:
         AnnotationSpec as AnnotationSpec,
         annotate_table as annotate_table,
         parse_annotation_spec as parse_annotation_spec,
+        parse_annotation_specs as parse_annotation_specs,
     )
     from .artifacts import (
         ArtifactStatus as ArtifactStatus,
@@ -432,6 +433,7 @@ _LAZY_IMPORTS = {
     "AnnotationSpec": (".annotate", "AnnotationSpec"),
     "annotate_table": (".annotate", "annotate_table"),
     "parse_annotation_spec": (".annotate", "parse_annotation_spec"),
+    "parse_annotation_specs": (".annotate", "parse_annotation_specs"),
     "ArtifactStatus": (".artifacts", "ArtifactStatus"),
     "artifact_status": (".artifacts", "artifact_status"),
     "resolve_artifact_path": (".artifacts", "resolve_artifact_path"),
@@ -651,7 +653,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.18.2"
+__version__ = "4.19.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

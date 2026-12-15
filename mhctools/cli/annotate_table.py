@@ -59,13 +59,18 @@ def make_arg_parser():
     parser.add_argument(
         "--predictor",
         dest="predictors",
-        action="append",
+        action="extend",
+        nargs="+",
         required=True,
-        metavar="NAME:OUTPUT_COLUMN:FIELD",
+        metavar="NAME[:OUTPUT_COLUMN[:FIELD]]",
         help=(
-            "Predictor spec, repeatable. OUTPUT_COLUMN and FIELD are optional "
-            "(default column NAME_FIELD, default field 'affinity'). FIELD is "
-            "one of: %s. E.g. 'netmhcpan42-ba:netmhcpan4.2.ba:affinity'."
+            "One or more predictor specs (space-separated, comma-separated, "
+            "or repeated --predictor). OUTPUT_COLUMN and FIELD are optional: "
+            "omitting FIELD infers each predictor's natural output field(s) "
+            "(expanding multi-output predictors like mhcflurry or netmhcpan42 "
+            "into all of their default columns in a single run). FIELD is one "
+            "of: %s. E.g. 'calis weirdo', 'mhcflurry', or "
+            "'netmhcpan42-ba:netmhcpan4.2.ba:affinity'."
             % ", ".join(output_field_tokens())))
     parser.add_argument(
         "--predictor-info",
@@ -88,13 +93,17 @@ def _write_predictor_info(path, raw_specs, specs):
 
     rows = []
     for raw, spec in zip(raw_specs, specs):
+        try:
+            higher_is_better = (
+                best_direction(spec.kind, spec.prediction_field) == "max")
+        except ValueError:
+            higher_is_better = ""
         rows.append({
             "predictor": raw,
             "output_column": spec.output_column,
             "score_field": spec.field,
             "units": spec.units,
-            "higher_is_better":
-                best_direction(spec.kind, spec.prediction_field) == "max",
+            "higher_is_better": higher_is_better,
         })
     pd.DataFrame(rows).to_csv(path, index=False)
     print("Wrote predictor info: %s" % path)
@@ -139,9 +148,17 @@ def main(args_list=None):
     parser = make_arg_parser()
     args = parser.parse_args(args_list)
 
-    from ..annotate import annotate_table, parse_annotation_spec
+    from ..annotate import annotate_table, parse_annotation_specs
 
+    raw_tokens = [
+        piece.strip()
+        for entry in args.predictors
+        for piece in str(entry).split(",")
+        if piece.strip()
+    ]
     try:
+        if not raw_tokens:
+            raise ValueError("At least one --predictor spec is required")
         if args.predictor_info:
             info = Path(args.predictor_info).resolve()
             for option, path in (("--input", args.input), ("--out", args.out)):
@@ -155,7 +172,12 @@ def main(args_list=None):
         logger.info("Read %d rows, %d columns from %s",
                     len(df), len(df.columns), args.input)
 
-        specs = [parse_annotation_spec(token) for token in args.predictors]
+        specs = []
+        raw_specs = []
+        for token in raw_tokens:
+            expanded = parse_annotation_specs(token)
+            specs.extend(expanded)
+            raw_specs.extend([token] * len(expanded))
 
         inputs = df.copy(deep=False)
         prediction_inputs = {args.peptide_column, args.alleles_column} & set(df.columns)
@@ -179,9 +201,9 @@ def main(args_list=None):
               % (args.out, len(annotated), len(annotated.columns)))
 
         if args.predictor_info:
-            _write_predictor_info(args.predictor_info, args.predictors, specs)
+            _write_predictor_info(args.predictor_info, raw_specs, specs)
     except CLI_ERROR_TYPES as error:
-        parser.error(predictor_error_message(error, args.predictors))
+        parser.error(predictor_error_message(error, raw_tokens or args.predictors))
 
 
 if __name__ == "__main__":

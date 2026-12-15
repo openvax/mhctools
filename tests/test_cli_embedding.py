@@ -161,3 +161,17 @@ def test_unified_predictor_aliases_share_mhc_destinations():
     assert legacy.mhc_predictor == [["calis"]]
     assert legacy.mhc_predictor_path == "/legacy/bin"
     assert legacy.mhc_predictor_models_path == "/legacy/models"
+
+
+def test_repeated_predictor_flags_accumulate_in_order():
+    args = make_mhc_arg_parser().parse_args([
+        "--predictor", "random",
+        "--predictor", "calis", "cavaco",
+        "--mhc-predictor", "pepsickle",
+        "--mhc-alleles", "HLA-A*02:01",
+    ])
+    assert args.mhc_predictor == [["random"], ["calis"], ["cavaco"], ["pepsickle"]]
+
+    predictors = predictors_from_args(args)
+    assert [type(p).__name__ for p in predictors] == [
+        "RandomBindingPredictor", "Calis", "CavacoHalfLife", "Pepsickle"]

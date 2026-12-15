@@ -50,9 +50,11 @@ value) or `TERM=dumb` to disable styling.
 | `mhctools mixtcrpred` | Score paired TCRs against a fixed target | [TCR predictors](predictors/tcr.md#mixtcrpred) |
 
 The default command takes `--predictor` (`--mhc-predictor` is a backwards-compatible
-alias; accepts one or more names, space or comma separated), `--mhc-alleles` or
-`--mhc-alleles-file` (for allele-dependent predictors), and one input. Companion
-path flags `--predictor-path` (`--mhc-predictor-path`) and
+alias; repeatable, space- or comma-separated), `--mhc-alleles` or
+`--mhc-alleles-file` (for allele-dependent predictors), and one input. Both MHC
+and non-MHC predictors (such as `mhcflurry`, `netmhcpan42`, `calis`, `weirdo`,
+`cavaco`, `pepsickle`, `bigmhc`, `caphla`) can be run directly or combined in
+one call. Companion path flags `--predictor-path` (`--mhc-predictor-path`) and
 `--predictor-models-path` (`--mhc-predictor-models-path`) also share the unified
 naming across `mhctools`, `topiary`, and `vaxrank`. The accepted names are listed
 by `mhctools --help` and in the CLI names column of the
@@ -100,21 +102,40 @@ in every record. Quote cells containing commas or line breaks. An empty field
 still needs its delimiter. The command checks the table before running any
 predictor or writing either output.
 
-Each predictor adds a score column and selects the best allele for each row.
+Each predictor adds its natural score column(s) and selects the best allele for
+each row when an allele column is supplied.
 
 ```sh
+# Auto-infer natural output fields (mhcflurry emits affinity, presentation,
+# and processing from a single run; calis emits immunogenicity; weirdo emits
+# foreignness):
+mhctools predict-table \
+    --input peptides.csv \
+    --peptide-column peptide \
+    --alleles-column hla \
+    --predictor mhcflurry calis weirdo \
+    --out peptides.scored.csv
+
+# Or select and rename specific fields explicitly:
 mhctools predict-table \
     --input benchmark.csv.bz2 \
     --peptide-column peptide \
     --alleles-column hla \
     --predictor netmhcpan42-ba:netmhcpan4.2.ba:affinity \
-    --predictor netmhcpan42-el:netmhcpan4.2.el:score \
+    --predictor netmhcpan42-el:netmhcpan4.2.el:presentation \
     --out benchmark.with_scores.csv.bz2
 ```
 
-Each `--predictor` spec is `NAME[:OUTPUT_COLUMN[:FIELD]]`, where `FIELD` is
-`affinity`, `score`, or `percentile_rank`. Lower is better for `affinity` and
-`percentile_rank`, higher for `score`.
+`--predictor` accepts one or more `NAME[:OUTPUT_COLUMN[:FIELD]]` specs
+(space-separated, comma-separated, or repeated `--predictor`). When `FIELD` is
+omitted, `mhctools` infers the predictor's natural output field(s): single-kind
+predictors (e.g. `calis`, `weirdo`, `mixmhcpred`, `netmhcpan42-el`, `cavaco`,
+`pepsickle`) write `<NAME>_<FIELD>`, and multi-kind predictors (e.g.
+`mhcflurry`, `netmhcpan42`, `caphla`) expand into all of their default columns
+while running `predict()` once. Pass `NAME:OUTPUT_COLUMN:FIELD` (or
+`NAME::FIELD`) to select or rename a single field explicitly. Lower is better
+for `affinity` and `percentile_rank`, higher for `score` and kind-specific
+score fields.
 
 A row may hold several alleles per cell (whitespace-, comma-, or
 semicolon-separated); the best one per peptide is chosen and recorded in a
