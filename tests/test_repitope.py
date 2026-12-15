@@ -234,20 +234,20 @@ def test_repitope_validation_and_empty_inputs(tmp_path):
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX executable stub")
 def test_repitope_docker_timeout_removes_named_container(tmp_path):
+    import shlex
+
     data_dir = _make_fake_data_dir(tmp_path)
     log_path = tmp_path / "docker.log"
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     fake_docker = fake_bin / "docker"
     fake_docker.write_text(
-        f"#!{sys.executable}\n"
-        "import sys, time\n"
-        "from pathlib import Path\n"
-        f"with Path({str(log_path)!r}).open('a') as f:\n"
-        "    f.write(' '.join(sys.argv[1:]) + '\\n')\n"
-        "if sys.argv[1] == 'run':\n"
-        "    time.sleep(30)\n"
-        "sys.exit(0)\n"
+        "#!/bin/sh\n"
+        f"printf '%s\\n' \"$*\" >> {shlex.quote(str(log_path))}\n"
+        "if [ \"$1\" = \"run\" ]; then\n"
+        "    sleep 30\n"
+        "fi\n"
+        "exit 0\n"
     )
     fake_docker.chmod(0o755)
 
@@ -255,7 +255,7 @@ def test_repitope_docker_timeout_removes_named_container(tmp_path):
         backend="docker",
         repitope_data_dir=data_dir,
         docker_executable=str(fake_docker),
-        timeout=0.3,
+        timeout=2.0,
     )
     with pytest.raises(RuntimeError, match="Repitope Docker backend failed"):
         predictor.predict(["GILGFVFTL"])
