@@ -75,11 +75,20 @@ class PeptidaseSubstrateReference:
         return replace(result, peptide=peptide)
 
 
+_SUBSTRATE_REFERENCE_FILES = (
+    "intracellular_substrate_evidence.json",
+    "extracellular_substrate_evidence.json",
+)
+
+
 @lru_cache(maxsize=None)
 def substrate_references():
-    """Load the small packaged factual catalog; no external weights or runtime."""
-    data = load_json_resource("intracellular_substrate_evidence.json")
-    models = data["models"]
-    for index, item in enumerate(models):
-        _require_fields(item, ("model", "cases"), "Reference catalog entry %d" % index)
-    return tuple(PeptidaseSubstrateReference(item["model"], item["cases"]) for item in models)
+    """Load the small packaged factual catalogs; no external weights or runtime."""
+    references = []
+    for filename in _SUBSTRATE_REFERENCE_FILES:
+        data = load_json_resource(filename)
+        models = data["models"]
+        for index, item in enumerate(models):
+            _require_fields(item, ("model", "cases"), "%s entry %d" % (filename, index))
+            references.append(PeptidaseSubstrateReference(item["model"], item["cases"]))
+    return tuple(references)

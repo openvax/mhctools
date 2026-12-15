@@ -317,6 +317,85 @@ _RULES = (
           strictness="preferred",
           basis="The source reports a basic-residue preference at the N terminus rather than a "
                 "requirement; ERAP2 trims many other residues more slowly."),
+    motif_rule(name="klkb1-extended", enzyme="KLKB1", accession="P03952",
+          compartments=("plasma", "serum", "extracellular"),
+          references=("https://doi.org/10.1074/mcp.M500004-MCP200",
+                      "https://www.seas.upenn.edu/~diamond/Pubs/2006_Gosalia_Biotech_Bioeng.pdf",
+                      "https://doi.org/10.1371/journal.pntd.0006446"),
+          topology="internal", removed=0, left="[FYLV][RK]", right=".",
+          description="Activated human KLKB1 P2 Phe/Tyr/Leu/Val + P1 Arg/Lys preference",
+          assay="Purified human plasma kallikrein (KLKB1) P1-fixed fluorogenic microarrays, "
+                "activated human plasma profiling, and human KLKB1 MSP-MS comparator (pH 8.0)",
+          limitations="Requires explicit enzyme_state='active' (contact-system/FXIIa activation "
+                "of plasma prekallikrein). Citrated, recalcified, contact-activated plasma and "
+                "serum differ sharply in active KLKB1 and inhibitor balance. Fixed-P1 fluorogenic "
+                "libraries omit prime-side specificity; neither FR alone nor every Arg/Lys bond "
+                "establishes cleavage. Distinct from tissue kallikreins (KLK1 P06870, KLK6 Q92876) "
+                "and schistosome SmSP2.",
+          min_length=4, requires_activation=True,
+          strictness="preferred",
+          basis="Gosalia et al. 2005 and the 2018 human plasma kallikrein MSP-MS comparator "
+                "report P1 Arg/Lys preference paired with hydrophobic/aromatic P2 (classically "
+                "Phe in kininogen PFR|S and P-F-R-AMC), while native substrates can also cleave "
+                "other P2 contexts such as kininogen MKR|P."),
+    motif_rule(name="prtn3-extended", enzyme="PRTN3", accession="P24158",
+          compartments=("extracellular",),
+          references=("https://doi.org/10.3389/fimmu.2018.02387",
+                      "https://pmc.ncbi.nlm.nih.gov/articles/PMC7014372/"),
+          topology="internal", removed=0, left="[VLIA][VAT]", right=".",
+          description="Activated human PRTN3 aliphatic P2 + P1 Val/Ala/Thr extended preference",
+          assay="Purified human neutrophil proteinase 3 (PRTN3/hPR-3) phage display, chromogenic "
+                "substrates, and recombinant 2xTrx linker cleavage in PBS pH 7.2 (Fu et al. 2018)",
+          limitations="Requires explicit enzyme_state='active'; inflammatory neutrophil/NET "
+                "exposure and serpin inhibition are unmodeled and no ubiquitous serum activity is "
+                "assumed. Distinct from human ELANE (P08246), CTSG (P08311), and Xenopus PR3. "
+                "PRTN3 has ~40x lower mass-specific activity than hNE on VLLVSEVL and tolerates "
+                "up to 4% SDS; SDS-enhanced cleavage is an assay condition, not a physiological "
+                "prediction. Intact folded proteins can resist cleavage despite sequence motifs.",
+          min_length=4, requires_activation=True,
+          strictness="preferred",
+          basis="Fu et al. 2018 showed human PRTN3 prefers Val and Ala (and accepts Thr) at P1 "
+                "within aliphatic surroundings while tolerating aromatic/acidic P1-prime residues "
+                "and cleaving P1 Ile more weakly than hNE; Fu et al. 2020 showed folded intact "
+                "cytokines can resist cleavage."),
+    motif_rule(name="elane-extended", enzyme="ELANE", accession="P08246",
+          compartments=("extracellular",),
+          references=("https://doi.org/10.3389/fimmu.2018.02387",
+                      "https://pmc.ncbi.nlm.nih.gov/articles/PMC7014372/"),
+          topology="internal", removed=0, left="[VLIA][VI]", right="[^FYWDE]",
+          description="Activated human ELANE aliphatic P2 + P1 Val/Ile + non-aromatic/non-acidic P1-prime preference",
+          assay="Purified human neutrophil elastase (ELANE/hNE) phage display, chromogenic "
+                "substrates, and recombinant 2xTrx linker substitutions in PBS pH 7.2 (Fu et al. 2018)",
+          limitations="Requires explicit enzyme_state='active'; inflammatory neutrophil/NET "
+                "exposure and alpha-1-antitrypsin inhibition are unmodeled and no ubiquitous serum "
+                "activity is assumed. Distinct from human PRTN3 (P24158) and CTSG (P08311). "
+                "Captures aliphatic-flanked Val/Ile preference and P1-prime aromatic/acidic "
+                "disfavor; P1 Ala is cleaved in some chromogenic substrates but poorly in tested "
+                "2xTrx linkers, and isolated Val in GRGGVGGRG required 10-15x more enzyme. "
+                "Inactivated by 1% SDS; intact folded proteins can resist cleavage.",
+          min_length=4, requires_activation=True,
+          strictness="preferred",
+          basis="Fu et al. 2018 demonstrated that human ELANE prefers Val and Ile at P1 within "
+                "aliphatic surroundings (VLLVSEVL over GRGGVGGRG by 10-15x), rejects aromatic P1 "
+                "in tested 2xTrx linkers, and disfavors aromatic or acidic P1-prime residues."),
+    motif_rule(name="ctsg-extended", enzyme="CTSG", accession="P08311",
+          compartments=("extracellular",),
+          references=("https://pmc.ncbi.nlm.nih.gov/articles/PMC5898719/",
+                      "https://doi.org/10.1371/journal.pone.0195077"),
+          topology="internal", removed=0, left="[VLIA][FYWLK]", right="[^LRP][DEA]",
+          description="Activated human CTSG aliphatic P2 + dual aromatic/Leu/Lys P1 + non-Leu/Arg/Pro P1-prime + Asp/Glu/Ala P2-prime preference",
+          assay="Purified human blood-neutrophil cathepsin G (CTSG/hCG) phage display and "
+                "recombinant 2xTrx linker substitutions in PBS pH 7.2 (Thorpe et al. 2018)",
+          limitations="Requires explicit enzyme_state='active'; inflammatory neutrophil/NET "
+                "exposure, lactoferrin enhancement (3-5x), and serpin inhibition are unmodeled. "
+                "Captures both primary chymase (Phe/Tyr/Trp/Leu) and secondary tryptase-type "
+                "(Lys) P1 specificity; weaker P1 Arg (~10x slower) and alternative P2-prime "
+                "contexts are excluded from this flag. Inactivated by 1% SDS.",
+          min_length=4, requires_activation=True,
+          strictness="preferred",
+          basis="Thorpe et al. 2018 verified human CTSG dual specificity for P1 Phe/Tyr/Trp/Leu "
+                "and secondary P1 Lys (~2-fold below optimal Phe) with aliphatic upstream context, "
+                "P1-prime Ser preferred over Leu/Arg (3-5x drop), and Asp/Glu/Ala at P2-prime."),
 )
 
 

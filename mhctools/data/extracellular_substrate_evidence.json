@@ -1,0 +1,327 @@
+{
+  "schema_version": 1,
+  "license": "CC0-1.0",
+  "curation_date": "2026-12-15",
+  "notice": "Manually curated exact source observations for activated human plasma kallikrein (KLKB1) and human neutrophil serine proteases (PRTN3, ELANE, CTSG). Lookups match exact canonical chemical forms only; unseen sequences are never extrapolated. Assay preparations, enzyme concentrations, pH, detergent, and activation states belong to the cited source experiments and do not imply ubiquitous physiological serum activity.",
+  "models": [
+    {
+      "model": {
+        "name": "klkb1-observed",
+        "version": "1",
+        "enzyme": "KLKB1",
+        "uniprot": "P03952",
+        "species": "Homo sapiens",
+        "compartments": [
+          "plasma",
+          "serum",
+          "extracellular"
+        ],
+        "evidence": "substrate_reference",
+        "references": [
+          "https://doi.org/10.1074/mcp.M500004-MCP200",
+          "https://www.seas.upenn.edu/~diamond/Pubs/2006_Gosalia_Biotech_Bioeng.pdf",
+          "https://doi.org/10.1371/journal.pntd.0006446",
+          "https://www.uniprot.org/uniprotkb/P03952/entry",
+          "https://www.uniprot.org/uniprotkb/P01042/entry"
+        ],
+        "assay": "Purified active human plasma kallikrein (KLKB1) cleavage of human high-molecular-weight kininogen (KNG1) releasing bradykinin and human KLKB1 MSP-MS comparator (17 nM, 10 mM Tris-HCl pH 8.0)",
+        "limitations": "Exact-sequence lookup only, never extrapolated to unseen sequences. Requires active KLKB1 generated via contact-system / FXIIa activation; plasma prekallikrein zymogen abundance and citrated versus recalcified versus contact-activated plasma differ sharply. Distinct from human tissue kallikreins (KLK1 P06870, KLK6 Q92876) and schistosome SmSP2."
+      },
+      "cases": [
+        {
+          "sequence": "MISLMKRPPGFSPFRSSRIG",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            6,
+            15
+          ],
+          "interpretation": "Active human plasma kallikrein (KLKB1) cleaves human KNG1 (P01042) at Lys380-Arg381 (bond 6) and Arg389-Ser390 (bond 15) to liberate the nonapeptide bradykinin (RPPGFSPFR)",
+          "source": "https://www.uniprot.org/uniprotkb/P01042/entry",
+          "source_measurement_id": "uniprot-p01042-klkb1-bradykinin-release",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "human plasma kallikrein KLKB1 (P03952), distinct from tissue KLK1/KLK6",
+            "matrix": "purified_enzyme_or_contact_activated_plasma",
+            "substrate": "Human HMW kininogen (KNG1, P01042) residues 374-393 spanning bradykinin (381-389)",
+            "activation_context": "contact-system FXIIa activation required for endogenous plasma prekallikrein"
+          }
+        },
+        {
+          "sequence": "RPPGFSPFR",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "no_cleavage_detected",
+          "bonds": [],
+          "interpretation": "Intact bradykinin is the released product of KLKB1 kininogen cleavage; neither its internal Arg/Pro bonds nor its C-terminal Phe-Arg dipeptide are cleaved by KLKB1",
+          "source": "https://doi.org/10.1371/journal.pntd.0006446",
+          "source_measurement_id": "leontovyc2018-klkb1-bradykinin-product",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "human plasma kallikrein KLKB1 (P03952)",
+            "matrix": "purified_enzyme",
+            "pH": "8.0",
+            "buffer": "10 mM Tris-HCl, pH 8.0",
+            "enzyme_concentration": "17 nM",
+            "substrate": "Bradykinin nonapeptide product (RPPGFSPFR)"
+          }
+        }
+      ]
+    },
+    {
+      "model": {
+        "name": "prtn3-observed",
+        "version": "1",
+        "enzyme": "PRTN3",
+        "uniprot": "P24158",
+        "species": "Homo sapiens",
+        "compartments": [
+          "extracellular"
+        ],
+        "evidence": "substrate_reference",
+        "references": [
+          "https://doi.org/10.3389/fimmu.2018.02387",
+          "https://pmc.ncbi.nlm.nih.gov/articles/PMC7014372/",
+          "https://www.uniprot.org/uniprotkb/P24158/entry"
+        ],
+        "assay": "Purified human neutrophil proteinase 3 (PRTN3/hPR-3) cleavage of recombinant 2xTrx linker substrates in PBS pH 7.2 (Fu et al. 2018)",
+        "limitations": "Exact-sequence lookup over recombinant 2xTrx linker observations only. Human PRTN3 required ~40x more enzyme mass (2 ug vs 50 ng) than hNE for comparable VLLVSEVL cleavage and retains activity in up to 4% SDS; SDS-enhanced activity is an assay property, not a physiological extracellular prediction. Distinct from human ELANE, CTSG, and Xenopus PR3. Favorable linkers do not guarantee cleavage of folded intact proteins."
+      },
+      "cases": [
+        {
+          "sequence": "VLLVSEVL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            4
+          ],
+          "interpretation": "Fu et al. 2018 (Fig 7 and Fig 9) observed cleavage of the recombinant 2xTrx VLLVSEVL consensus linker at Val4-Ser5 by purified human PRTN3 in PBS pH 7.2 (and in 0.1-4% SDS)",
+          "source": "https://doi.org/10.3389/fimmu.2018.02387",
+          "source_measurement_id": "fu2018-hpr3-2xtrx-vllvsevl",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human neutrophil proteinase 3 (PRTN3, P24158), separate from Xenopus PR3",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2 (control lane without SDS; also active in 0.1-4% SDS)",
+            "enzyme_mass": "2 ug per reaction (~40x more enzyme than hNE for comparable cleavage)",
+            "substrate": "Recombinant 2xTrx fusion protein containing VLLVSEVL linker",
+            "source_location": "Figures 7 and 9"
+          }
+        }
+      ]
+    },
+    {
+      "model": {
+        "name": "elane-observed",
+        "version": "1",
+        "enzyme": "ELANE",
+        "uniprot": "P08246",
+        "species": "Homo sapiens",
+        "compartments": [
+          "extracellular"
+        ],
+        "evidence": "substrate_reference",
+        "references": [
+          "https://doi.org/10.3389/fimmu.2018.02387",
+          "https://pmc.ncbi.nlm.nih.gov/articles/PMC7014372/",
+          "https://www.uniprot.org/uniprotkb/P08246/entry"
+        ],
+        "assay": "Purified human neutrophil elastase (ELANE/hNE) cleavage of recombinant 2xTrx linker substrates in PBS pH 7.2 (Fu et al. 2018)",
+        "limitations": "Exact-sequence lookup over recombinant 2xTrx linker observations only. Active enzyme access requires neutrophil degranulation or NET release and overcoming serpins such as alpha-1-antitrypsin; hNE is completely inactivated by 1% SDS and self-cleaves on storage. Distinct from human PRTN3 and CTSG. Favorable motifs do not guarantee cleavage of folded intact proteins."
+      },
+      "cases": [
+        {
+          "sequence": "VLLVSEVL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            4
+          ],
+          "interpretation": "Fu et al. 2018 (Fig 5 and Fig 9) observed efficient cleavage of the recombinant 2xTrx VLLVSEVL linker at Val4-Ser5 by 50 ng purified human ELANE in PBS pH 7.2 without SDS",
+          "source": "https://doi.org/10.3389/fimmu.2018.02387",
+          "source_measurement_id": "fu2018-hne-2xtrx-vllvsevl",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human neutrophil elastase (ELANE, P08246)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2 without SDS (completely inactivated at 1% SDS)",
+            "enzyme_mass": "50 ng per reaction",
+            "substrate": "Recombinant 2xTrx fusion protein containing VLLVSEVL linker",
+            "source_location": "Figures 5D and 9"
+          }
+        },
+        {
+          "sequence": "GRGGVGGRG",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            5
+          ],
+          "interpretation": "Fu et al. 2018 (Fig 5D) observed cleavage at central Val5-Gly6 only when 10-15x more hNE enzyme was added relative to VLLVSEVL, demonstrating dependence on flanking aliphatic residues",
+          "source": "https://doi.org/10.3389/fimmu.2018.02387",
+          "source_measurement_id": "fu2018-hne-2xtrx-grggvggrg",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human neutrophil elastase (ELANE, P08246)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2 without SDS",
+            "enzyme_mass": "500 ng (10-15x higher than VLLVSEVL)",
+            "substrate": "Recombinant 2xTrx fusion protein containing GRGGVGGRG linker",
+            "source_location": "Figure 5D"
+          }
+        },
+        {
+          "sequence": "VLLFSEVL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "no_cleavage_detected",
+          "bonds": [],
+          "interpretation": "Fu et al. 2018 (Fig 5C) reported that human ELANE did not cleave after the central aromatic Phe4 residue (unlike human PRTN3 and CTSG)",
+          "source": "https://doi.org/10.3389/fimmu.2018.02387",
+          "source_measurement_id": "fu2018-hne-2xtrx-vllfsevl-no-phe-cut",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human neutrophil elastase (ELANE, P08246)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2 without SDS",
+            "substrate": "Recombinant 2xTrx linker with aromatic Phe at central P1",
+            "source_location": "Figure 5C"
+          }
+        }
+      ]
+    },
+    {
+      "model": {
+        "name": "ctsg-observed",
+        "version": "1",
+        "enzyme": "CTSG",
+        "uniprot": "P08311",
+        "species": "Homo sapiens",
+        "compartments": [
+          "extracellular"
+        ],
+        "evidence": "substrate_reference",
+        "references": [
+          "https://pmc.ncbi.nlm.nih.gov/articles/PMC5898719/",
+          "https://doi.org/10.1371/journal.pone.0195077",
+          "https://www.uniprot.org/uniprotkb/P08311/entry"
+        ],
+        "assay": "Purified human blood-neutrophil cathepsin G (CTSG/hCG) cleavage of recombinant 2xTrx linker substrates in PBS pH 7.2 (Thorpe et al. 2018)",
+        "limitations": "Exact-sequence lookup over recombinant 2xTrx linker observations only. Human CTSG shows dual chymase (Phe/Tyr/Trp/Leu) and secondary tryptase-type (Lys) specificity, ~10x lower specific activity than human mast-cell chymase (1000 ng vs 100 ng), and 3-5x enhancement by lactoferrin. Completely inactivated by 1% SDS; inflammatory/NET exposure and serpin inhibition are unmodeled."
+      },
+      "cases": [
+        {
+          "sequence": "VLLFSEVL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            4
+          ],
+          "interpretation": "Thorpe et al. 2018 and Fu et al. 2018 (Fig 9) observed efficient cleavage of the recombinant 2xTrx consensus linker VLLFSEVL at Phe4-Ser5 by purified human CTSG in PBS pH 7.2 without SDS",
+          "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5898719/",
+          "source_measurement_id": "thorpe2018-hcg-2xtrx-vllfsevl",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human blood-neutrophil cathepsin G (CTSG, P08311)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2 without SDS (inactivated by 1% SDS)",
+            "substrate": "Recombinant 2xTrx fusion protein containing VLLFSEVL linker",
+            "source_location": "Thorpe 2018; Fu 2018 Figure 9"
+          }
+        },
+        {
+          "sequence": "VVLFSEVL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            4
+          ],
+          "interpretation": "Thorpe et al. 2018 (Fig 9A and Fig 11) observed efficient human CTSG cleavage at Phe4-Ser5 (enhanced 3-5-fold by lactoferrin)",
+          "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5898719/",
+          "source_measurement_id": "thorpe2018-hcg-2xtrx-vvlfsevl",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human blood-neutrophil cathepsin G (CTSG, P08311)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2",
+            "substrate": "Recombinant 2xTrx fusion protein containing VVLFSEVL linker",
+            "source_location": "Figures 9A and 11"
+          }
+        },
+        {
+          "sequence": "VVLLSEVL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            4
+          ],
+          "interpretation": "Thorpe et al. 2018 (Fig 9A) observed human CTSG cleavage at Leu4-Ser5 at 2-3-fold lower rate than Phe4-Ser5",
+          "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5898719/",
+          "source_measurement_id": "thorpe2018-hcg-2xtrx-vvllsevl",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human blood-neutrophil cathepsin G (CTSG, P08311)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2",
+            "substrate": "Recombinant 2xTrx fusion protein containing VVLLSEVL linker",
+            "source_location": "Figure 9A"
+          }
+        },
+        {
+          "sequence": "VVLKSEVL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            4
+          ],
+          "interpretation": "Thorpe et al. 2018 (Fig 8B) demonstrated strong secondary tryptase-type cleavage by human CTSG with Lys at P1 (~2-fold less efficient than optimal Phe/Tyr chymase substrates, whereas Arg was ~10-fold weaker)",
+          "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5898719/",
+          "source_measurement_id": "thorpe2018-hcg-2xtrx-vvlksevl",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human blood-neutrophil cathepsin G (CTSG, P08311)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2",
+            "substrate": "Recombinant 2xTrx Lys-P1 linker variant",
+            "source_location": "Figure 8B"
+          }
+        },
+        {
+          "sequence": "VLLVSEVL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "no_cleavage_detected",
+          "bonds": [],
+          "interpretation": "Thorpe et al. 2018 (Fig 6A/B) reported no cleavage by human CTSG when P1 aromatic/Leu was replaced with Val (negative control contrasting with ELANE and PRTN3)",
+          "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5898719/",
+          "source_measurement_id": "thorpe2018-hcg-2xtrx-vllvsevl-negative",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human blood-neutrophil cathepsin G (CTSG, P08311)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2",
+            "substrate": "Recombinant 2xTrx Val-P1 negative control linker",
+            "source_location": "Figure 6A and 6B"
+          }
+        }
+      ]
+    }
+  ]
+}
