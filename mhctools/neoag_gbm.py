@@ -33,10 +33,9 @@ from numbers import Integral
 from types import MappingProxyType
 
 import numpy as np
-import pandas as pd
 
 from ._resources import load_json_resource
-from .pred import COLUMNS, Kind, MeasurementContext, PeptideResult, Prediction
+from .pred import Kind, MeasurementContext, PeptideResult, Prediction
 from .unsupported_residue import UnsupportedResidueError
 from .wrapper_base import AlleleFreePredictor
 
@@ -454,23 +453,3 @@ class NeoAgGBM(AlleleFreePredictor):
             ),))
             for mut_peptide, score in zip(cleaned_muts, scores)
         ]
-
-    def predict_dataframe(
-            self,
-            peptides,
-            sample_name="",
-            n_flanks=None,
-            c_flanks=None,
-            *,
-            reference_peptides=None,
-            variant_positions=None):
-        """Flatten :meth:`predict` results into a tidy DataFrame."""
-        results = self.predict(
-            peptides,
-            reference_peptides=reference_peptides,
-            variant_positions=variant_positions,
-        )
-        dfs = [pp.to_dataframe(sample_name) for pp in results]
-        if not dfs:
-            return pd.DataFrame(columns=COLUMNS)
-        return pd.concat(dfs, ignore_index=True)

@@ -21,6 +21,7 @@ across the standalone wrappers (``predict_dataframe``, ``supported_kinds``,
 allele-independent ``kind_support`` shape used by Calis, DeepTAP, and ERAMER.
 """
 
+import inspect
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
@@ -33,7 +34,7 @@ class NewModelPredictorMixin:
 
     if TYPE_CHECKING:
         def kind_support(self) -> dict[Any, dict[str, str]]: ...
-        def predict(self, peptides: Any) -> Any: ...
+        def predict(self, peptides: Any, *args: Any, **kwargs: Any) -> Any: ...
 
     def __repr__(self):
         return str(self)
@@ -51,13 +52,27 @@ class NewModelPredictorMixin:
         return [str(p).strip().upper() for p in peptides]
 
     def predict_dataframe(self, peptides, sample_name="", n_flanks=None,
-                          c_flanks=None):
+                          c_flanks=None, **kwargs):
         """``predict()`` flattened to a DataFrame.
 
-        ``n_flanks``/``c_flanks`` are accepted for a uniform flank-aware API;
-        allele-free wrappers do not use flanking context and ignore them.
+        Forwards ``n_flanks``, ``c_flanks``, and any extra keyword arguments
+        (such as ``reference_peptides``, ``variant_positions``, or
+        ``abundances``) when ``predict()`` accepts them.
         """
-        dfs = [pp.to_dataframe(sample_name) for pp in self.predict(peptides)]
+        sig = inspect.signature(self.predict)
+        params = sig.parameters
+        accepts_var_kw = any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+        call_kwargs = dict(kwargs)
+        if n_flanks is not None and (accepts_var_kw or "n_flanks" in params):
+            call_kwargs["n_flanks"] = n_flanks
+        if c_flanks is not None and (accepts_var_kw or "c_flanks" in params):
+            call_kwargs["c_flanks"] = c_flanks
+        dfs = [
+            pp.to_dataframe(sample_name)
+            for pp in self.predict(peptides, **call_kwargs)
+        ]
         if not dfs:
             return pd.DataFrame(columns=COLUMNS)
         return pd.concat(dfs, ignore_index=True)

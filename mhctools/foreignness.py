@@ -37,6 +37,7 @@ from typing import Iterable
 
 import numpy as np
 
+from .allele_normalization import normalize_allele_name_or_raw
 from .local_alignment import (
     BLOSUM62_AMINO_ACIDS,
     ProteomeSeedIndex,
@@ -47,7 +48,7 @@ from .local_alignment import (
 )
 from .pred import Kind, MeasurementContext, PeptideResult, Prediction
 from .unsupported_residue import UnsupportedResidueError
-from .wrapper_base import AlleleFreePredictor
+from .wrapper_base import AlleleFreePredictor, NewModelPredictorMixin
 
 CANONICAL_AMINO_ACIDS = frozenset(BLOSUM62_AMINO_ACIDS)
 
@@ -357,14 +358,18 @@ def neoantigen_fitness(
     )
 
 
-class NeoantigenFitness:
-    """Composable Łuksza et al. 2017 Neoantigen Fitness scorer.
+class NeoantigenFitness(NewModelPredictorMixin):
+    """Composable Łuksza et al. 2017 Neoantigen Fitness predictor.
 
     Accepts any ``mhctools`` MHC binding affinity predictor alongside an
-    :class:`IEDBForeignness` instance, or scores precomputed
+    :class:`IEDBForeignness` instance, exposing the standard
+    :meth:`predict` / :meth:`predict_dataframe` / :meth:`kind_support` API
+    with per-allele ``(BA_mut, BA_WT)`` pairing, or scoring precomputed
     ``(wt_affinity, mut_affinity, foreignness)`` features directly via
-    :meth:`score_from_features` (for composition in ``topiary``).
+    :meth:`score_from_features`.
     """
+
+    prediction_method_name = "neoantigen_fitness"
 
     def __init__(
             self,
@@ -376,6 +381,36 @@ class NeoantigenFitness:
         self.foreignness_predictor = foreignness_predictor
         self.correction_factor = _validate_finite_float(
             correction_factor, "correction_factor", min_value=0.0)
+
+    @property
+    def predictor_version(self) -> str:
+        """Parameter- and reference-versioned identifier."""
+        ref_tag = ""
+        if self.foreignness_predictor is not None:
+            ref_tag = f":ref={self.foreignness_predictor.reference_sha256[:12]}"
+        return f"luksza2017-fitness:corr={self.correction_factor:g}{ref_tag}"
+
+    def __str__(self) -> str:
+        return (
+            f"NeoantigenFitness(affinity_predictor={self.affinity_predictor!r}, "
+            f"foreignness_predictor={self.foreignness_predictor!r}, "
+            f"correction_factor={self.correction_factor:g})"
+        )
+
+    def kind_support(self) -> dict[str, dict[str, str]]:
+        """Return supported prediction kind metadata."""
+        mhc_class = "I"
+        if (self.affinity_predictor is not None
+                and hasattr(self.affinity_predictor, "kind_support")):
+            info = self.affinity_predictor.kind_support().get(Kind.pMHC_affinity)
+            if info and info.get("mhc_class") in ("I", "II", "both"):
+                mhc_class = str(info["mhc_class"])
+        return {
+            Kind.immunogenicity: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": mhc_class,
+            },
+        }
 
     def score_from_features(
             self,
@@ -390,7 +425,8 @@ class NeoantigenFitness:
             correction_factor=self.correction_factor,
         )
 
-    def _predict_affinities(self, peptides: list[str]) -> dict[str, float]:
+    def _predict_affinities_by_allele(
+            self, peptides: list[str]) -> dict[str, dict[str, float]]:
         if self.affinity_predictor is None:
             raise ValueError(
                 "NeoantigenFitness requires affinity_predictor to run end-to-end "
@@ -398,57 +434,211 @@ class NeoantigenFitness:
         unique = list(dict.fromkeys(peptides))
         if hasattr(self.affinity_predictor, "predict"):
             results = self.affinity_predictor.predict(unique)
-            affinities: dict[str, float] = {}
+            affinities: dict[str, dict[str, float]] = {}
             for pep, res in zip(unique, results):
-                best = getattr(res, "best_affinity", None)
-                if callable(best):
-                    best = best()
-                if best is not None and best.value is not None:
-                    affinities[pep] = float(best.value)
+                by_allele: dict[str, list[float]] = {}
+                if hasattr(res, "preds"):
+                    for pred in res.preds:
+                        if pred.kind == Kind.pMHC_affinity and pred.value is not None:
+                            key = (
+                                normalize_allele_name_or_raw(str(pred.allele))
+                                if pred.allele else ""
+                            )
+                            by_allele.setdefault(key, []).append(float(pred.value))
                 elif hasattr(res, "affinity"):
-                    affinities[pep] = float(res.affinity)
-                else:
+                    raw_allele = getattr(res, "allele", "")
+                    key = (
+                        normalize_allele_name_or_raw(str(raw_allele))
+                        if raw_allele else ""
+                    )
+                    by_allele[key] = [float(res.affinity)]
+                if not by_allele:
                     raise ValueError(
                         f"affinity_predictor did not return an affinity value for {pep!r}")
+                affinities[pep] = {
+                    allele: min(vals) for allele, vals in by_allele.items()
+                }
             return affinities
         preds = self.affinity_predictor.predict_peptides(unique)
-        by_pep: dict[str, list[float]] = {}
+        by_pep_allele: dict[str, dict[str, list[float]]] = {}
         for pred in preds:
-            by_pep.setdefault(pred.peptide, []).append(float(pred.affinity))
-        missing = [pep for pep in unique if pep not in by_pep]
+            raw_allele = getattr(pred, "allele", "")
+            key = (
+                normalize_allele_name_or_raw(str(raw_allele))
+                if raw_allele else ""
+            )
+            by_pep_allele.setdefault(pred.peptide, {}).setdefault(
+                key, []).append(float(pred.affinity))
+        missing = [pep for pep in unique if pep not in by_pep_allele]
         if missing:
             raise ValueError(
                 f"affinity_predictor did not return an affinity value for {missing[:5]}")
-        return {pep: min(by_pep[pep]) for pep in unique}
+        return {
+            pep: {allele: min(vals) for allele, vals in by_pep_allele[pep].items()}
+            for pep in unique
+        }
+
+    @staticmethod
+    def _coerce_pair_inputs(peptides, reference_peptides=None):
+        if isinstance(peptides, str):
+            if reference_peptides is None:
+                raise ValueError(
+                    "NeoantigenFitness.predict() requires reference_peptides "
+                    "alongside mutant peptides, or (mut_peptide, ref_peptide) tuples.")
+            muts = [peptides]
+            refs = (
+                [reference_peptides]
+                if isinstance(reference_peptides, str)
+                else list(reference_peptides)
+            )
+        else:
+            items = list(peptides)
+            if not items:
+                if reference_peptides is not None and len(list(reference_peptides)) != 0:
+                    raise ValueError(
+                        "reference_peptides length must match peptides length")
+                return [], []
+            if reference_peptides is None:
+                muts, refs = [], []
+                for idx, item in enumerate(items):
+                    if isinstance(item, str) or not isinstance(item, Iterable):
+                        raise ValueError(
+                            "NeoantigenFitness.predict() requires reference_peptides "
+                            "or (mut_peptide, ref_peptide) tuples; "
+                            f"got {item!r} at index {idx}")
+                    pair = tuple(item)
+                    if len(pair) != 2:
+                        raise ValueError(
+                            f"Expected (mut_peptide, ref_peptide) 2-tuple at index "
+                            f"{idx}, got length {len(pair)}")
+                    muts.append(pair[0])
+                    refs.append(pair[1])
+            else:
+                muts = items
+                refs = (
+                    [reference_peptides]
+                    if isinstance(reference_peptides, str)
+                    else list(reference_peptides)
+                )
+
+        muts = [str(p).strip().upper() for p in muts]
+        refs = [str(p).strip().upper() for p in refs]
+        if len(muts) != len(refs):
+            raise ValueError(
+                f"mut_peptides length ({len(muts)}) must match "
+                f"ref_peptides length ({len(refs)})")
+        return muts, refs
+
+    def _score_pairs_by_allele(
+            self,
+            muts: list[str],
+            refs: list[str],
+    ) -> list[tuple[str, list[tuple[str, NeoantigenFitnessResult]]]]:
+        if not muts:
+            return []
+        if self.foreignness_predictor is None:
+            raise ValueError(
+                "NeoantigenFitness requires foreignness_predictor for end-to-end "
+                "scoring; use score_from_features() for precomputed values")
+
+        aff_map = self._predict_affinities_by_allele(muts + refs)
+        foreignness_results = self.foreignness_predictor.predict(muts)
+        output: list[tuple[str, list[tuple[str, NeoantigenFitnessResult]]]] = []
+        for mut, ref, f_res in zip(muts, refs, foreignness_results):
+            foreignness = float(f_res.preds[0].score)
+            mut_by_allele = aff_map[mut]
+            ref_by_allele = aff_map[ref]
+            shared_alleles = [
+                allele for allele in mut_by_allele if allele in ref_by_allele
+            ]
+            if not shared_alleles:
+                raise ValueError(
+                    f"No shared alleles between mutant {mut!r} "
+                    f"({sorted(mut_by_allele)}) and reference {ref!r} "
+                    f"({sorted(ref_by_allele)})")
+            per_allele = [
+                (
+                    allele,
+                    self.score_from_features(
+                        wt_affinity=ref_by_allele[allele],
+                        mut_affinity=mut_by_allele[allele],
+                        foreignness=foreignness,
+                    ),
+                )
+                for allele in shared_alleles
+            ]
+            output.append((mut, per_allele))
+        return output
+
+    def predict(
+            self,
+            peptides,
+            reference_peptides=None) -> list[PeptideResult]:
+        """Predict per-allele Łuksza et al. 2017 recognition potential ``A * R``.
+
+        Parameters
+        ----------
+        peptides : str or iterable
+            Either mutant peptide sequence(s) paired with ``reference_peptides``,
+            or an iterable of ``(mut_peptide, ref_peptide)`` tuples.
+        reference_peptides : str or iterable of str, optional
+            Wildtype reference peptide(s) corresponding to ``peptides``.
+
+        Returns
+        -------
+        list of PeptideResult
+            One :class:`PeptideResult` per input peptide, carrying one
+            ``Kind.immunogenicity`` :class:`Prediction` per shared allele with
+            ``score = recognition_potential`` (higher = more immunogenic).
+        """
+        muts, refs = self._coerce_pair_inputs(
+            peptides, reference_peptides=reference_peptides)
+        scored = self._score_pairs_by_allele(muts, refs)
+        results = []
+        for mut, per_allele in scored:
+            preds = []
+            for allele, res in per_allele:
+                context = MeasurementContext(
+                    estimate_type="fitted",
+                    score_semantics="luksza2017-recognition-potential",
+                    detail=(
+                        f"Luksza et al. 2017 recognition potential A*R "
+                        f"(A={res.amplitude:.6g}, R={res.foreignness:.6g}, "
+                        f"fitness={res.fitness:.6g})"
+                    ),
+                )
+                preds.append(Prediction(
+                    kind=Kind.immunogenicity,
+                    score=res.recognition_potential,
+                    peptide=mut,
+                    allele=allele,
+                    predictor_name=self.prediction_method_name,
+                    predictor_version=self.predictor_version,
+                    measurement_context=context,
+                ))
+            results.append(PeptideResult(preds=tuple(preds)))
+        return results
 
     def score_pairs(
             self,
             mut_peptides: Iterable[str],
             ref_peptides: Iterable[str]) -> list[NeoantigenFitnessResult]:
-        """Score paired ``(mut_peptide, ref_peptide)`` neoantigens end-to-end."""
-        muts = [str(p).strip().upper() for p in mut_peptides]
-        refs = [str(p).strip().upper() for p in ref_peptides]
-        if len(muts) != len(refs):
-            raise ValueError(
-                f"mut_peptides length ({len(muts)}) must match "
-                f"ref_peptides length ({len(refs)})")
-        if not muts:
-            return []
-        if self.foreignness_predictor is None:
-            raise ValueError(
-                "NeoantigenFitness requires foreignness_predictor for score_pairs()")
+        """Score paired ``(mut_peptide, ref_peptide)`` neoantigens end-to-end.
 
-        aff_map = self._predict_affinities(muts + refs)
-        foreignness_results = self.foreignness_predictor.predict(muts)
-        output = []
-        for mut, ref, f_res in zip(muts, refs, foreignness_results):
-            pred = f_res.preds[0]
-            output.append(self.score_from_features(
-                wt_affinity=aff_map[ref],
-                mut_affinity=aff_map[mut],
-                foreignness=float(pred.score),
-            ))
-        return output
+        When ``affinity_predictor`` evaluates multiple alleles, mutant and
+        wildtype affinities are paired **per allele** and the allele maximizing
+        ``recognition_potential`` is returned.
+        """
+        muts, refs = self._coerce_pair_inputs(
+            mut_peptides, reference_peptides=ref_peptides)
+        scored = self._score_pairs_by_allele(muts, refs)
+        return [
+            max(
+                (res for _, res in per_allele),
+                key=lambda r: r.recognition_potential,
+            )
+            for _, per_allele in scored
+        ]
 
 
 class SelfDissimilarity(AlleleFreePredictor):

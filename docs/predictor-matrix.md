@@ -261,6 +261,8 @@ See the [immunogenicity guide](predictors/immunogenicity.md) for examples and mo
 |---|---|---|
 | [Calis](predictors/immunogenicity.md#calis) | I | peptides only |
 | [NeoAg GBM (Smith et al. 2019)](predictors/immunogenicity.md#neoag-gbm) | I | (mut_peptide, ref_peptide[, variant_position]) SNV pairs |
+| [TESLA (Wells et al. 2020)](predictors/immunogenicity.md#tesla-rule-based-classifier) | I | peptides + reference_peptides + abundances (wires affinity, stability, optional foreignness predictors) |
+| [NeoantigenFitness (Luksza et al. 2017)](predictors/foreignness.md#iedbforeignness) | I | peptides + reference_peptides (wires affinity + IEDBForeignness predictors) |
 | [Repitope (Ogishi et al. 2019)](predictors/immunogenicity.md#repitope) | I | peptides only (TCR repertoire Contact Peptide Profiling) |
 | [PRIME](predictors/immunogenicity.md#prime) | I | peptides + alleles |
 | [DeepImmuno](predictors/immunogenicity.md#deepimmuno) | I | peptides + alleles |
@@ -283,6 +285,24 @@ See the [immunogenicity guide](predictors/immunogenicity.md) for examples and mo
 - Default scanning lengths: 8-11
 - Installation: built in (pure Python/NumPy; Apache-2.0 weights)
 - License: open
+
+### TESLA (Wells et al. 2020)
+
+- Python classes: `TESLAClassifier`
+- CLI names: (none)
+- Prediction kinds: `immunogenicity`
+- Default scanning lengths: (inherited from wired predictors)
+- Installation: built in (composes mhctools binding, stability, and IEDBForeignness predictors)
+- License: builtin
+
+### NeoantigenFitness (Luksza et al. 2017)
+
+- Python classes: `NeoantigenFitness`
+- CLI names: (none)
+- Prediction kinds: `immunogenicity`
+- Default scanning lengths: (inherited from wired predictors)
+- Installation: built in (composes mhctools binding + IEDBForeignness predictors)
+- License: builtin
 
 ### Repitope (Ogishi et al. 2019)
 

@@ -108,6 +108,23 @@ def score_nterm_cterm_anti_mean_internal(c_term, n_term, internal):
     return _geomean(*components)
 
 
+def score_nterm_cterm_product_anti_max_internal(c_term, n_term, internal):
+    """Joint product ``p(N) * p(C) * (1 - max(internal))``.
+
+    When *n_term* is ``None`` (peptide starts at position 0 with no upstream
+    residue), reduces to ``p(C) * (1 - max(internal))``.
+    """
+    max_i = max(internal) if internal else 0.0
+    n_factor = 1.0 if n_term is None else n_term
+    return n_factor * c_term * (1.0 - max_i)
+
+
+def score_internal_survival(c_term, n_term, internal):
+    """Internal survival probability ``1 - max(internal)``."""
+    max_i = max(internal) if internal else 0.0
+    return 1.0 - max_i
+
+
 SCORING_MODES = {
     "cterm": score_cterm,
     "nterm_cterm": score_nterm_cterm,
@@ -115,6 +132,8 @@ SCORING_MODES = {
     "cterm_mean_internal": score_cterm_anti_mean_internal,
     "nterm_cterm_max_internal": score_nterm_cterm_anti_max_internal,
     "nterm_cterm_mean_internal": score_nterm_cterm_anti_mean_internal,
+    "nterm_cterm_product_max_internal": score_nterm_cterm_product_anti_max_internal,
+    "internal_survival": score_internal_survival,
 }
 
 

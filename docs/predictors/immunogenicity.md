@@ -180,7 +180,10 @@ strict inequalities:
 
 Use `tesla_score` or `TESLAClassifier.score_dataframe` on precomputed feature
 tables (e.g. from `topiary`), or wire `mhctools` binding, `NetMHCstabpan`, and
-`IEDBForeignness` predictors into `TESLAClassifier.predict_pairs`.
+`IEDBForeignness` predictors into `TESLAClassifier.predict(peptides, reference_peptides=..., abundances=...)`
+(and `predict_dataframe` / `predict_pairs`), which matches mutant affinity,
+wildtype affinity, and mutant stability per allele and emits one
+`Kind.immunogenicity` prediction per shared allele.
 
 ```python
 from mhctools import TESLAClassifier, tesla_score
