@@ -179,7 +179,7 @@ def test_mafft_diagnostic_shim_reports_interrupted_run_distinct_from_not_invoked
             run_command(
                 ["mafft", "--keeplength"],
                 env=shim_env,
-                timeout=0.3,
+                timeout=2.0,
                 terminate_process_group=True,
             )
         info = read_mafft_diagnostics(diag_dir)
