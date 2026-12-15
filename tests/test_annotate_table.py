@@ -33,7 +33,16 @@ from mhctools import (
     AnnotationSpec,
     RandomBindingPredictor,
 )
-from mhctools.annotate import parse_annotation_spec, output_field_tokens
+from mhctools.annotate import (
+    parse_annotation_spec,
+    parse_annotation_specs,
+    output_field_tokens,
+)
+from mhctools.annotation_fields import (
+    OUTPUT_FIELDS,
+    PREDICTOR_DEFAULT_FIELDS,
+    default_fields_for_predictor,
+)
 from mhctools.cli.annotate_table import _write_predictor_info, main as cli_main
 from mhctools.pred import Kind, MeasurementContext, PeptideResult, Prediction
 
@@ -520,14 +529,151 @@ def test_parse_spec_full():
 
 def test_parse_spec_defaults_column_and_field():
     spec = parse_annotation_spec("mixmhcpred")
-    assert spec.field == "affinity"
-    assert spec.output_column == "mixmhcpred_affinity"
+    assert spec.field == "presentation"
+    assert spec.output_column == "mixmhcpred_presentation"
+
+    calis = parse_annotation_spec("calis")
+    assert calis.field == "immunogenicity"
+    assert calis.output_column == "calis_immunogenicity"
+
+    weirdo = parse_annotation_spec("weirdo")
+    assert weirdo.field == "foreignness"
+    assert weirdo.output_column == "weirdo_foreignness"
+
+    cavaco = parse_annotation_spec("cavaco")
+    assert cavaco.field == "peptide_half_life"
+    assert cavaco.output_column == "cavaco_peptide_half_life"
+
+    pepsickle = parse_annotation_spec("pepsickle")
+    assert pepsickle.field == "proteasome_cleavage"
+    assert pepsickle.output_column == "pepsickle_proteasome_cleavage"
 
 
 def test_parse_spec_default_field_only():
     spec = parse_annotation_spec("netmhcpan42-el:elcol")
     assert spec.output_column == "elcol"
-    assert spec.field == "affinity"
+    assert spec.field == "presentation"
+
+    spec_ba = parse_annotation_spec("netmhcpan42-ba:bacol")
+    assert spec_ba.output_column == "bacol"
+    assert spec_ba.field == "affinity"
+
+
+def test_parse_specs_expands_multikind_predictor_and_shares_factory():
+    specs = parse_annotation_specs("mhcflurry")
+    assert [(s.output_column, s.field) for s in specs] == [
+        ("mhcflurry_affinity", "affinity"),
+        ("mhcflurry_presentation", "presentation"),
+        ("mhcflurry_processing", "processing"),
+    ]
+    assert specs[0].predictor is specs[1].predictor is specs[2].predictor
+
+    pan_specs = parse_annotation_specs("netmhcpan42")
+    assert [(s.output_column, s.field) for s in pan_specs] == [
+        ("netmhcpan42_affinity", "affinity"),
+        ("netmhcpan42_presentation", "presentation"),
+    ]
+    assert pan_specs[0].predictor is pan_specs[1].predictor
+
+
+def test_parse_spec_rejects_ambiguous_multikind_without_field():
+    with pytest.raises(ValueError, match="multiple default outputs"):
+        parse_annotation_spec("mhcflurry")
+    with pytest.raises(ValueError, match="cannot map to single column"):
+        parse_annotation_specs("mhcflurry:mycol")
+    # Explicit field on a multi-kind predictor works cleanly.
+    spec = parse_annotation_spec("mhcflurry:mycol:presentation")
+    assert spec.output_column == "mycol"
+    assert spec.field == "presentation"
+
+
+def test_every_cli_predictor_has_valid_default_fields():
+    import importlib.util
+    from pathlib import Path
+    from mhctools.cli.args import _PREDICTORS
+
+    matrix_path = Path(__file__).resolve().parent.parent / "scripts" / "predictor_matrix.py"
+    spec = importlib.util.spec_from_file_location("predictor_matrix", matrix_path)
+    assert spec is not None and spec.loader is not None
+    matrix = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(matrix)
+    kinds_by_cli = {
+        cli_name: set(row["kinds"])
+        for row in matrix.ROWS
+        for cli_name in row["cli"]
+    }
+
+    assert set(PREDICTOR_DEFAULT_FIELDS) == set(_PREDICTORS)
+    for name in _PREDICTORS:
+        fields = default_fields_for_predictor(name)
+        assert len(fields) >= 1
+        for field in fields:
+            assert field in OUTPUT_FIELDS
+            kind, _ = OUTPUT_FIELDS[field]
+            if kind is not None:
+                assert kind in kinds_by_cli[name], (
+                    f"{name}: default field {field!r} -> kind {kind!r} "
+                    f"not in predictor_matrix kinds {kinds_by_cli[name]!r}"
+                )
+
+
+def test_annotate_table_runs_shared_predictor_once_for_multiple_fields():
+    calls = []
+
+    class _CountingMultiKind(_MultiKindFixturePredictor):
+        def predict(self, peptides):
+            calls.append(list(peptides))
+            return super().predict(peptides)
+
+    def shared_factory(alleles):
+        return _CountingMultiKind(alleles)
+
+    out = annotate_table(
+        _table(),
+        [
+            AnnotationSpec(shared_factory, "multi_affinity", field="affinity"),
+            AnnotationSpec(shared_factory, "multi_presentation", field="presentation"),
+        ],
+        allele_column="hla",
+    )
+    assert len(calls) == 1
+    assert list(out["multi_affinity"]) == [100.0, 100.0]
+    assert list(out["multi_presentation"]) == [0.9, 0.9]
+
+
+def test_predict_table_cli_bare_names_space_comma_and_repeated(tmp_path):
+    source = tmp_path / "input.csv"
+    source.write_text("peptide\nSIINFEKL\nGILGFVFTL\n")
+
+    for idx, predictor_args in enumerate([
+        ["--predictor", "calis", "cavaco"],
+        ["--predictor", "calis,cavaco"],
+        ["--predictor", "calis", "--predictor", "cavaco"],
+    ]):
+        out = tmp_path / f"out_{idx}.csv"
+        info = tmp_path / f"info_{idx}.csv"
+        cli_main([
+            "--input", str(source),
+            "--out", str(out),
+            "--predictor-info", str(info),
+            *predictor_args,
+        ])
+        df = pd.read_csv(out)
+        assert list(df.columns) == [
+            "peptide", "calis_immunogenicity", "cavaco_peptide_half_life"
+        ]
+        assert df["calis_immunogenicity"].notna().all()
+        assert df["cavaco_peptide_half_life"].notna().all()
+
+        info_df = pd.read_csv(info, keep_default_na=False)
+        assert list(info_df["output_column"]) == [
+            "calis_immunogenicity", "cavaco_peptide_half_life"
+        ]
+        assert list(info_df["score_field"]) == [
+            "immunogenicity", "peptide_half_life"
+        ]
+        assert list(info_df["units"]) == ["", "hours"]
+        assert list(info_df["higher_is_better"]) == ["True", ""]
 
 
 def test_parse_spec_unknown_predictor():

@@ -227,15 +227,17 @@ def add_mhc_args(arg_parser, *, predictor_required=True):
         "--predictor",
         "--mhc-predictor",
         dest="mhc_predictor",
+        action="extend",
         nargs="+",
         type=_parse_predictor_names,
         required=predictor_required,
         help=(
-            "One or more predictor names, space or comma separated "
+            "One or more predictor names; repeatable, space- or comma-separated "
             "('--mhc-predictor' is an alias). "
-            "E.g. '--predictor netmhcpan42' or "
-            "'--predictor mhcflurry calis weirdo' or "
-            "'--predictor netmhcpan42,bigmhc-el,pepsickle'. "
+            "E.g. '--predictor netmhcpan42', "
+            "'--predictor mhcflurry calis weirdo', "
+            "'--predictor mhcflurry,calis,weirdo', or "
+            "'--predictor mhcflurry --predictor calis'. "
             "Available: %s" % ", ".join(sorted(_predictor_names()))
         )).completer = _complete_predictor_names
 
