@@ -49,11 +49,15 @@ value) or `TERM=dumb` to disable styling.
 | `mhctools benchmark` | Assay-aware model evaluation | [benchmarks](benchmarks.md) |
 | `mhctools mixtcrpred` | Score paired TCRs against a fixed target | [TCR predictors](predictors/tcr.md#mixtcrpred) |
 
-The default command takes `--mhc-predictor` (one or more names, space or comma
-separated), `--mhc-alleles` or `--mhc-alleles-file`, and one input. The
-accepted names are listed by `mhctools --help` and in the CLI names column
-of the [predictor matrix](predictor-matrix.md). TCR predictors have no name
-here because their input is a peptide plus a TCR.
+The default command takes `--predictor` (`--mhc-predictor` is a backwards-compatible
+alias; accepts one or more names, space or comma separated), `--mhc-alleles` or
+`--mhc-alleles-file` (for allele-dependent predictors), and one input. Companion
+path flags `--predictor-path` (`--mhc-predictor-path`) and
+`--predictor-models-path` (`--mhc-predictor-models-path`) also share the unified
+naming across `mhctools`, `topiary`, and `vaxrank`. The accepted names are listed
+by `mhctools --help` and in the CLI names column of the
+[predictor matrix](predictor-matrix.md). TCR predictors have no name here because
+their input is a peptide plus a TCR.
 
 `--mhc-alleles` accepts separate values or a comma- or space-separated list:
 
@@ -69,7 +73,7 @@ unmatched pattern. `--mhc-alleles-file` takes one allele per line.
 ## Predict for peptides you supply
 
 ```sh
-mhctools --sequence SIINFEKL GILGFVFTL --mhc-predictor mhcflurry --mhc-alleles 'HLA-A*02:01'
+mhctools --sequence SIINFEKL GILGFVFTL --predictor mhcflurry --mhc-alleles 'HLA-A*02:01'
 ```
 
 ```
