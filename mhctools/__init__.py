@@ -228,6 +228,12 @@ if TYPE_CHECKING:
         CleavageSite as CleavageSite,
         CleavageResult as CleavageResult,
     )
+    from .cleavage_calibration import (
+        BondAssayDomain as BondAssayDomain,
+        BondCleavageCalibration as BondCleavageCalibration,
+        BondCleavageObservation as BondCleavageObservation,
+        fit_bond_cleavage_calibration as fit_bond_cleavage_calibration,
+    )
     from .cleavage_batch import (
         cleavage_overlays as cleavage_overlays,
         load_cleavage_batch as load_cleavage_batch,
@@ -539,6 +545,10 @@ _LAZY_IMPORTS = {
     "CleavageModel": (".cleavage", "CleavageModel"),
     "CleavageSite": (".cleavage", "CleavageSite"),
     "CleavageResult": (".cleavage", "CleavageResult"),
+    "BondAssayDomain": (".cleavage_calibration", "BondAssayDomain"),
+    "BondCleavageCalibration": (".cleavage_calibration", "BondCleavageCalibration"),
+    "BondCleavageObservation": (".cleavage_calibration", "BondCleavageObservation"),
+    "fit_bond_cleavage_calibration": (".cleavage_calibration", "fit_bond_cleavage_calibration"),
     "cleavage_overlays": (".cleavage_batch", "cleavage_overlays"),
     "load_cleavage_batch": (".cleavage_batch", "load_cleavage_batch"),
     "normalize_cleavage_input": (".cleavage_batch", "normalize_cleavage_input"),
@@ -653,7 +663,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.21.0"
+__version__ = "4.22.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;
