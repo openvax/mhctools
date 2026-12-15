@@ -35,8 +35,10 @@ from typing import Iterable
 
 import pandas as pd
 
+from .allele_normalization import normalize_allele_name_or_raw
 from .foreignness import IEDBForeignness
 from .pred import Kind, MeasurementContext, PeptideResult, Prediction
+from .wrapper_base import NewModelPredictorMixin
 
 TESLA_AFFINITY_THRESHOLD = 34.0
 TESLA_STABILITY_THRESHOLD = 1.4
@@ -189,15 +191,102 @@ def tesla_score(
     )
 
 
-class TESLAClassifier:
+def _infer_mhc_class(predictor, default: str = "I") -> str:
+    if predictor is None or not hasattr(predictor, "kind_support"):
+        return default
+    support = predictor.kind_support()
+    info = support.get(Kind.pMHC_affinity)
+    if info and info.get("mhc_class") in ("I", "II", "both"):
+        return str(info["mhc_class"])
+    return default
+
+
+def _canonical_allele_key(allele: str | None) -> str:
+    if not allele:
+        return ""
+    return normalize_allele_name_or_raw(str(allele))
+
+
+def extract_allele_values(
+        predictor,
+        peptides: list[str],
+        kind_name: str,
+) -> dict[str, dict[str, float]]:
+    """Extract per-peptide, per-allele values from an ``mhctools`` predictor.
+
+    Parameters
+    ----------
+    predictor : object
+        Predictor implementing ``predict()`` or legacy ``predict_peptides()``.
+    peptides : list of str
+        Candidate peptides to evaluate.
+    kind_name : {"affinity", "stability"}
+        Which prediction kind to extract.
+
+    Returns
+    -------
+    dict of str -> dict of str -> float
+        Mapping ``peptide -> {canonical_allele: value}``, preserving per-allele
+        pairing so downstream composite scores never mix values across alleles.
+    """
+    unique = list(dict.fromkeys(peptides))
+    reducer = min if kind_name == "affinity" else max
+    if hasattr(predictor, "predict"):
+        results = predictor.predict(unique)
+        values: dict[str, dict[str, float]] = {}
+        for pep, res in zip(unique, results):
+            by_allele: dict[str, list[float]] = {}
+            if kind_name == "affinity":
+                for pred in res.preds:
+                    if pred.kind == Kind.pMHC_affinity and pred.value is not None:
+                        key = _canonical_allele_key(pred.allele)
+                        by_allele.setdefault(key, []).append(float(pred.value))
+            else:
+                for pred in res.preds:
+                    if pred.kind == Kind.pMHC_stability:
+                        val = pred.value if pred.value is not None else pred.score
+                        if val is not None:
+                            key = _canonical_allele_key(pred.allele)
+                            by_allele.setdefault(key, []).append(float(val))
+            if not by_allele:
+                raise ValueError(
+                    f"Predictor did not return {kind_name} for {pep!r}")
+            values[pep] = {
+                allele: reducer(vals) for allele, vals in by_allele.items()
+            }
+        return values
+
+    preds = predictor.predict_peptides(unique)
+    by_pep_allele: dict[str, dict[str, list[float]]] = {}
+    for pred in preds:
+        val = float(pred.affinity) if kind_name == "affinity" else float(pred.score)
+        key = _canonical_allele_key(getattr(pred, "allele", ""))
+        by_pep_allele.setdefault(pred.peptide, {}).setdefault(key, []).append(val)
+    missing = [pep for pep in unique if pep not in by_pep_allele]
+    if missing:
+        raise ValueError(
+            f"Predictor did not return {kind_name} for {missing[:5]}")
+    return {
+        pep: {allele: reducer(vals) for allele, vals in by_pep_allele[pep].items()}
+        for pep in unique
+    }
+
+
+class TESLAClassifier(NewModelPredictorMixin):
     """Composable Wells et al. 2020 TESLA presentation + recognition classifier.
 
     Can be used purely on precomputed feature tables (:meth:`score_features`,
     :meth:`score_dataframe`) or wired directly to ``mhctools`` binding,
     stability, and :class:`~mhctools.IEDBForeignness` predictors via
-    :meth:`predict_pairs`.
+    :meth:`predict`, :meth:`predict_dataframe`, or :meth:`predict_pairs`.
+
+    When multi-allele binding and stability predictors are supplied, mutant
+    affinity, wildtype affinity, and mutant stability are matched **per allele**
+    and one ``Kind.immunogenicity`` :class:`~mhctools.Prediction` is emitted
+    for each shared allele.
     """
 
+    prediction_method_name = "tesla"
     predictor_version = "wells2020-tesla-v1"
 
     def __init__(
@@ -224,6 +313,22 @@ class TESLAClassifier:
             agretopicity_threshold, "agretopicity_threshold")
         self.foreignness_threshold = _validate_nonneg_float(
             foreignness_threshold, "foreignness_threshold", max_value=1.0)
+
+    def __str__(self) -> str:
+        return (
+            f"TESLAClassifier(affinity_predictor={self.affinity_predictor!r}, "
+            f"stability_predictor={self.stability_predictor!r}, "
+            f"foreignness_predictor={self.foreignness_predictor!r})"
+        )
+
+    def kind_support(self) -> dict[str, dict[str, str]]:
+        """Return supported prediction kind metadata."""
+        return {
+            Kind.immunogenicity: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": _infer_mhc_class(self.affinity_predictor),
+            },
+        }
 
     def score_features(
             self,
@@ -306,66 +411,118 @@ class TESLAClassifier:
         return out
 
     @staticmethod
-    def _extract_value_map(predictor, peptides, kind_name):
-        unique = list(dict.fromkeys(peptides))
-        if hasattr(predictor, "predict"):
-            results = predictor.predict(unique)
-            values = {}
-            for pep, res in zip(unique, results):
-                if kind_name == "affinity":
-                    best = getattr(res, "best_affinity", None)
-                    if callable(best):
-                        best = best()
-                    if best is not None and best.value is not None:
-                        values[pep] = float(best.value)
-                        continue
-                else:
-                    matching = [p for p in res.preds if p.kind == Kind.pMHC_stability]
-                    if matching:
-                        best_stab = max(
-                            matching,
-                            key=lambda p: p.value if p.value is not None else p.score,
-                        )
-                        values[pep] = float(
-                            best_stab.value if best_stab.value is not None else best_stab.score)
-                        continue
+    def _coerce_predict_inputs(peptides, reference_peptides=None, abundances=None):
+        if isinstance(peptides, str):
+            if reference_peptides is None or abundances is None:
                 raise ValueError(
-                    f"Predictor did not return {kind_name} for {pep!r}")
-            return values
-        preds = predictor.predict_peptides(unique)
-        by_pep: dict[str, list[float]] = {}
-        for pred in preds:
-            val = float(pred.affinity) if kind_name == "affinity" else float(pred.score)
-            by_pep.setdefault(pred.peptide, []).append(val)
-        reducer = min if kind_name == "affinity" else max
-        return {pep: reducer(by_pep[pep]) for pep in unique}
+                    "TESLAClassifier.predict() requires reference_peptides and "
+                    "abundances alongside mutant peptides, or "
+                    "(mut_peptide, ref_peptide, abundance) tuples.")
+            muts = [peptides]
+            refs = (
+                [reference_peptides]
+                if isinstance(reference_peptides, str)
+                else list(reference_peptides)
+            )
+            ab_raw = (
+                [abundances]
+                if isinstance(abundances, Real) or isinstance(abundances, bool)
+                else list(abundances)
+            )
+        else:
+            items = list(peptides)
+            if not items:
+                if reference_peptides is not None and len(list(reference_peptides)) != 0:
+                    raise ValueError(
+                        "reference_peptides length must match peptides length")
+                if abundances is not None and len(list(abundances)) != 0:
+                    raise ValueError(
+                        "abundances length must match peptides length")
+                return [], [], []
+            if reference_peptides is None and abundances is None:
+                muts, refs, ab_raw = [], [], []
+                for idx, item in enumerate(items):
+                    if isinstance(item, str) or not isinstance(item, Iterable):
+                        raise ValueError(
+                            "TESLAClassifier.predict() requires reference_peptides "
+                            "and abundances, or (mut_peptide, ref_peptide, abundance) "
+                            f"tuples; got {item!r} at index {idx}")
+                    triple = tuple(item)
+                    if len(triple) != 3:
+                        raise ValueError(
+                            f"Expected (mut_peptide, ref_peptide, abundance) 3-tuple "
+                            f"at index {idx}, got length {len(triple)}")
+                    muts.append(triple[0])
+                    refs.append(triple[1])
+                    ab_raw.append(triple[2])
+            elif reference_peptides is None or abundances is None:
+                raise ValueError(
+                    "TESLAClassifier.predict() requires both reference_peptides "
+                    "and abundances when peptides are passed as sequences.")
+            else:
+                muts = items
+                refs = (
+                    [reference_peptides]
+                    if isinstance(reference_peptides, str)
+                    else list(reference_peptides)
+                )
+                ab_raw = (
+                    [abundances]
+                    if isinstance(abundances, Real) or isinstance(abundances, bool)
+                    else list(abundances)
+                )
 
-    def predict_pairs(
-            self,
-            mut_peptides: Iterable[str],
-            ref_peptides: Iterable[str],
-            abundances: Iterable[float]) -> list[PeptideResult]:
-        """Run end-to-end TESLA classification using wired ``mhctools`` predictors."""
-        muts = [str(p).strip().upper() for p in mut_peptides]
-        refs = [str(p).strip().upper() for p in ref_peptides]
+        muts = [str(p).strip().upper() for p in muts]
+        refs = [str(p).strip().upper() for p in refs]
         ab_list: list[float] = []
-        for idx, raw_ab in enumerate(abundances):
+        for idx, raw_ab in enumerate(ab_raw):
             validated = _validate_nonneg_float(raw_ab, f"abundances[{idx}]")
             assert validated is not None
             ab_list.append(validated)
         if not (len(muts) == len(refs) == len(ab_list)):
             raise ValueError(
                 "mut_peptides, ref_peptides, and abundances must have equal length")
+        return muts, refs, ab_list
+
+    def predict(
+            self,
+            peptides,
+            reference_peptides=None,
+            abundances=None) -> list[PeptideResult]:
+        """Run end-to-end per-allele TESLA classification using wired predictors.
+
+        Parameters
+        ----------
+        peptides : str or iterable
+            Either mutant peptide sequence(s) paired with ``reference_peptides``
+            and ``abundances``, or an iterable of
+            ``(mut_peptide, ref_peptide, abundance)`` tuples.
+        reference_peptides : str or iterable of str, optional
+            Wildtype reference peptide(s) corresponding to ``peptides``.
+        abundances : float or iterable of float, optional
+            Transcript abundance(s) in TPM corresponding to ``peptides``.
+
+        Returns
+        -------
+        list of PeptideResult
+            One :class:`PeptideResult` per input peptide, carrying one
+            ``Kind.immunogenicity`` :class:`Prediction` per shared allele.
+        """
+        muts, refs, ab_list = self._coerce_predict_inputs(
+            peptides,
+            reference_peptides=reference_peptides,
+            abundances=abundances,
+        )
         if not muts:
             return []
         if self.affinity_predictor is None or self.stability_predictor is None:
             raise ValueError(
                 "TESLAClassifier requires affinity_predictor and stability_predictor "
-                "for predict_pairs(); use score_features() for precomputed values")
+                "for predict(); use score_features() for precomputed values")
 
-        aff_map = self._extract_value_map(
+        aff_map = extract_allele_values(
             self.affinity_predictor, muts + refs, "affinity")
-        stab_map = self._extract_value_map(
+        stab_map = extract_allele_values(
             self.stability_predictor, muts, "stability")
         foreignness_vals: list[float | None]
         if self.foreignness_predictor is not None:
@@ -376,29 +533,58 @@ class TESLAClassifier:
 
         results = []
         for mut, ref, ab, for_val in zip(muts, refs, ab_list, foreignness_vals):
-            agr = tesla_agretopicity(aff_map[mut], aff_map[ref])
-            tesla_res = self.score_features(
-                affinity=aff_map[mut],
-                stability=stab_map[mut],
-                abundance=ab,
-                agretopicity=agr,
-                foreignness=for_val,
-            )
-            context = MeasurementContext(
-                estimate_type="fitted",
-                score_semantics="wells2020-tesla-rule",
-                class_label="immunogenic" if tesla_res.immunogenic else "non_immunogenic",
-                detail=(
-                    f"TESLA rule: presented={tesla_res.presented}, "
-                    f"recognized={tesla_res.recognized}"
-                ),
-            )
-            results.append(PeptideResult(preds=(Prediction(
-                kind=Kind.immunogenicity,
-                score=1.0 if tesla_res.immunogenic else 0.0,
-                peptide=mut,
-                predictor_name="tesla",
-                predictor_version=self.predictor_version,
-                measurement_context=context,
-            ),)))
+            mut_aff_by_allele = aff_map[mut]
+            ref_aff_by_allele = aff_map[ref]
+            stab_by_allele = stab_map[mut]
+            shared_alleles = [
+                allele for allele in mut_aff_by_allele
+                if allele in ref_aff_by_allele and allele in stab_by_allele
+            ]
+            if not shared_alleles:
+                raise ValueError(
+                    f"No shared alleles between affinity_predictor "
+                    f"({sorted(mut_aff_by_allele)}) and stability_predictor "
+                    f"({sorted(stab_by_allele)}) for peptide pair ({mut!r}, {ref!r})")
+            preds = []
+            for allele in shared_alleles:
+                agr = tesla_agretopicity(
+                    mut_aff_by_allele[allele], ref_aff_by_allele[allele])
+                tesla_res = self.score_features(
+                    affinity=mut_aff_by_allele[allele],
+                    stability=stab_by_allele[allele],
+                    abundance=ab,
+                    agretopicity=agr,
+                    foreignness=for_val,
+                )
+                context = MeasurementContext(
+                    estimate_type="fitted",
+                    score_semantics="wells2020-tesla-rule",
+                    class_label="immunogenic" if tesla_res.immunogenic else "non_immunogenic",
+                    detail=(
+                        f"TESLA rule: presented={tesla_res.presented}, "
+                        f"recognized={tesla_res.recognized}"
+                    ),
+                )
+                preds.append(Prediction(
+                    kind=Kind.immunogenicity,
+                    score=1.0 if tesla_res.immunogenic else 0.0,
+                    peptide=mut,
+                    allele=allele,
+                    predictor_name=self.prediction_method_name,
+                    predictor_version=self.predictor_version,
+                    measurement_context=context,
+                ))
+            results.append(PeptideResult(preds=tuple(preds)))
         return results
+
+    def predict_pairs(
+            self,
+            mut_peptides: Iterable[str],
+            ref_peptides: Iterable[str],
+            abundances: Iterable[float]) -> list[PeptideResult]:
+        """Alias for :meth:`predict` accepting explicit mutant/reference/abundance sequences."""
+        return self.predict(
+            mut_peptides,
+            reference_peptides=ref_peptides,
+            abundances=abundances,
+        )

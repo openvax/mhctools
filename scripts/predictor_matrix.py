@@ -245,6 +245,20 @@ ROWS = [
          lengths="8-11",
          artifact=None, install="built in (pure Python/NumPy; Apache-2.0 weights)",
          license="open", page="predictors/immunogenicity.md#neoag-gbm"),
+    dict(family="immunogenicity", name="TESLA (Wells et al. 2020)",
+         classes=["TESLAClassifier"], cli=[],
+         kinds=["immunogenicity"], mhc_class="I",
+         inputs="peptides + reference_peptides + abundances (wires affinity, stability, optional foreignness predictors)",
+         lengths="(inherited from wired predictors)",
+         artifact=None, install="built in (composes mhctools binding, stability, and IEDBForeignness predictors)",
+         license="builtin", page="predictors/immunogenicity.md#tesla-rule-based-classifier"),
+    dict(family="immunogenicity", name="NeoantigenFitness (Luksza et al. 2017)",
+         classes=["NeoantigenFitness"], cli=[],
+         kinds=["immunogenicity"], mhc_class="I",
+         inputs="peptides + reference_peptides (wires affinity + IEDBForeignness predictors)",
+         lengths="(inherited from wired predictors)",
+         artifact=None, install="built in (composes mhctools binding + IEDBForeignness predictors)",
+         license="builtin", page="predictors/foreignness.md#iedbforeignness"),
     dict(family="immunogenicity", name="Repitope (Ogishi et al. 2019)",
          classes=["Repitope"], cli=[],
          kinds=["immunogenicity"], mhc_class="I",
@@ -318,8 +332,13 @@ ROWS = [
 ]
 
 # Names that are not predictors even though they are exported and have
-# `predict`/`kind_support` (shared base classes).
-NOT_PREDICTORS = {"ProcessingPredictor", "ProteasomePredictor"}
+# `predict`/`kind_support` (shared base classes, adapters, and combinators).
+NOT_PREDICTORS = {
+    "CleavagePeptidePredictor",
+    "PredictorPanel",
+    "ProcessingPredictor",
+    "ProteasomePredictor",
+}
 
 
 def covered_classes():

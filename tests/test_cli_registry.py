@@ -81,6 +81,13 @@ _UNREGISTERED_BY_DESIGN = {
     # Paired SNV (mut_peptide, ref_peptide) immunogenicity predictor requires
     # wildtype reference peptides that --mhc-predictor cannot supply.
     "NeoAgGBM",
+    # Composite pMHC immunogenicity models require wired binding/stability/
+    # foreignness sub-predictors plus wildtype references (and abundances).
+    "NeoantigenFitness",
+    "TESLAClassifier",
+    # Composable adapter and multi-predictor panel wrap predictor instances.
+    "CleavagePeptidePredictor",
+    "PredictorPanel",
     # Alignment-based foreignness/dissimilarity predictors require an explicit
     # reference epitope/proteome corpus (reference_peptides / reference_fasta).
     "IEDBForeignness",

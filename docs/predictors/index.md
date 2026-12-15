@@ -40,11 +40,52 @@ The prediction method and its inputs depend on the family:
 | Shape | You pass | Predictors |
 |---|---|---|
 | Peptides + alleles | `predict(peptides)` on a predictor built with `alleles=` | [NetMHCpan](binding.md#netmhcpan), [NetMHC](binding.md#netmhc), [NetMHCcons](binding.md#netmhccons), [NetMHCIIpan](binding.md#netmhciipan), [NetMHCstabpan](binding.md#netmhcstabpan), [MHCflurry](binding.md#mhcflurry), [BigMHC](binding.md#bigmhc), [CapHLA](binding.md#caphla), [MixMHCpred](binding.md#mixmhcpred), [MixMHC2pred](binding.md#mixmhc2pred), [SMM](binding.md#smm-and-smm-pmbec), [PRIME](immunogenicity.md#prime), [DeepImmuno](immunogenicity.md#deepimmuno), [TLimmuno2](immunogenicity.md#tlimmuno2) |
-| Peptides + flanks | `predict(peptides, n_flanks=..., c_flanks=...)` | [Pepsickle](processing.md#pepsickle), [NetChop](processing.md#netchop), [NetCleave](processing.md#netcleave) (class II needs a C-terminal flank of at least 3 residues) |
-| Peptides only | `predict(peptides)` | [Calis](immunogenicity.md#calis), [DeepTAP](processing.md#deeptap), [ERAMER](processing.md#eramer), [Cavaco](peptide-pk.md#cavaco), [PeptiVerse](peptide-pk.md#peptiverse), [PlifePred2](peptide-pk.md#plifepred2), [PeptiVerse CPP](uptake.md#peptiverse-cpp), [WEIRDO](foreignness.md) |
+| Peptides + flanks | `predict(peptides, n_flanks=..., c_flanks=...)` | [Pepsickle](processing.md#pepsickle), [NetChop](processing.md#netchop), [NetCleave](processing.md#netcleave) (class II needs a C-terminal flank of at least 3 residues), `CleavagePeptidePredictor` (wraps per-bond cleavage models such as [PhageScout](../cleavage/phagescout.md) and [ITCell](../cleavage/itcell.md)) |
+| Peptides only | `predict(peptides)` | [Calis](immunogenicity.md#calis), [DeepTAP](processing.md#deeptap), [ERAMER](processing.md#eramer), [Cavaco](peptide-pk.md#cavaco), [PeptiVerse](peptide-pk.md#peptiverse), [PlifePred2](peptide-pk.md#plifepred2), [PeptiVerse CPP](uptake.md#peptiverse-cpp), [WEIRDO](foreignness.md), [IEDBForeignness](foreignness.md#iedbforeignness), [SelfDissimilarity](foreignness.md#selfdissimilarity) |
+| Peptides + reference | `predict(peptides, reference_peptides=...)` | [NeoAg GBM](immunogenicity.md#neoag-gbm), [NeoantigenFitness](foreignness.md#iedbforeignness), [TESLAClassifier](immunogenicity.md#tesla-rule-based-classifier) (also `abundances=`) |
 | Peptides + TCR | `predict_pairs([(peptide, tcr)])` or `predict(peptides, tcrs)` | [NetTCR](tcr.md#nettcr), [Tulip](tcr.md#tulip) (also `mhc=`) |
 | TCRs against a fixed target | `predict_tcrs(tcrs)` on a model chosen for one pMHC | [MixTCRpred](tcr.md#mixtcrpred) |
 | Exact chemical form | `predict([PeptideInput(...)])` | Cavaco, PeptiVerse half-life and CPP (strings still work; unsupported modifications are rejected) |
+
+## Combining predictors
+
+Use `PredictorPanel` to run multiple heterogeneous predictors through one
+`predict()`, `predict_dataframe()`, or `predict_proteins()` call and merge
+their predictions per peptide. `PredictorPanel` forwards `n_flanks`/`c_flanks`
+and extra model-specific keyword arguments (`reference_peptides`, `abundances`,
+`tcrs`, `mhc`) only to the member predictors that accept them.
+
+```python
+from mhctools import (
+    Calis,
+    CavacoHalfLife,
+    CleavagePeptidePredictor,
+    ITCellCleavage,
+    PredictorPanel,
+    RandomBindingPredictor,
+)
+
+panel = PredictorPanel([
+    RandomBindingPredictor(alleles=["HLA-A*02:01"]),
+    Calis(),
+    CavacoHalfLife(),
+    CleavagePeptidePredictor(ITCellCleavage("S"), scoring="cterm_minus_max_internal"),
+])
+results = panel.predict(
+    ["SIINFEKL", "GILGFVFTL"],
+    n_flanks=["AAA", "GGG"],
+    c_flanks=["TTT", "CCC"],
+)
+df = panel.predict_dataframe(["SIINFEKL"], n_flanks=["AAA"], c_flanks=["TTT"])
+```
+
+To score calibrated `[0, 1]` bond probabilities with `p(C) * (1 - max(internal))`
+(`"cterm_max_internal"`) or `p(N) * p(C) * (1 - max(internal))`
+(`"nterm_cterm_product_max_internal"`), pass a fitted `BondCleavageCalibration`
+to `CleavagePeptidePredictor` (or use `Pepsickle` / `NetChop`, which emit
+per-bond probabilities directly). Uncalibrated native cleavage models support
+native-scale aggregations (`"cterm"`, `"nterm"`, `"max_internal"`,
+`"cterm_minus_max_internal"`, `"nterm_cterm_minus_max_internal"`).
 
 Every predictor also has `predict_proteins()` to scan protein sequences and
 `predict_dataframe()` / `predict_proteins_dataframe()`. See [results and

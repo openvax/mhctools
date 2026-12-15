@@ -234,6 +234,15 @@ if TYPE_CHECKING:
         BondCleavageObservation as BondCleavageObservation,
         fit_bond_cleavage_calibration as fit_bond_cleavage_calibration,
     )
+    from .cleavage_peptide import (
+        CleavagePeptidePredictor as CleavagePeptidePredictor,
+        NATIVE_CLEAVAGE_SCORING_MODES as NATIVE_CLEAVAGE_SCORING_MODES,
+        aggregate_bond_cleavage as aggregate_bond_cleavage,
+    )
+    from .predictor_panel import (
+        PredictorPanel as PredictorPanel,
+        merge_peptide_results as merge_peptide_results,
+    )
     from .cleavage_batch import (
         cleavage_overlays as cleavage_overlays,
         load_cleavage_batch as load_cleavage_batch,
@@ -286,11 +295,13 @@ if TYPE_CHECKING:
         SCORING_MODES as SCORING_MODES,
         resolve_scoring as resolve_scoring,
         score_cterm as score_cterm,
+        score_internal_survival as score_internal_survival,
         score_nterm_cterm as score_nterm_cterm,
         score_cterm_anti_max_internal as score_cterm_anti_max_internal,
         score_cterm_anti_mean_internal as score_cterm_anti_mean_internal,
         score_nterm_cterm_anti_max_internal as score_nterm_cterm_anti_max_internal,
         score_nterm_cterm_anti_mean_internal as score_nterm_cterm_anti_mean_internal,
+        score_nterm_cterm_product_anti_max_internal as score_nterm_cterm_product_anti_max_internal,
     )
     from .proteasome_predictor import (
         ProteasomePredictor as ProteasomePredictor,
@@ -556,6 +567,11 @@ _LAZY_IMPORTS = {
     "BondCleavageCalibration": (".cleavage_calibration", "BondCleavageCalibration"),
     "BondCleavageObservation": (".cleavage_calibration", "BondCleavageObservation"),
     "fit_bond_cleavage_calibration": (".cleavage_calibration", "fit_bond_cleavage_calibration"),
+    "CleavagePeptidePredictor": (".cleavage_peptide", "CleavagePeptidePredictor"),
+    "NATIVE_CLEAVAGE_SCORING_MODES": (".cleavage_peptide", "NATIVE_CLEAVAGE_SCORING_MODES"),
+    "aggregate_bond_cleavage": (".cleavage_peptide", "aggregate_bond_cleavage"),
+    "PredictorPanel": (".predictor_panel", "PredictorPanel"),
+    "merge_peptide_results": (".predictor_panel", "merge_peptide_results"),
     "cleavage_overlays": (".cleavage_batch", "cleavage_overlays"),
     "load_cleavage_batch": (".cleavage_batch", "load_cleavage_batch"),
     "normalize_cleavage_input": (".cleavage_batch", "normalize_cleavage_input"),
@@ -587,11 +603,13 @@ _LAZY_IMPORTS = {
     "SCORING_MODES": (".processing_predictor", "SCORING_MODES"),
     "resolve_scoring": (".processing_predictor", "resolve_scoring"),
     "score_cterm": (".processing_predictor", "score_cterm"),
+    "score_internal_survival": (".processing_predictor", "score_internal_survival"),
     "score_nterm_cterm": (".processing_predictor", "score_nterm_cterm"),
     "score_cterm_anti_max_internal": (".processing_predictor", "score_cterm_anti_max_internal"),
     "score_cterm_anti_mean_internal": (".processing_predictor", "score_cterm_anti_mean_internal"),
     "score_nterm_cterm_anti_max_internal": (".processing_predictor", "score_nterm_cterm_anti_max_internal"),
     "score_nterm_cterm_anti_mean_internal": (".processing_predictor", "score_nterm_cterm_anti_mean_internal"),
+    "score_nterm_cterm_product_anti_max_internal": (".processing_predictor", "score_nterm_cterm_product_anti_max_internal"),
     "ProteasomePredictor": (".proteasome_predictor", "ProteasomePredictor"),
     "NetChop": (".netchop", "NetChop"),
     "NetCleave": (".netcleave", "NetCleave"),
@@ -675,7 +693,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.23.0"
+__version__ = "4.24.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

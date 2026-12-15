@@ -800,6 +800,43 @@ class PeptideResult:
                      or _matches_legacy_half_life_context(p, legacy_kind))
                 and (allele is None or p.allele == allele)]
 
+    # --- merging ---
+
+    @classmethod
+    def merge(cls, *results: "PeptideResult") -> "PeptideResult":
+        """Combine multiple :class:`PeptideResult` objects for the same peptide.
+
+        Parameters
+        ----------
+        *results : PeptideResult
+            One or more results for the same peptide sequence. Empty results
+            are ignored; non-empty results with mismatched ``peptide`` raise
+            ``ValueError``.
+
+        Returns
+        -------
+        PeptideResult
+            Single result containing all predictions in input order.
+        """
+        merged: list[Prediction] = []
+        expected_peptide: Optional[str] = None
+        for res in results:
+            if not isinstance(res, PeptideResult):
+                raise TypeError(
+                    f"PeptideResult.merge expects PeptideResult instances, "
+                    f"got {type(res).__name__}")
+            if not res.preds:
+                continue
+            pep = res.peptide
+            if expected_peptide is None:
+                expected_peptide = pep
+            elif pep != expected_peptide:
+                raise ValueError(
+                    f"Cannot merge PeptideResult for {pep!r} with "
+                    f"{expected_peptide!r}")
+            merged.extend(res.preds)
+        return cls(preds=tuple(merged))
+
     # --- serialization ---
 
     def to_dict(self):
