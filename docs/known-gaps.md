@@ -28,7 +28,7 @@ exists. It is reviewed at release time.
 
   | Candidate | Next step | Tracking |
   |---|---|---|
-  | PhageScout ELANE/CTSG classifiers | Obtain exact training medians and mature-protein normalization context; keep structural models separate | [#521](https://github.com/openvax/mhctools/issues/521) |
+  | PhageScout ELANE/CTSG classifiers | 18-feature mature-protein preprocessing, parent-context bounds, and complete-row matrix contract implemented; blocked upstream on unpublished `train_medians` vectors from Zenodo 21387981; keep structural models separate | [#521](https://github.com/openvax/mhctools/issues/521) |
   | CatL | Add assay-scoped sequence-recognition and observed-site evidence | [#514](https://github.com/openvax/mhctools/issues/514) |
   | AEP/legumain | Add pH-scoped Asn/Asp recognition and observed sites | [#515](https://github.com/openvax/mhctools/issues/515) |
   | Thrombin | Curate extended cooperative recognition alternatives | [#516](https://github.com/openvax/mhctools/issues/516) |

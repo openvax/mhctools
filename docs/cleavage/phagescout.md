@@ -123,12 +123,17 @@ would change its released scores.
 
 All four deposited phage-only XGBoost boosters load in the official R
 XGBoost 3.2.1.1 runtime. They require 18 features: raw, within-mature-protein
-min-max, and sample-standard-deviation Z scores for six sequence features.
-Their saved attributes do not contain the training median vectors used to
-impute sparse profile matches. New-sequence classifier inference needs that
-preprocessing state and the exact mature-protein normalization context.
-The adapter exposes the reproduced native sequence scores while that work
-remains tracked in [known gaps](../known-gaps.md#cleavage-validation-and-coverage).
+min-max (`_01`), and sample-standard-deviation Z scores (`_z`, `ddof=1`) for
+six sequence features (`PHAGESCOUT_CLASSIFIER_FEATURES`).
+`PhageScoutParentContext`, `extract_phagescout_landscape_features()`, and
+`prepare_phagescout_classifier_matrix()` implement this exact mature-protein
+normalization and parent-slice contract, support complete-row scoring without
+imputation (`allow_complete_rows_only=True`), and require verified, checksummed
+`PhageScoutImputationMedians` for sparse rows (refusing to fabricate missing
+training medians). Because the released Zenodo 21387981 RDS boosters still omit
+the authors' `train_medians` vectors, automatic imputed new-sequence booster
+inference remains tracked in
+[known gaps](../known-gaps.md#cleavage-validation-and-coverage).
 Structural classifiers additionally require actual applicable structure
 features. Balanced-classifier output and normalized landscape scores are
 not calibrated serum-loss probabilities.
