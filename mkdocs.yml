@@ -82,6 +82,7 @@ nav:
           - Peptidase activity: cleavage/index.md
           - Enzyme-centered predictions: cleavage/enzyme-predictor.md
           - Reading the evidence: cleavage/evidence.md
+          - Bond cleavage calibration: cleavage/calibration.md
           - Batch assessments: cleavage/batch.md
           - Model reference:
               - Peptidase models: cleavage/models.md
