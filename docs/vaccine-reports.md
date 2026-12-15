@@ -199,14 +199,17 @@ manifest uses a more specific **vaccine exposure route**:
 | Report `context` | What it represents for an SLP |
 |---|---|
 | `extracellular_interstitial` | Free peptide around the injection site and other interstitial spaces before uptake; the simple IM SLP example uses this route. |
+| `lymphatic_transit` | Free peptide in afferent lymphatic fluid between the injection site and a draining lymph node. Declare `"exposures": ["lymphatic_transit"]` only when lymphatic transit is part of the scenario; injection alone does not establish it. |
+| `draining_lymph_node_extracellular` | Free peptide in the draining lymph node's extracellular space prior to APC uptake. Declare `"exposures": ["draining_lymph_node_extracellular"]` only when draining-node exposure is part of the scenario; neither interstitial nor blood exposure establishes node delivery or APC uptake. |
 | `tumor_stroma` | Extracellular exposure in tumor tissue. For an SLP, declare `"exposures": ["tumor_stroma"]` only if that exposure is part of the scenario. |
 | `circulation` | Free peptide in blood/plasma. For an SLP, declare `"exposures": ["circulation"]` only if systemic exposure is part of the scenario; IM injection alone does not establish it. |
 
 The other report contexts—`endolysosomal`, `cytosolic_proteasome`, and
-`er_trimming`—are intracellular. There is currently no separate
-extracellular lymphatic-transit or draining-node context. Neither
-`extracellular_interstitial` nor `circulation` measures peptide arrival at
-lymph-node APCs; see the [delivery evidence review](research/vaccine-node-delivery.md).
+`er_trimming`—are intracellular. Extracellular protease-site tracks in
+`extracellular_interstitial`, `lymphatic_transit`,
+`draining_lymph_node_extracellular`, and `circulation` remain distinct from
+each other and from injected-dose delivery fractions or nodal APC arrival; see
+the [delivery evidence review](research/vaccine-node-delivery.md).
 A model compatible with an extracellular location still does not establish
 that its enzyme is present or active along a particular vaccine route.
 
