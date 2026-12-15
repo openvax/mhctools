@@ -319,3 +319,86 @@ def test_canonical_track_keeps_unsupported_and_substrate_only_observations():
     assert CleavageTrack.from_result(unsupported, "endolysosomal", "AAAAAAAAA").evidence.unsupported_reason
     with pytest.raises(ValueError, match="threshold"):
         CleavageTrack.from_result(source, "cytosolic_proteasome", "YGGFLRRIR", threshold=0.5)
+
+
+def test_lymphatic_and_draining_node_contexts_require_explicit_exposure():
+    slp = VaccineReportInput.from_dict(manifest()).constructs[0]
+    slp_policy = {item.context: item for item in processing_route_policy(slp)}
+    assert slp_policy["extracellular_interstitial"].relevance == "primary"
+    assert slp_policy["lymphatic_transit"].relevance == "not_applicable"
+    assert slp_policy["draining_lymph_node_extracellular"].relevance == "not_applicable"
+    assert slp_policy["circulation"].relevance == "not_applicable"
+
+    # Secreted RNA still requires explicit exposure declaration for lymph/node contexts.
+    secreted_rna = VaccineReportInput.from_dict(
+        manifest("rna_encoded", "secreted")
+    ).constructs[0]
+    secreted_policy = {item.context: item.relevance for item in processing_route_policy(secreted_rna)}
+    assert secreted_policy["extracellular_interstitial"] == "primary"
+    assert secreted_policy["lymphatic_transit"] == "not_applicable"
+    assert secreted_policy["draining_lymph_node_extracellular"] == "not_applicable"
+
+    # Cytosolic and lysosomal RNA never activate lymphatic/node extracellular contexts.
+    for routing in ("cytosolic", "lysosomal_targeted"):
+        value = manifest("rna_encoded", routing)
+        value["constructs"][0]["exposures"] = [
+            "lymphatic_transit", "draining_lymph_node_extracellular",
+        ]
+        policy = {
+            item.context: item.relevance
+            for item in processing_route_policy(VaccineReportInput.from_dict(value).constructs[0])
+        }
+        assert policy["lymphatic_transit"] == "not_applicable"
+        assert policy["draining_lymph_node_extracellular"] == "not_applicable"
+
+
+def test_lymphatic_and_draining_node_tracks_stay_distinct_from_delivery_and_apc_arrival(tmp_path):
+    value = manifest()
+    value["constructs"][0]["exposures"] = ["lymphatic_transit", "draining_lymph_node_extracellular"]
+    value["constructs"][0]["cleavage_tracks"].extend([
+        {
+            "name": "lymph-protease",
+            "context": "lymphatic_transit",
+            "evidence_type": "motif_rule",
+            "scores": [0, 0, 1, 0, 0, 0, 0, 0],
+            "threshold": 1,
+        },
+        {
+            "name": "node-protease",
+            "context": "draining_lymph_node_extracellular",
+            "evidence_type": "motif_rule",
+            "scores": [0, 0, 0, 0, 1, 0, 0, 0],
+            "threshold": 1,
+        },
+    ])
+    construct = VaccineReportInput.from_dict(value).constructs[0]
+    policy = {item.context: item.relevance for item in processing_route_policy(construct)}
+    assert policy["lymphatic_transit"] == "conditional"
+    assert policy["draining_lymph_node_extracellular"] == "conditional"
+    assert policy["circulation"] == "not_applicable"
+
+    summary, = compact_target_summary(construct)
+    assert summary["lymphatic_transit"]["relevance"] == "conditional"
+    assert summary["lymphatic_transit"]["status"] == "unassessed"
+    assert summary["lymphatic_transit"]["delivery_fraction"] is None
+    assert summary["lymphatic_transit"]["target_survival"] is None
+    assert summary["lymphatic_transit"]["evidence"][0]["internal_cut_flags"] == [3]
+
+    assert summary["draining_lymph_node_extracellular"]["relevance"] == "conditional"
+    assert summary["draining_lymph_node_extracellular"]["status"] == "unassessed"
+    assert summary["draining_lymph_node_extracellular"]["delivery_fraction"] is None
+    assert summary["draining_lymph_node_extracellular"]["apc_arrival"] == "unassessed"
+    assert summary["draining_lymph_node_extracellular"]["target_survival"] is None
+    assert summary["draining_lymph_node_extracellular"]["evidence"][0]["internal_cut_flags"] == [5]
+
+    # Circulation remains unaffected by lymphatic/node declarations.
+    assert summary["serum"]["relevance"] == "not_applicable"
+    assert summary["serum"]["evidence"] == []
+
+    # PDF generation and audit artifacts succeed with both new contexts.
+    generated_at = datetime(2026, 9, 17, 12, 34, 56, 123456, tzinfo=timezone.utc)
+    output = generate_vaccine_report(value, tmp_path, generated_at=generated_at)
+    assert (output / "vaccine-processing-report.pdf").read_bytes().startswith(b"%PDF-")
+    routes_csv = (output / "processing-routes.csv").read_text()
+    assert "lymphatic_transit" in routes_csv
+    assert "draining_lymph_node_extracellular" in routes_csv

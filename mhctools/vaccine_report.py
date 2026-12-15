@@ -27,6 +27,8 @@ TRACK_CONTEXTS = (
     "er_trimming",
     "endolysosomal",
     "extracellular_interstitial",
+    "lymphatic_transit",
+    "draining_lymph_node_extracellular",
     "tumor_stroma",
     "circulation",
 )
@@ -355,6 +357,8 @@ class RoutePolicy:
 
 def processing_route_policy(construct):
     """Return declared display relevance for every supported route context."""
+    lymphatic_transit = "lymphatic_transit" in construct.exposures
+    draining_node = "draining_lymph_node_extracellular" in construct.exposures
     if construct.delivery == "synthetic_long_peptide":
         circulation = "circulation" in construct.exposures
         tumor_stroma = "tumor_stroma" in construct.exposures
@@ -362,6 +366,16 @@ def processing_route_policy(construct):
             "extracellular_interstitial": (
                 "primary",
                 "Injected free peptide is exposed before and during uptake.",
+            ),
+            "lymphatic_transit": (
+                "conditional" if lymphatic_transit else "not_applicable",
+                "Requires declared lymphatic-fluid exposure; local injection alone does not "
+                "establish intact lymphatic transit or nodal APC arrival.",
+            ),
+            "draining_lymph_node_extracellular": (
+                "conditional" if draining_node else "not_applicable",
+                "Requires declared draining-lymph-node extracellular exposure; neither "
+                "interstitial nor blood exposure establishes node delivery or APC uptake.",
             ),
             "endolysosomal": (
                 "primary",
@@ -398,6 +412,12 @@ def processing_route_policy(construct):
             "extracellular_interstitial": (
                 "not_applicable", "No free extracellular peptide is declared."
             ),
+            "lymphatic_transit": (
+                "not_applicable", "No free extracellular peptide is declared."
+            ),
+            "draining_lymph_node_extracellular": (
+                "not_applicable", "No free extracellular peptide is declared."
+            ),
             "tumor_stroma": (
                 "not_applicable", "No free extracellular peptide is declared."
             ),
@@ -419,6 +439,16 @@ def processing_route_policy(construct):
             "extracellular_interstitial": (
                 "primary", "The construct explicitly declares secretion."
             ),
+            "lymphatic_transit": (
+                "conditional" if lymphatic_transit else "not_applicable",
+                "Requires declared lymphatic-fluid exposure; secretion does not by itself "
+                "establish lymphatic transit.",
+            ),
+            "draining_lymph_node_extracellular": (
+                "conditional" if draining_node else "not_applicable",
+                "Requires declared draining-lymph-node extracellular exposure; secretion does not "
+                "by itself establish draining-node arrival or APC uptake.",
+            ),
             "tumor_stroma": (
                 "conditional", "Depends on expression site and stromal exposure."
             ),
@@ -439,6 +469,12 @@ def processing_route_policy(construct):
             ),
             "extracellular_interstitial": (
                 "not_applicable", "Lysosomal targeting does not declare peptide secretion."
+            ),
+            "lymphatic_transit": (
+                "not_applicable", "No free extracellular peptide is declared."
+            ),
+            "draining_lymph_node_extracellular": (
+                "not_applicable", "No free extracellular peptide is declared."
             ),
             "tumor_stroma": (
                 "not_applicable", "No free extracellular peptide is declared."
@@ -573,6 +609,8 @@ def compact_target_summary(construct):
                 and r["route_relevance"] != "not_applicable"]
 
         processing = evidence(("cytosolic_proteasome", "er_trimming", "endolysosomal"))
+        lymphatic = policies["lymphatic_transit"]
+        draining_node = policies["draining_lymph_node_extracellular"]
         circulation = policies["circulation"]
         summaries.append({
             "construct_id": construct.identifier, "target": target.label,
@@ -592,6 +630,35 @@ def compact_target_summary(construct):
                 "evidence": processing, "uptake": "unassessed", "mhc_loading": "unassessed",
                 "question": "Can a loadable target be generated before destructive trimming?",
             },
+            "lymphatic_transit": {
+                "relevance": lymphatic.relevance,
+                "exposure_reason": lymphatic.rationale,
+                "status": "unassessed" if lymphatic.relevance != "not_applicable" else "not_applicable",
+                "delivery_fraction": None,
+                "target_survival": None,
+                "evidence": evidence(("lymphatic_transit",)),
+                "reason": (
+                    "Lymphatic-fluid kinetics and intact-core transit fractions are not supplied; "
+                    "protease-site flags do not measure lymphatic delivery or survival"
+                    if lymphatic.relevance != "not_applicable"
+                    else "No extracellular lymphatic-transit exposure is declared"
+                ),
+            },
+            "draining_lymph_node_extracellular": {
+                "relevance": draining_node.relevance,
+                "exposure_reason": draining_node.rationale,
+                "status": "unassessed" if draining_node.relevance != "not_applicable" else "not_applicable",
+                "delivery_fraction": None,
+                "apc_arrival": "unassessed" if draining_node.relevance != "not_applicable" else "not_applicable",
+                "target_survival": None,
+                "evidence": evidence(("draining_lymph_node_extracellular",)),
+                "reason": (
+                    "Draining-node intact-core delivery, extracellular survival, and nodal APC uptake "
+                    "are not supplied; whole-node exposure and protease-site flags do not establish APC presentation"
+                    if draining_node.relevance != "not_applicable"
+                    else "No draining-lymph-node extracellular exposure is declared"
+                ),
+            },
             "serum": {
                 "relevance": circulation.relevance, "exposure_reason": circulation.rationale,
                 "status": "unassessed" if circulation.relevance != "not_applicable" else "not_applicable",
@@ -602,7 +669,7 @@ def compact_target_summary(construct):
             },
             "matching_mhc_windows": [asdict(w) for w in construct.mhc_windows
                                      if (w.start, w.end) == (target.start, target.end)],
-            "interpretation": "Site flags and native MHC ranks do not establish target survival or presentation probability",
+            "interpretation": "Site flags and native MHC ranks do not establish delivery, target survival, or presentation probability",
         })
     return summaries
 
@@ -659,6 +726,8 @@ def _render_report_pdf(report, path, maximum_mhc_windows):
         "er_trimming": "#7b4ab5",
         "endolysosomal": "#5b3d91",
         "extracellular_interstitial": "#007b83",
+        "lymphatic_transit": "#2b6cb0",
+        "draining_lymph_node_extracellular": "#1f4e79",
         "tumor_stroma": "#b45f06",
         "circulation": "#8a5a00",
     }
@@ -916,9 +985,10 @@ def generate_vaccine_report(
         "This route-aware report preserves model-native scores. It does not calculate "
         "an ensemble probability or claim that a predicted cut occurs in vivo. RNA and "
         "synthetic-long-peptide delivery use distinct declared processing policies.\n\n"
-        "[Compact target summary](target-summary.json) separates expression, processing "
-        "and serum availability. Site flags retain their model and route; missing "
-        "uptake, MHC loading and serum kinetics stay unassessed. "
+        "[Compact target summary](target-summary.json) separates expression, processing, "
+        "lymphatic transit, draining-node extracellular exposure, and serum availability. "
+        "Site flags retain their model and route; missing delivery fractions, APC uptake, "
+        "MHC loading, and serum kinetics stay unassessed. "
         "[Placement assessments](placement-assessments.json) give bond-level flags; "
         "[normalized input](normalized-input.json) keeps complete model evidence "
         "and sources once.\n",
