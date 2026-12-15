@@ -62,7 +62,7 @@ rule reports binary motif matches, never numerical cleavage probabilities.
 The built-in `mme-hydrophobic` rule already covers the example above; custom rules should
 retain the assay and limits supported by their own references.
 
-The default panel evaluates all 41 built-in models and returns separate
+The default panel evaluates all 49 built-in models and returns separate
 results. `--model` and `--sequence` can be repeated. `--list-models` prints a
 compact discovery table; add `--json` for its full machine-readable catalog.
 Nine bundled [ITCell cathepsin profiles](itcell.md) add human B/S internal
@@ -77,7 +77,18 @@ peptide's predicted degradation time.
 | `itcell-cath-15`, `itcell-cath-60`, `itcell-cath-240` | Human cathepsin H initial N-terminal trimming | Sum of log2 profile/background ratios |
 
 Ten bundled [PhageScout sequence profiles](phagescout.md) add separate human
-ELANE and CTSG native scores. The exact names are
+ELANE and CTSG native scores.
+
+Four activation-gated extended recognition rules (`klkb1-extended`,
+`prtn3-extended`, `elane-extended`, and `ctsg-extended`) and four matching
+exact-sequence reference lookups (`klkb1-observed`, `prtn3-observed`,
+`elane-observed`, and `ctsg-observed`) cover human plasma kallikrein (`KLKB1`,
+`P03952`, separate from tissue `KLK1`/`KLK6`) and human neutrophil serine
+proteases (`PRTN3`, `ELANE`, and dual-specificity `CTSG`). All four motif rules
+require explicit `--enzyme-state ENZYME=active` (never inferring contact-system
+or inflammatory activation from sequence alone). Run
+`mhctools benchmark --reference-cleavage inflammatory` to evaluate the
+source-linked panel alongside PhageScout. The exact PhageScout names are
 `phagescout-elane-pwm-deseq2`, `phagescout-elane-pwm-relaxed-unaligned`,
 `phagescout-elane-pwm-relaxed-aligned`, `phagescout-elane-peptide-relaxed-unaligned`,
 `phagescout-elane-peptide-relaxed-aligned`, `phagescout-ctsg-pwm-deseq2`,

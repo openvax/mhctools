@@ -253,7 +253,7 @@ def test_malformed_catalog_case_raises_a_clear_error_not_a_keyerror():
 def test_reference_panel_filenames_are_a_single_source_of_truth():
     from mhctools.cli.benchmark import REFERENCE_PANELS
     from mhctools._resources import load_json_resource
-    assert set(REFERENCE_PANELS) == {"starter", "serum", "intracellular"}
+    assert set(REFERENCE_PANELS) == {"starter", "serum", "intracellular", "inflammatory"}
     for choice, filename in REFERENCE_PANELS.items():
         data = load_json_resource(filename)
         assert "measurements" in data and "notice" in data, choice

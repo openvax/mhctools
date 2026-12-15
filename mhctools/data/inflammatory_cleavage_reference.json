@@ -1,0 +1,225 @@
+{
+  "schema_version": 1,
+  "notice": "Source-linked inflammatory and contact-system protease panel (CC0-1.0) covering human KLKB1 (P03952), PRTN3 (P24158), ELANE (P08246), and CTSG (P08311) with both observed cuts and observed non-cuts. Synthetic 2xTrx linkers from Fu et al. 2018 (doi:10.3389/fimmu.2018.02387) and Thorpe et al. 2018 (PMC5898719) have zero sequence overlap with PhageScout's deposited reference proteins (P01009, P27348), though phage-display motif discovery shares experimental modality; keep motif reproduction and independent PhageScout evaluation distinct.",
+  "models": [
+    "klkb1-extended",
+    "klkb1-observed",
+    "prtn3-extended",
+    "prtn3-observed",
+    "elane-extended",
+    "elane-observed",
+    "ctsg-extended",
+    "ctsg-observed",
+    "phagescout-elane-pwm-relaxed-aligned",
+    "phagescout-ctsg-pwm-relaxed-aligned"
+  ],
+  "requested_domains": [
+    {
+      "name": "contact-activated human plasma versus citrated or recalcified plasma for KLKB1",
+      "endpoint": "site_cleavage",
+      "species": "Homo sapiens",
+      "matrix": "contact_activated_plasma"
+    },
+    {
+      "name": "intact folded cytokine and chemokine cleavage resistance under neutrophil proteases (Fu 2020)",
+      "endpoint": "site_cleavage",
+      "species": "Homo sapiens",
+      "matrix": "purified_intact_protein"
+    }
+  ],
+  "measurements": [
+    {
+      "measurement_id": "klkb1-kng1-arg389-ser390",
+      "source_measurement_id": "uniprot-p01042-klkb1-arg389",
+      "source": "https://www.uniprot.org/uniprotkb/P01042/entry",
+      "dataset": "curated-inflammatory-proteases-v1",
+      "study": "https://www.uniprot.org/uniprotkb/P01042/entry",
+      "assay": "human plasma kallikrein KLKB1 bradykinin release from HMW kininogen",
+      "sequence": "MISLMKRPPGFSPFRSSRIG",
+      "chemistry": "linear_L_free",
+      "endpoint": "site_cleavage",
+      "units": "binary",
+      "species": "Homo sapiens",
+      "matrix": "purified_enzyme",
+      "value": 1,
+      "split": "reference",
+      "family": "kng1-bradykinin",
+      "enzyme": "KLKB1",
+      "bond": 15,
+      "conditions": {
+        "enzyme_state": "active",
+        "enzyme_identity": "KLKB1 (P03952), separate from tissue KLK1/KLK6"
+      }
+    },
+    {
+      "measurement_id": "klkb1-bradykinin-internal-arg-negative",
+      "source_measurement_id": "leontovyc2018-klkb1-bradykinin-bond1-negative",
+      "source": "https://doi.org/10.1371/journal.pntd.0006446",
+      "dataset": "curated-inflammatory-proteases-v1",
+      "study": "https://doi.org/10.1371/journal.pntd.0006446",
+      "assay": "human plasma kallikrein KLKB1 17 nM, 10 mM Tris-HCl pH 8.0",
+      "sequence": "RPPGFSPFR",
+      "chemistry": "linear_L_free",
+      "endpoint": "site_cleavage",
+      "units": "binary",
+      "species": "Homo sapiens",
+      "matrix": "purified_enzyme",
+      "value": 0,
+      "split": "reference",
+      "family": "kng1-bradykinin",
+      "enzyme": "KLKB1",
+      "bond": 1,
+      "conditions": {
+        "enzyme_state": "active",
+        "pH": "8.0",
+        "enzyme_concentration": "17 nM"
+      }
+    },
+    {
+      "measurement_id": "prtn3-fu2018-vllvsevl-bond4",
+      "source_measurement_id": "fu2018-hpr3-2xtrx-vllvsevl",
+      "source": "https://doi.org/10.3389/fimmu.2018.02387",
+      "dataset": "curated-inflammatory-proteases-v1",
+      "study": "https://doi.org/10.3389/fimmu.2018.02387",
+      "assay": "purified human PRTN3 recombinant 2xTrx linker cleavage in PBS pH 7.2 (no SDS)",
+      "sequence": "VLLVSEVL",
+      "chemistry": "linear_L_free",
+      "endpoint": "site_cleavage",
+      "units": "binary",
+      "species": "Homo sapiens",
+      "matrix": "purified_enzyme",
+      "value": 1,
+      "split": "reference",
+      "family": "fu2018-2xtrx-elastase-consensus",
+      "enzyme": "PRTN3",
+      "bond": 4,
+      "conditions": {
+        "enzyme_state": "active",
+        "pH": "7.2",
+        "detergent": "none (0% SDS control lane)",
+        "enzyme_mass": "2 ug"
+      }
+    },
+    {
+      "measurement_id": "elane-fu2018-vllvsevl-bond4",
+      "source_measurement_id": "fu2018-hne-2xtrx-vllvsevl",
+      "source": "https://doi.org/10.3389/fimmu.2018.02387",
+      "dataset": "curated-inflammatory-proteases-v1",
+      "study": "https://doi.org/10.3389/fimmu.2018.02387",
+      "assay": "purified human ELANE recombinant 2xTrx linker cleavage in PBS pH 7.2 (no SDS)",
+      "sequence": "VLLVSEVL",
+      "chemistry": "linear_L_free",
+      "endpoint": "site_cleavage",
+      "units": "binary",
+      "species": "Homo sapiens",
+      "matrix": "purified_enzyme",
+      "value": 1,
+      "split": "reference",
+      "family": "fu2018-2xtrx-elastase-consensus",
+      "enzyme": "ELANE",
+      "bond": 4,
+      "conditions": {
+        "enzyme_state": "active",
+        "pH": "7.2",
+        "detergent": "none (inactivated by 1% SDS)",
+        "enzyme_mass": "50 ng"
+      }
+    },
+    {
+      "measurement_id": "elane-fu2018-vllfsevl-bond4-negative",
+      "source_measurement_id": "fu2018-hne-2xtrx-vllfsevl-no-phe-cut",
+      "source": "https://doi.org/10.3389/fimmu.2018.02387",
+      "dataset": "curated-inflammatory-proteases-v1",
+      "study": "https://doi.org/10.3389/fimmu.2018.02387",
+      "assay": "purified human ELANE recombinant 2xTrx linker cleavage in PBS pH 7.2 (no SDS)",
+      "sequence": "VLLFSEVL",
+      "chemistry": "linear_L_free",
+      "endpoint": "site_cleavage",
+      "units": "binary",
+      "species": "Homo sapiens",
+      "matrix": "purified_enzyme",
+      "value": 0,
+      "split": "reference",
+      "family": "fu2018-2xtrx-chymase-contrast",
+      "enzyme": "ELANE",
+      "bond": 4,
+      "conditions": {
+        "enzyme_state": "active",
+        "pH": "7.2",
+        "detergent": "none"
+      }
+    },
+    {
+      "measurement_id": "ctsg-thorpe2018-vllfsevl-bond4",
+      "source_measurement_id": "thorpe2018-hcg-2xtrx-vllfsevl",
+      "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5898719/",
+      "dataset": "curated-inflammatory-proteases-v1",
+      "study": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5898719/",
+      "assay": "purified human neutrophil CTSG recombinant 2xTrx linker cleavage in PBS pH 7.2",
+      "sequence": "VLLFSEVL",
+      "chemistry": "linear_L_free",
+      "endpoint": "site_cleavage",
+      "units": "binary",
+      "species": "Homo sapiens",
+      "matrix": "purified_enzyme",
+      "value": 1,
+      "split": "reference",
+      "family": "thorpe2018-2xtrx-chymase-consensus",
+      "enzyme": "CTSG",
+      "bond": 4,
+      "conditions": {
+        "enzyme_state": "active",
+        "pH": "7.2",
+        "detergent": "none"
+      }
+    },
+    {
+      "measurement_id": "ctsg-thorpe2018-vvlksevl-bond4",
+      "source_measurement_id": "thorpe2018-hcg-2xtrx-vvlksevl",
+      "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5898719/",
+      "dataset": "curated-inflammatory-proteases-v1",
+      "study": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5898719/",
+      "assay": "purified human neutrophil CTSG recombinant 2xTrx Lys-P1 linker cleavage in PBS pH 7.2",
+      "sequence": "VVLKSEVL",
+      "chemistry": "linear_L_free",
+      "endpoint": "site_cleavage",
+      "units": "binary",
+      "species": "Homo sapiens",
+      "matrix": "purified_enzyme",
+      "value": 1,
+      "split": "reference",
+      "family": "thorpe2018-2xtrx-tryptase-secondary",
+      "enzyme": "CTSG",
+      "bond": 4,
+      "conditions": {
+        "enzyme_state": "active",
+        "pH": "7.2",
+        "detergent": "none"
+      }
+    },
+    {
+      "measurement_id": "ctsg-thorpe2018-vllvsevl-bond4-negative",
+      "source_measurement_id": "thorpe2018-hcg-2xtrx-vllvsevl-negative",
+      "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5898719/",
+      "dataset": "curated-inflammatory-proteases-v1",
+      "study": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5898719/",
+      "assay": "purified human neutrophil CTSG recombinant 2xTrx Val-P1 negative control in PBS pH 7.2",
+      "sequence": "VLLVSEVL",
+      "chemistry": "linear_L_free",
+      "endpoint": "site_cleavage",
+      "units": "binary",
+      "species": "Homo sapiens",
+      "matrix": "purified_enzyme",
+      "value": 0,
+      "split": "reference",
+      "family": "fu2018-2xtrx-elastase-consensus",
+      "enzyme": "CTSG",
+      "bond": 4,
+      "conditions": {
+        "enzyme_state": "active",
+        "pH": "7.2",
+        "detergent": "none"
+      }
+    }
+  ]
+}

@@ -33,11 +33,13 @@ exists. It is reviewed at release time.
   | AEP/legumain | Add pH-scoped Asn/Asp recognition and observed sites | [#515](https://github.com/openvax/mhctools/issues/515) |
   | Thrombin | Curate extended cooperative recognition alternatives | [#516](https://github.com/openvax/mhctools/issues/516) |
   | Plasmin | Keep Lys/Arg-conditioned assay profiles and subsite interactions separate | [#517](https://github.com/openvax/mhctools/issues/517) |
-  | Plasma kallikrein KLKB1 | Add human plasma-enzyme evidence separately from tissue KLKs | [#518](https://github.com/openvax/mhctools/issues/518) |
-  | ELANE/PRTN3 | Add distinct inflammatory-enzyme recognition and independent benchmarks | [#519](https://github.com/openvax/mhctools/issues/519) |
 
-  PhageScout native sequence artifacts, including the optional full DESeq2
-  peptide tables, are reproduced. Sequence-recognition
+  Activation-gated extended recognition rules and exact source lookups for human
+  plasma kallikrein (`klkb1-extended`, `klkb1-observed`) and neutrophil serine
+  proteases (`prtn3-extended`/`prtn3-observed`, `elane-extended`/`elane-observed`,
+  `ctsg-extended`/`ctsg-observed`) plus the `inflammatory` reference benchmark
+  panel are now built in. PhageScout native sequence artifacts, including the
+  optional full DESeq2 peptide tables, are reproduced. Sequence-recognition
   rules can progress independently when their source scope is clear; external
   accuracy and whole-matrix validation depend on the benchmark work below.
 - **MMP substrate predictions** (CleaveNet), which need their own native endpoint
