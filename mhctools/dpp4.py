@@ -9,7 +9,8 @@ import math
 
 from ._resources import load_json_resource
 from .cleavage import (
-    CleavageModel, CleavageResult, CleavageSite, coerce_peptide)
+    CleavageModel, CleavageResult, CleavageSite, QuantitativeCleavageMixin,
+    coerce_peptide)
 
 
 @lru_cache(maxsize=1)
@@ -54,7 +55,7 @@ def _keane_calibration():
     }
 
 
-class DPP4qPISA:
+class DPP4qPISA(QuantitativeCleavageMixin):
     """Human DPP4 substrate score for the exposed N-terminal triplet.
 
     Higher scores indicate more substrate depletion in the source assay.

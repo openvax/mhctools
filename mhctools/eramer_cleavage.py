@@ -5,12 +5,13 @@ import hashlib
 from io import BytesIO
 
 from .cleavage import (
-    CleavageModel, CleavageResult, CleavageSite, coerce_peptide)
+    CleavageModel, CleavageResult, CleavageSite, QuantitativeCleavageMixin,
+    coerce_peptide)
 from .artifacts import resolve_artifact_path
 from .eramer import _specificity, load_pwm
 
 
-class ERAMERCleavage:
+class ERAMERCleavage(QuantitativeCleavageMixin):
     """Score the initial ERAP1 trimming step of a 9-16mer with ERAMER's PWM.
 
     This is the existing ERAMER intermediate-specificity score, not the

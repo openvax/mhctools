@@ -10,7 +10,9 @@ import hashlib
 import math
 
 from ._resources import load_json_resource
-from .cleavage import CleavageModel, CleavageResult, CleavageSite, coerce_peptide
+from .cleavage import (
+    CleavageModel, CleavageResult, CleavageSite, QuantitativeCleavageMixin,
+    coerce_peptide)
 
 
 ITCELL_MODELS = {
@@ -47,7 +49,7 @@ def _weights(profile, background):
                      for value in values) for aa, values in counts.items()}
 
 
-class ITCellCleavage:
+class ITCellCleavage(QuantitativeCleavageMixin):
     """Score one released cathepsin B/S/H profile on canonical sequence.
 
     Parameters

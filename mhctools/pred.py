@@ -906,6 +906,36 @@ class PeptideResult:
         return self.best_by(kind, "value")
 
 
+def merge_peptide_results(result_lists) -> list[PeptideResult]:
+    """Merge aligned ``list[PeptideResult]`` outputs from multiple predictors.
+
+    Parameters
+    ----------
+    result_lists : sequence of sequence of PeptideResult
+        One result list per predictor, each of the same length and in the same
+        peptide order.
+
+    Returns
+    -------
+    list of PeptideResult
+        One combined :class:`PeptideResult` per input peptide containing all
+        predictions from every predictor in order.
+    """
+    lists = [list(results) for results in result_lists]
+    if not lists:
+        return []
+    expected_len = len(lists[0])
+    for idx, res_list in enumerate(lists[1:], start=1):
+        if len(res_list) != expected_len:
+            raise ValueError(
+                f"Predictor {idx} returned {len(res_list)} result(s), expected "
+                f"{expected_len} to match predictor 0")
+    return [
+        PeptideResult.merge(*(res_list[pos] for res_list in lists))
+        for pos in range(expected_len)
+    ]
+
+
 def preds_from_rows(rows, **shared):
     """Build a PeptideResult from dicts, with shared fields filled in.
 

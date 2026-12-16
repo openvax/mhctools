@@ -41,6 +41,7 @@ Design notes
 
 from __future__ import annotations
 
+import inspect
 import re
 from dataclasses import dataclass, field as _dc_field
 from typing import Optional
@@ -54,12 +55,30 @@ from .annotation_fields import (
     output_field_tokens as output_field_tokens,
 )
 from .allele_normalization import normalize_allele_name_or_raw
-from .pred import Kind, reduce_op
+from .pred import Kind, canonical_kind, reduce_op
 
 
 # Whitespace, comma, or semicolon separate multiple alleles packed into one
 # cell (e.g. a genotype column "HLA-A*02:01 HLA-B*07:02" or "A0201,B0702").
 _DEFAULT_ALLELE_SEP = re.compile(r"[\s,;]+")
+
+_KIND_TO_DEFAULT_FIELD = {
+    Kind.pMHC_affinity: "affinity",
+    Kind.pMHC_presentation: "presentation",
+    Kind.pMHC_stability: "stability",
+    Kind.antigen_processing: "processing",
+    Kind.proteasome_cleavage: "proteasome_cleavage",
+    Kind.endolysosomal_cleavage: "endolysosomal_cleavage",
+    Kind.tap_transport: "tap_transport",
+    Kind.erap_trimming: "erap_trimming",
+    Kind.immunogenicity: "immunogenicity",
+    Kind.foreignness: "foreignness",
+    Kind.peptide_half_life: "peptide_half_life",
+    Kind.cpp_classification: "cpp_classification",
+    Kind.pMHC_TCR_binding: "score",
+}
+
+_IDENTIFIER_CLEAN_RE = re.compile(r"[^a-z0-9_]+")
 
 
 @dataclass
@@ -300,33 +319,309 @@ def _split_alleles(cell, allele_sep):
     return list(seen)
 
 
-def _build_lookup(results, spec):
-    """Index one predictor's results by (peptide, allele) and by peptide.
+def _sanitize_column_prefix(raw_name):
+    cleaned = _IDENTIFIER_CLEAN_RE.sub("_", str(raw_name).strip().lower()).strip("_")
+    return cleaned or "predictor"
 
-    Returns ``(by_pair, by_peptide)`` where ``by_pair`` maps
-    ``(peptide, allele) -> Prediction`` (allele-bearing predictions) and
-    ``by_peptide`` maps ``peptide -> Prediction`` (allele-free predictions,
-    e.g. processing predictors). Predictions whose target field is ``None``
-    are skipped.
 
-    A kind-agnostic token (``score``/``percentile_rank``/``rank``, i.e.
-    ``spec.kind is None``) matches every kind, so if the predictor emits more
-    than one kind for the same key the result would be an arbitrary
-    last-one-wins pick. That is raised as an error rather than silently
-    resolved — the caller should use a kind-specific token instead.
+def _predictor_column_prefix(predictor):
+    cleavage_model = getattr(predictor, "cleavage_model", None)
+    model_meta = getattr(cleavage_model, "model", None)
+    if model_meta is not None and getattr(model_meta, "name", None):
+        return _sanitize_column_prefix(model_meta.name)
+    method_name = getattr(predictor, "prediction_method_name", None)
+    if method_name:
+        return _sanitize_column_prefix(method_name)
+    return _sanitize_column_prefix(predictor.__class__.__name__)
+
+
+def _default_fields_from_instance(predictor):
+    if predictor.__class__.__name__ == "PlifePred2":
+        return ("score",)
+    support = predictor.kind_support()
+    fields = []
+    for raw_kind in support:
+        kind = canonical_kind(raw_kind)
+        field = _KIND_TO_DEFAULT_FIELD.get(kind, "score")
+        if field not in fields:
+            fields.append(field)
+    if not fields:
+        raise ValueError(
+            "Predictor %s reports no supported kinds in kind_support()"
+            % predictor.__class__.__name__)
+    return tuple(fields)
+
+
+def specs_for_predictor(predictor, *, prefix=None, add_best_allele=True):
+    """Expand a predictor instance, class, spec string, or ``AnnotationSpec`` into specs.
+
+    Parameters
+    ----------
+    predictor : AnnotationSpec, str, predictor instance, or predictor class
+        * :class:`AnnotationSpec` — returned as a single-element list.
+        * ``str`` — parsed via :func:`parse_annotation_specs` (e.g.
+          ``"mhcflurry"``, ``"calis:imm"``, ``"netmhcpan42::presentation"``).
+        * Built predictor instance implementing ``predict()`` and
+          ``kind_support()`` — expanded into one :class:`AnnotationSpec` per
+          supported kind sharing the same predictor instance.
+        * Predictor class (e.g. ``MHCflurry``, ``Calis``,
+          ``RandomBindingPredictor``) — resolved to a factory accepting
+          ``alleles`` (when supported) and expanded into its default output
+          fields.
+    prefix : str, optional
+        Column-name prefix (defaults to the predictor's method/model/class name).
+    add_best_allele : bool
+        Forwarded to generated :class:`AnnotationSpec` objects (default ``True``).
+
+    Returns
+    -------
+    list of AnnotationSpec
     """
-    by_pair = {}
-    by_peptide = {}
-    for peptide_result in results:
-        for pred in peptide_result.filter(kind=spec.kind):
-            if not spec.matches_context(pred):
-                continue
-            if getattr(pred, spec.prediction_field) is None:
-                continue
-            target, key = (
-                (by_pair, (pred.peptide, pred.allele)) if pred.allele
-                else (by_peptide, pred.peptide))
-            existing = target.get(key)
+    if isinstance(predictor, AnnotationSpec):
+        return [predictor]
+    if isinstance(predictor, str):
+        return parse_annotation_specs(predictor)
+
+    if inspect.isclass(predictor):
+        if not callable(getattr(predictor, "predict", None)):
+            raise TypeError(
+                "%s does not implement predict()" % predictor.__name__)
+        if not callable(getattr(predictor, "kind_support", None)):
+            raise TypeError(
+                "%s does not implement kind_support(). If it is a per-bond "
+                "cleavage model, instantiate it and call "
+                ".as_peptide_predictor(scoring=...) first."
+                % predictor.__name__)
+        from .cli.args import _LazyPredictor, _PREDICTORS, _cls_accepts, mhc_predictors
+
+        matched_name = None
+        for cli_name, entry in _PREDICTORS.items():
+            if isinstance(entry, _LazyPredictor):
+                if (entry._class_name == predictor.__name__
+                        and predictor.__module__ == "mhctools" + entry._module_name):
+                    matched_name = cli_name
+                    break
+            elif entry is predictor:
+                matched_name = cli_name
+                break
+        if matched_name is not None:
+            cls = mhc_predictors[matched_name]
+
+            def factory(alleles):
+                if alleles is not None and _cls_accepts(cls, "alleles"):
+                    return cls(alleles=alleles)
+                return cls()
+
+            col_prefix = _sanitize_column_prefix(prefix or matched_name)
+            fields = default_fields_for_predictor(matched_name)
+            return [
+                AnnotationSpec(
+                    predictor=factory,
+                    output_column="%s_%s" % (col_prefix, field),
+                    field=field,
+                    add_best_allele=add_best_allele,
+                )
+                for field in fields
+            ]
+        try:
+            instance = predictor()
+        except TypeError as exc:
+            raise TypeError(
+                "Cannot construct %s() without arguments; pass an initialized "
+                "instance or an AnnotationSpec(factory, ...) instead."
+                % predictor.__name__) from exc
+        return specs_for_predictor(
+            instance, prefix=prefix, add_best_allele=add_best_allele)
+
+    if not callable(getattr(predictor, "predict", None)):
+        raise TypeError(
+            "Expected AnnotationSpec, spec string, or predictor implementing "
+            "predict(); got %s" % type(predictor).__name__)
+    if not callable(getattr(predictor, "kind_support", None)):
+        raise TypeError(
+            "%s does not implement kind_support(). If it is a per-bond "
+            "cleavage model, call .as_peptide_predictor(scoring=...) first, "
+            "or wrap it in an explicit AnnotationSpec."
+            % predictor.__class__.__name__)
+    sig = inspect.signature(predictor.predict)
+    positional = [
+        p for p in sig.parameters.values()
+        if p.kind in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        )
+    ]
+    if positional and positional[0].name == "tcrs":
+        raise TypeError(
+            "%s.predict(tcrs) scores TCRs against one fixed pMHC target rather "
+            "than peptides and cannot be used directly in annotate_table()."
+            % predictor.__class__.__name__)
+
+    col_prefix = _sanitize_column_prefix(
+        prefix or _predictor_column_prefix(predictor))
+    fields = _default_fields_from_instance(predictor)
+    return [
+        AnnotationSpec(
+            predictor=predictor,
+            output_column="%s_%s" % (col_prefix, field),
+            field=field,
+            add_best_allele=add_best_allele,
+        )
+        for field in fields
+    ]
+
+
+def _normalize_optional_text(value):
+    if value is None or pd.isna(value):
+        return ""
+    return str(value).strip().upper()
+
+
+def _normalize_optional_int(value):
+    if value is None or pd.isna(value):
+        return None
+    return int(value)
+
+
+def _normalize_optional_float(value):
+    if value is None or pd.isna(value):
+        return None
+    return float(value)
+
+
+def _normalize_optional_tcr(value):
+    if value is None or pd.isna(value):
+        return None
+    return value
+
+
+def _resolve_optional_column(df, explicit_name, default_name):
+    if explicit_name is not None:
+        if explicit_name not in df.columns:
+            raise KeyError(
+                "column %r not found; columns are: %s"
+                % (explicit_name, list(df.columns)))
+        return explicit_name
+    return default_name if default_name in df.columns else None
+
+
+def _predict_accepted_params(predictor):
+    sig = inspect.signature(predictor.predict)
+    return set(sig.parameters)
+
+
+def _run_predictor_for_rows(predictor, row_contexts):
+    """Run ``predictor.predict`` once on deduplicated row contexts.
+
+    Returns ``(row_keys, results_by_key)`` where each ``row_key`` is either
+    ``None`` (row has a missing required input and should receive ``NaN``) or
+    the tuple of inputs consumed by ``predictor``.
+    """
+    accepted = _predict_accepted_params(predictor)
+    use_flanks = (
+        "n_flanks" in accepted
+        and "c_flanks" in accepted
+        and getattr(predictor, "uses_flanking_sequences", True)
+        and (row_contexts["n_flanks"] is not None
+             or row_contexts["c_flanks"] is not None)
+    )
+    use_refs = (
+        "reference_peptides" in accepted
+        and row_contexts["reference_peptides"] is not None
+    )
+    use_var_pos = (
+        "variant_positions" in accepted
+        and row_contexts["variant_positions"] is not None
+    )
+    use_abundances = (
+        "abundances" in accepted
+        and row_contexts["abundances"] is not None
+    )
+    use_tcrs = (
+        "tcrs" in accepted
+        and row_contexts["tcrs"] is not None
+    )
+
+    peptides = row_contexts["peptides"]
+    n_rows = len(peptides)
+    n_flanks = row_contexts["n_flanks"] or ([""] * n_rows)
+    c_flanks = row_contexts["c_flanks"] or ([""] * n_rows)
+    refs = row_contexts["reference_peptides"] or ([None] * n_rows)
+    var_pos = row_contexts["variant_positions"] or ([None] * n_rows)
+    abundances = row_contexts["abundances"] or ([None] * n_rows)
+    tcrs = row_contexts["tcrs"] or ([None] * n_rows)
+
+    row_keys = []
+    unique_inputs = {}
+    for idx in range(n_rows):
+        pep = peptides[idx]
+        if pep is None:
+            row_keys.append(None)
+            continue
+        if use_refs and refs[idx] is None:
+            row_keys.append(None)
+            continue
+        if use_abundances and abundances[idx] is None:
+            row_keys.append(None)
+            continue
+        if use_tcrs and tcrs[idx] is None:
+            row_keys.append(None)
+            continue
+
+        key_parts = [pep]
+        if use_flanks:
+            key_parts.extend((n_flanks[idx], c_flanks[idx]))
+        if use_refs:
+            key_parts.append(refs[idx])
+        if use_var_pos:
+            key_parts.append(var_pos[idx])
+        if use_abundances:
+            key_parts.append(abundances[idx])
+        if use_tcrs:
+            key_parts.append(tcrs[idx])
+        key = tuple(key_parts)
+        row_keys.append(key)
+        if key not in unique_inputs:
+            unique_inputs[key] = idx
+
+    if not unique_inputs:
+        return row_keys, {}
+
+    unique_keys = list(unique_inputs)
+    batch_indices = [unique_inputs[k] for k in unique_keys]
+    call_peptides = [peptides[i] for i in batch_indices]
+    call_kwargs = {}
+    if use_flanks:
+        call_kwargs["n_flanks"] = [n_flanks[i] for i in batch_indices]
+        call_kwargs["c_flanks"] = [c_flanks[i] for i in batch_indices]
+    if use_refs:
+        call_kwargs["reference_peptides"] = [refs[i] for i in batch_indices]
+    if use_var_pos:
+        call_kwargs["variant_positions"] = [var_pos[i] for i in batch_indices]
+    if use_abundances:
+        call_kwargs["abundances"] = [abundances[i] for i in batch_indices]
+    if use_tcrs:
+        call_kwargs["tcrs"] = [tcrs[i] for i in batch_indices]
+
+    results = predictor.predict(call_peptides, **call_kwargs)
+    if len(results) != len(unique_keys):
+        raise ValueError(
+            "%s.predict returned %d result(s) for %d unique input(s)"
+            % (predictor.__class__.__name__, len(results), len(unique_keys)))
+    return row_keys, dict(zip(unique_keys, results))
+
+
+def _index_result_for_spec(peptide_result, spec):
+    """Extract allele-keyed and allele-free matching predictions for one row."""
+    by_allele = {}
+    allele_free = None
+    for pred in peptide_result.filter(kind=spec.kind):
+        if not spec.matches_context(pred):
+            continue
+        if getattr(pred, spec.prediction_field) is None:
+            continue
+        if pred.allele:
+            existing = by_allele.get(pred.allele)
             if (spec.kind is None and existing is not None
                     and existing.kind != pred.kind):
                 raise ValueError(
@@ -342,8 +637,26 @@ def _build_lookup(results, spec):
                     "Ambiguous %r field: predictor emits multiple measurement "
                     "contexts for peptide %r allele %r"
                     % (spec.field, pred.peptide, pred.allele))
-            target[key] = pred
-    return by_pair, by_peptide
+            by_allele[pred.allele] = pred
+        else:
+            existing = allele_free
+            if (spec.kind is None and existing is not None
+                    and existing.kind != pred.kind):
+                raise ValueError(
+                    "Ambiguous %r field: predictor emits multiple kinds "
+                    "(%s, %s) for peptide %r allele %r. Use a kind-specific "
+                    "token (e.g. affinity, presentation, immunogenicity) "
+                    "instead of %r."
+                    % (spec.field, existing.kind, pred.kind,
+                       pred.peptide, pred.allele, spec.field))
+            if (existing is not None
+                    and existing.measurement_context != pred.measurement_context):
+                raise ValueError(
+                    "Ambiguous %r field: predictor emits multiple measurement "
+                    "contexts for peptide %r allele %r"
+                    % (spec.field, pred.peptide, pred.allele))
+            allele_free = pred
+    return by_allele, allele_free
 
 
 def annotate_table(
@@ -352,26 +665,61 @@ def annotate_table(
         peptide_column="peptide",
         allele_column=None,
         allele_sep=_DEFAULT_ALLELE_SEP,
-        overwrite=False):
-    """Append predictor score columns to a table, best-allele per row.
+        overwrite=False,
+        *,
+        n_flank_column=None,
+        c_flank_column=None,
+        reference_peptide_column=None,
+        variant_position_column=None,
+        abundance_column=None,
+        tcr_column=None):
+    """Append predictor score columns to a DataFrame (``ColumnTransformer``-style).
+
+    Each entry in ``specs`` may be an :class:`AnnotationSpec`, a bare built
+    predictor instance (e.g. ``Calis()``, ``Pepsickle()``,
+    ``ITCellCleavage("S").as_peptide_predictor(...)``), a predictor class
+    (e.g. ``MHCflurry``, ``RandomBindingPredictor``), or a CLI spec string
+    (e.g. ``"mhcflurry"``, ``"calis:imm"``).
+
+    Optional context columns in ``table`` (``n_flank``, ``c_flank``,
+    ``reference_peptide``, ``variant_position``, ``abundance``, ``tcr`` — or
+    explicit column names) are routed automatically to predictors whose
+    ``predict()`` method accepts them, while ignoring them for predictors that
+    do not.
 
     Parameters
     ----------
     table : pandas.DataFrame
         Input table; returned unmodified with new columns appended to a copy.
-    specs : sequence of AnnotationSpec
-        One entry per output column.
+    specs : sequence of AnnotationSpec, predictor, predictor class, or str
+        Predictors or explicit column specifications to evaluate.
     peptide_column : str
         Column holding the peptide sequence for each row.
     allele_column : str, optional
         Column holding the row's allele(s). May contain several alleles per
-        cell (see ``allele_sep``). If omitted, predictors run allele-free and
-        no best-allele provenance column is written.
+        cell (see ``allele_sep``). If omitted, no best-allele provenance column
+        is written.
     allele_sep : compiled regex
         Splits multiple alleles packed into one cell. Defaults to splitting on
         whitespace, commas, and semicolons.
     overwrite : bool
         If False (default), raise when an output column already exists.
+    n_flank_column, c_flank_column : str, optional
+        Flanking sequence columns. Defaults to ``"n_flank"`` / ``"c_flank"``
+        when present in ``table``.
+    reference_peptide_column : str, optional
+        Wildtype reference peptide column for paired models (``NeoAgGBM``,
+        ``NeoantigenFitness``, ``TESLAClassifier``). Defaults to
+        ``"reference_peptide"`` when present in ``table``.
+    variant_position_column : str, optional
+        Optional 1-based variant position column for ``NeoAgGBM``. Defaults to
+        ``"variant_position"`` when present in ``table``.
+    abundance_column : str, optional
+        Optional transcript abundance (TPM) column for ``TESLAClassifier``.
+        Defaults to ``"abundance"`` when present in ``table``.
+    tcr_column : str, optional
+        Optional TCR column for peptide+TCR models (``NetTCR``, ``Tulip``).
+        Defaults to ``"tcr"`` when present in ``table``.
 
     Returns
     -------
@@ -402,7 +750,21 @@ def annotate_table(
             "allele column %r not found; columns are: %s"
             % (allele_column, list(df.columns)))
 
-    specs = list(specs)
+    resolved_n_flank = _resolve_optional_column(df, n_flank_column, "n_flank")
+    resolved_c_flank = _resolve_optional_column(df, c_flank_column, "c_flank")
+    resolved_ref = _resolve_optional_column(
+        df, reference_peptide_column, "reference_peptide")
+    resolved_var_pos = _resolve_optional_column(
+        df, variant_position_column, "variant_position")
+    resolved_abundance = _resolve_optional_column(
+        df, abundance_column, "abundance")
+    resolved_tcr = _resolve_optional_column(df, tcr_column, "tcr")
+
+    expanded_specs = []
+    for item in specs:
+        expanded_specs.extend(specs_for_predictor(item))
+    specs = expanded_specs
+
     # Fail fast on any output-column collision before running predictors:
     # against existing input columns (unless overwrite), and against columns
     # any other spec plans to write (always — two specs writing the same
@@ -428,15 +790,42 @@ def annotate_table(
     else:
         row_alleles = [[] for _ in peptides]
 
-    union_peptides = list(dict.fromkeys(
-        peptide for peptide in peptides if peptide is not None))
+    row_contexts = {
+        "peptides": peptides,
+        "n_flanks": (
+            [_normalize_optional_text(v) for v in df[resolved_n_flank]]
+            if resolved_n_flank is not None else None
+        ),
+        "c_flanks": (
+            [_normalize_optional_text(v) for v in df[resolved_c_flank]]
+            if resolved_c_flank is not None else None
+        ),
+        "reference_peptides": (
+            [_normalize_peptide(v) for v in df[resolved_ref]]
+            if resolved_ref is not None else None
+        ),
+        "variant_positions": (
+            [_normalize_optional_int(v) for v in df[resolved_var_pos]]
+            if resolved_var_pos is not None else None
+        ),
+        "abundances": (
+            [_normalize_optional_float(v) for v in df[resolved_abundance]]
+            if resolved_abundance is not None else None
+        ),
+        "tcrs": (
+            [_normalize_optional_tcr(v) for v in df[resolved_tcr]]
+            if resolved_tcr is not None else None
+        ),
+    }
+
     union_alleles = sorted({a for alleles in row_alleles for a in alleles})
 
     # Share built predictor instances and prediction results across specs
     # pointing to the same factory or predictor object (e.g. a multi-output
-    # predictor expanded by parse_annotation_specs), so predict() runs once.
+    # predictor expanded by parse_annotation_specs or specs_for_predictor), so
+    # predict() runs once.
     built_by_factory = {}
-    results_by_predictor_id = {}
+    runs_by_predictor_id = {}
     for spec in specs:
         factory_key = id(spec.predictor)
         if factory_key in built_by_factory:
@@ -446,27 +835,39 @@ def annotate_table(
             built_by_factory[factory_key] = (spec.predictor, predictor)
 
         predictor_key = id(predictor)
-        if predictor_key in results_by_predictor_id:
-            results = results_by_predictor_id[predictor_key][1]
+        if predictor_key in runs_by_predictor_id:
+            row_keys, results_by_key = runs_by_predictor_id[predictor_key][1]
         else:
-            results = predictor.predict(union_peptides)
-            results_by_predictor_id[predictor_key] = (predictor, results)
+            run_result = _run_predictor_for_rows(predictor, row_contexts)
+            runs_by_predictor_id[predictor_key] = (predictor, run_result)
+            row_keys, results_by_key = run_result
 
-        by_pair, by_peptide = _build_lookup(results, spec)
+        indexed_by_key = {
+            key: _index_result_for_spec(res, spec)
+            for key, res in results_by_key.items()
+        }
         reducer = spec.direction_op()
         field = spec.prediction_field
 
         values = []
         best_alleles = []
-        for peptide, alleles in zip(peptides, row_alleles):
-            candidates = [by_pair[(peptide, a)] for a in alleles
-                          if (peptide, a) in by_pair]
-            if not candidates:
-                # Allele-free predictors (e.g. processing) index by peptide
-                # only; fall back to that lookup.
-                allele_free = by_peptide.get(peptide)
+        for row_key, alleles in zip(row_keys, row_alleles):
+            if row_key is None or row_key not in indexed_by_key:
+                values.append(float("nan"))
+                best_alleles.append(None)
+                continue
+            by_allele, allele_free = indexed_by_key[row_key]
+            if allele_column is not None:
+                candidates = [
+                    by_allele[a] for a in alleles if a in by_allele
+                ]
+                if not candidates and allele_free is not None:
+                    candidates = [allele_free]
+            else:
                 if allele_free is not None:
                     candidates = [allele_free]
+                else:
+                    candidates = list(by_allele.values())
             if candidates:
                 best = reducer(candidates, key=lambda p: getattr(p, field))
                 values.append(getattr(best, field))
