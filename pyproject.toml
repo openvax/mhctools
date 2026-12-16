@@ -44,13 +44,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Compatibility install names: these dependencies now come with mhctools
-# (or, for nettcr, run via mhctools's built-in pure-NumPy TFLite evaluator).
-weirdo = []
-pepsickle = []
-vaccine-report = []
-caphla = []
-nettcr = []
 mixtcrpred = [
   # Runtime for the separately licensed upstream checkout. MixTCRpred's
   # checkpoints were created with Lightning 1.6 but are exercised in CI on a

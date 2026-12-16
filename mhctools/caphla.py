@@ -175,7 +175,7 @@ class CapHLA(NewModelPredictorMixin):
             import torch
         except ImportError as error:
             raise ImportError(
-                "CapHLA requires PyTorch; install mhctools[caphla]") from error
+                "CapHLA requires PyTorch; install torch") from error
 
         definitions = {
             "el": ("EL_model.py", "_mhctools_caphla_el", "CapHLA_EL"),

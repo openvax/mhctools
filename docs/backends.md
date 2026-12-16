@@ -164,8 +164,7 @@ source env/test-backends/activate.sh
 
 The setup group fetches the pinned pan-model weights and sets `NETTCR_DIR`.
 Inference runs natively on Python 3.11–3.14 without external TFLite wheels
-([#651](https://github.com/openvax/mhctools/issues/651)); `mhctools[nettcr]`
-is kept as an empty compatibility extra.
+([#651](https://github.com/openvax/mhctools/issues/651)).
 
 ## TLimmuno2 and NetCleave (isolated TensorFlow)
 

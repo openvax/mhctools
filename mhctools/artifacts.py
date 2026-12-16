@@ -460,7 +460,7 @@ def _pepsickle_status():
             version="",
             path="",
             fetchable=False,
-            detail="Install mhctools[pepsickle] to obtain the packaged weights",
+            detail="Install pepsickle to obtain the packaged weights",
         )
 
     package_dir = Path(spec.origin).resolve().parent
@@ -497,11 +497,11 @@ def _weirdo_status():
         version = manifest["model_id"] + ":" + manifest["artifact_id"]
         detail = (
             "Bundled WEIRDO artifact located; use the reproduced capability check to verify weights and inference"
-            if ready else "WEIRDO weights are missing; reinstall mhctools[weirdo]"
+            if ready else "WEIRDO weights are missing; reinstall weirdo"
         )
     except (ImportError, OSError, ValueError) as error:
         path, version, ready = "", "", False
-        detail = "Install mhctools[weirdo] for its bundled model: %s" % error
+        detail = "Install weirdo for its bundled model: %s" % error
     return ArtifactStatus(
         name="weirdo", status="ready" if ready else "missing",
         manager="weirdo package", version=version, path=str(path),

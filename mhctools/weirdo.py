@@ -38,7 +38,7 @@ class WEIRDO(AlleleFreePredictor):
             from weirdo import load_pretrained_model
         except ImportError as error:
             raise ImportError(
-                "WEIRDO requires its released model API; install mhctools[weirdo]"
+                "WEIRDO requires its released model API; install or upgrade weirdo"
             ) from error
         options = {"model_dir": models_path}
         for name, value in (("model", model), ("score_policy", score_policy),
