@@ -15,6 +15,24 @@ def _panel():
     return load_json_resource("intracellular_cleavage_reference.json")
 
 
+def cleavage_measurement(mid="m1", **kwargs):
+    values = dict(
+        measurement_id=mid,
+        source_measurement_id=mid,
+        source="https://example.org",
+        dataset="d",
+        study="s",
+        assay="a",
+        chemistry="linear_L_free",
+        endpoint="site_cleavage",
+        units="binary",
+        species="Homo sapiens",
+        matrix="buffer",
+    )
+    values.update(kwargs)
+    return AssayMeasurement(**values)
+
+
 def test_source_reference_returns_observations_without_extrapolating():
     thop1 = get_cleavage_model("thop1-observed")
     result = thop1.predict(PeptideInput("GPLGPLGPL", source_start=4))
@@ -183,11 +201,8 @@ def test_reserved_condition_keys_are_rejected_with_a_clear_cause():
 
 
 def test_one_bad_model_name_does_not_abort_the_whole_batch():
-    measurement = AssayMeasurement(
-        measurement_id="m1", source_measurement_id="m1", source="https://example.org",
-        dataset="d", study="s", assay="a", sequence="RPPGFSPFR", chemistry="linear_L_free",
-        endpoint="site_cleavage", units="binary", species="Homo sapiens",
-        matrix="buffer", value=1, enzyme="XPNPEP1", bond=1)
+    measurement = cleavage_measurement(
+        sequence="RPPGFSPFR", value=1, enzyme="XPNPEP1", bond=1)
     predictions = predict_cleavage_measurements(
         [measurement], ["totally-bogus-model-name", "app1-xp"])
     by_model = {p.model: p for p in predictions}
@@ -199,21 +214,15 @@ def test_one_bad_model_name_does_not_abort_the_whole_batch():
 
 def test_reference_reason_distinguishes_unpinned_bond_from_no_match():
     # Dynorphin A 1-9 is degraded (cleavage_reported) but the source pins no bond.
-    unpinned = AssayMeasurement(
-        measurement_id="m2", source_measurement_id="m2", source="https://example.org",
-        dataset="d", study="s", assay="a", sequence="YGGFLRRIR", chemistry="linear_L_free",
-        endpoint="site_cleavage", units="binary", species="Homo sapiens", matrix="buffer",
-        value=1, split="reference", enzyme="NLN", bond=1)
+    unpinned = cleavage_measurement(
+        "m2", sequence="YGGFLRRIR", value=1, split="reference", enzyme="NLN", bond=1)
     prediction = predict_cleavage_measurements([unpinned], ["nln-observed"])[0]
     assert prediction.status == "not_assessed"
     assert "without pinning a bond" in prediction.reason
     assert "topology" not in prediction.reason
     # A genuinely unmatched motif-rule bond still gets the topology reason.
-    motif = AssayMeasurement(
-        measurement_id="m3", source_measurement_id="m3", source="https://example.org",
-        dataset="d", study="s", assay="a", sequence="AAAA", chemistry="linear_L_free",
-        endpoint="site_cleavage", units="binary", species="Homo sapiens", matrix="buffer",
-        value=0, enzyme="XPNPEP1", bond=3)
+    motif = cleavage_measurement(
+        "m3", sequence="AAAA", value=0, enzyme="XPNPEP1", bond=3)
     motif_prediction = predict_cleavage_measurements([motif], ["app1-xp"])[0]
     assert motif_prediction.reason == "Bond outside model topology"
 
@@ -296,11 +305,9 @@ def test_substrate_depletion_abstains_with_the_unmatched_sequence_reason():
     # No curated THOP1 case uses this sequence; the source lookup abstains,
     # and predict_cleavage_measurements must surface that abstention reason
     # rather than inventing "No whole-substrate observation" out of nothing.
-    measurement = AssayMeasurement(
-        measurement_id="m1", source_measurement_id="m1", source="https://example.org",
-        dataset="d", study="s", assay="a", sequence="WWWWWWWWWWWWWWWWWWWW",
-        chemistry="linear_L_free", endpoint="substrate_depletion", units="binary",
-        species="Homo sapiens", matrix="buffer", value=1, split="reference", enzyme="THOP1")
+    measurement = cleavage_measurement(
+        sequence="WWWWWWWWWWWWWWWWWWWW", endpoint="substrate_depletion",
+        value=1, split="reference", enzyme="THOP1")
     prediction = predict_cleavage_measurements([measurement], ["thop1-observed"])[0]
     assert prediction.status == "not_assessed"
     assert "No exact sequence" in prediction.reason
@@ -309,11 +316,8 @@ def test_substrate_depletion_abstains_with_the_unmatched_sequence_reason():
 def test_site_cleavage_reason_distinguishes_no_cleavage_from_unpinned_cleavage():
     # A reference case reporting NO cleavage at all must not be described
     # with language implying cleavage happened without a pinned bond.
-    resistant = AssayMeasurement(
-        measurement_id="m1", source_measurement_id="m1", source="https://example.org",
-        dataset="d", study="s", assay="a", sequence="YGGFLRRIRPKLK", chemistry="linear_L_free",
-        endpoint="site_cleavage", units="binary", species="Homo sapiens", matrix="buffer",
-        value=0, split="reference", enzyme="NLN", bond=1)
+    resistant = cleavage_measurement(
+        sequence="YGGFLRRIRPKLK", value=0, split="reference", enzyme="NLN", bond=1)
     prediction = predict_cleavage_measurements([resistant], ["nln-observed"])[0]
     assert prediction.status == "not_assessed"
     assert prediction.reason == "Source reported no cleavage for this exact sequence"
@@ -323,11 +327,8 @@ def test_site_cleavage_reason_distinguishes_no_cleavage_from_unpinned_cleavage()
 def test_substrate_depletion_without_an_enzyme_label_gets_an_accurate_reason():
     # AssayMeasurement permits enzyme=None outside the site_cleavage endpoint;
     # that must not be reported the same way as a genuine enzyme mismatch.
-    no_enzyme = AssayMeasurement(
-        measurement_id="m1", source_measurement_id="m1", source="https://example.org",
-        dataset="d", study="s", assay="a", sequence="GPLGPL", chemistry="linear_L_free",
-        endpoint="substrate_depletion", units="binary", species="Homo sapiens",
-        matrix="buffer", value=1, split="reference")
+    no_enzyme = cleavage_measurement(
+        sequence="GPLGPL", endpoint="substrate_depletion", value=1, split="reference")
     prediction = predict_cleavage_measurements([no_enzyme], ["thop1-observed"])[0]
     assert prediction.status == "not_assessed"
     assert prediction.reason == "Measurement has no enzyme label to match against a model"

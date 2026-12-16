@@ -245,7 +245,7 @@ def test_repitope_docker_timeout_removes_named_container(tmp_path):
         "#!/bin/sh\n"
         f"printf '%s\\n' \"$*\" >> {shlex.quote(str(log_path))}\n"
         "if [ \"$1\" = \"run\" ]; then\n"
-        "    sleep 30\n"
+        "    exec sleep 30\n"
         "fi\n"
         "exit 0\n"
     )
