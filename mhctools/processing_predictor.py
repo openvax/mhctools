@@ -35,6 +35,7 @@ cleavage profile into a single peptide-level score::
 from collections import defaultdict
 
 from .base_predictor import (
+    DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
     _check_flank_inputs,
     _normalize_sequence_dict,
     _peptide_contexts,
@@ -180,7 +181,7 @@ class ProcessingPredictor:
     Parameters
     ----------
     default_peptide_lengths : list of int, optional
-        Peptide lengths used when scanning proteins. Default ``[9]``.
+        Peptide lengths used when scanning proteins. Default ``[8, 9, 10, 11, 12]``.
 
     scoring : str or callable, optional
         Either a mode name (``"cterm"``, ``"nterm_cterm"``,
@@ -197,7 +198,7 @@ class ProcessingPredictor:
             default_peptide_lengths=None,
             scoring=None):
         if default_peptide_lengths is None:
-            default_peptide_lengths = [9]
+            default_peptide_lengths = list(DEFAULT_CLASS_I_PEPTIDE_LENGTHS)
         if isinstance(default_peptide_lengths, int):
             default_peptide_lengths = [default_peptide_lengths]
         scoring = resolve_scoring(scoring)

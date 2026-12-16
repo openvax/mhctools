@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 
+from .base_predictor import DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 from .netmhc_pan28 import NetMHCpan28
 from .netmhc_pan3 import NetMHCpan3
 from .netmhc_pan4 import NetMHCpan4
@@ -52,7 +53,7 @@ def NetMHCpan(
         alleles=None,
         program_name="netMHCpan",
         process_limit=-1,
-        default_peptide_lengths=(9,),
+        default_peptide_lengths=DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
         extra_flags=(),
         max_peptides_per_file=10 ** 4,
         max_alleles_per_command="auto"):

@@ -26,8 +26,8 @@ def test_default_peptide_lengths_are_not_shared_between_instances():
     first = RandomBindingPredictor()
     second = RandomBindingPredictor()
 
-    first.default_peptide_lengths.append(10)
+    first.default_peptide_lengths.append(13)
 
-    assert first.default_peptide_lengths == [9, 10]
-    assert second.default_peptide_lengths == [9]
-    assert RandomBindingPredictor().default_peptide_lengths == [9]
+    assert first.default_peptide_lengths == [8, 9, 10, 11, 12, 13]
+    assert second.default_peptide_lengths == [8, 9, 10, 11, 12]
+    assert RandomBindingPredictor().default_peptide_lengths == [8, 9, 10, 11, 12]

@@ -40,7 +40,11 @@ from tempfile import mkdtemp
 import pandas as pd
 
 from .allele_normalization import normalize_allele_name
-from .base_predictor import BasePredictor, _check_flank_inputs
+from .base_predictor import (
+    BasePredictor,
+    DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
+    _check_flank_inputs,
+)
 from .cleanup_context import CleanupFiles
 from .mixmhcpred import mixmhcpred_version, resolve_mixmhcpred_path
 from .mixmhcpred_runtime import resolve_runtime, runtime_environment
@@ -74,7 +78,7 @@ class PRIME(BasePredictor):
     def __init__(
             self,
             alleles,
-            default_peptide_lengths=(9,),
+            default_peptide_lengths=DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
             program_name=None,
             mixmhcpred_path=None,
             timeout=300,

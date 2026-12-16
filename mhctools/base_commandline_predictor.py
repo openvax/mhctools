@@ -40,7 +40,7 @@ from .allele_normalization import (
     native_allele_identity,
 )
 
-from .base_predictor import BasePredictor
+from .base_predictor import BasePredictor, DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 from .unsupported_allele import UnsupportedAllele
 from .process_helpers import run_command
 from .cleanup_context import CleanupFiles
@@ -298,7 +298,12 @@ class BaseCommandlinePredictor(BasePredictor):
         self.parse_to_preds_fn = parse_to_preds_fn
 
         if default_peptide_lengths is None:
-            default_peptide_lengths = [9]
+            default_peptide_lengths = [
+                length
+                for length in DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+                if (min_peptide_length is None or length >= min_peptide_length)
+                and (max_peptide_length is None or length <= max_peptide_length)
+            ]
         elif isinstance(default_peptide_lengths, int):
             default_peptide_lengths = [default_peptide_lengths]
 

@@ -39,6 +39,12 @@ from .pred import (
 
 logger = logging.getLogger(__name__)
 
+# Default Class I peptide scan lengths (8-12mers) for predictors that natively
+# support 8-12 residue peptides. Legacy allele-specific binaries (NetMHC 3/4,
+# NetMHCcons, SMM) keep tighter per-tool defaults so unsupported lengths do not
+# break alleles lacking matrices.
+DEFAULT_CLASS_I_PEPTIDE_LENGTHS: tuple[int, ...] = (8, 9, 10, 11, 12)
+
 PeptideContext = namedtuple(
     "PeptideContext",
     ["source_sequence_name", "offset", "peptide", "n_flank", "c_flank"])

@@ -68,7 +68,7 @@ class QuantitativeCleavageMixin:
         kind : str, optional
             Override emitted :class:`~mhctools.Kind`.
         default_peptide_lengths : int or list of int, optional
-            Default lengths for ``predict_proteins()`` (default ``[9]``).
+            Default lengths for ``predict_proteins()`` (default ``[8, 9, 10, 11, 12]``).
 
         Returns
         -------

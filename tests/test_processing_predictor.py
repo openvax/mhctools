@@ -143,7 +143,7 @@ class TestInit:
 
     def test_defaults(self):
         p = StubPredictor({})
-        assert p.default_peptide_lengths == [9]
+        assert p.default_peptide_lengths == [8, 9, 10, 11, 12]
         assert p.scoring is score_nterm_cterm_anti_max_internal
         assert not hasattr(p, "alleles")
 

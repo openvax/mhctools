@@ -16,6 +16,7 @@ from functools import partial
 from typing import Any, Callable
 
 from .base_commandline_predictor import BaseCommandlinePredictor
+from .base_predictor import DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 from .parsing import parse_netmhcpan_to_preds
 from .pred import Kind
 
@@ -61,7 +62,7 @@ class NetMHCpan4Base(BaseCommandlinePredictor):
     def __init__(
             self,
             alleles=None,
-            default_peptide_lengths=(9,),
+            default_peptide_lengths=DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
             program_name=None,
             process_limit=-1,
             mode="binding_affinity",

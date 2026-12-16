@@ -43,11 +43,15 @@ def test_historical_names_use_local_affinity_parser(
     assert anchor.percentile_rank == rank
 
 
-@pytest.mark.parametrize("name", [
-    "netmhcpan-iedb", "netmhccons-iedb", "smm-iedb", "smm-pmbec-iedb",
+@pytest.mark.parametrize("name,expected_defaults", [
+    ("netmhcpan-iedb", [8, 9, 10, 11, 12]),
+    ("netmhccons-iedb", [8, 9, 10, 11]),
+    ("smm-iedb", [8, 9, 10, 11]),
+    ("smm-pmbec-iedb", [8, 9, 10, 11]),
 ])
 @pytest.mark.parametrize("api", ["predict_subsequences", "predict_proteins"])
-def test_legacy_protein_scans_preserve_all_default_lengths(name, api, monkeypatch):
+def test_legacy_protein_scans_preserve_all_default_lengths(
+        name, expected_defaults, api, monkeypatch):
     import sys
     from mhctools import BindingPrediction, BindingPredictionCollection
 
@@ -69,14 +73,14 @@ def test_legacy_protein_scans_preserve_all_default_lengths(name, api, monkeypatc
     if isinstance(predictor, commandline.BaseCommandlinePredictor):
         monkeypatch.setattr(predictor, "_predict_binding_predictions_for_alleles", score)
 
-    protein = "ACDEFGHIKLMN"
+    protein = "ACDEFGHIKLMNP"
     scan = getattr(predictor, api)
     for lengths in (None, [10]):
         results = scan({"protein": protein}, peptide_lengths=lengths)
         predictions = results if api == "predict_subsequences" else [
             p for result in results["protein"] for p in result.preds]
         expected = {(protein[i:i + n], i, "protein")
-                    for n in (lengths if lengths is not None else [8, 9, 10, 11])
+                    for n in (lengths if lengths is not None else expected_defaults)
                     for i in range(len(protein) - n + 1)}
         assert len(predictions) == len(expected)
         assert {(p.peptide, p.offset, p.source_sequence_name) for p in predictions} == expected
