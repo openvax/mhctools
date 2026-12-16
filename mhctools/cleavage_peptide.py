@@ -494,6 +494,14 @@ class CleavagePeptidePredictor(NewModelPredictorMixin):
         else:
             self.kind = Kind.antigen_processing
 
+    @property
+    def prediction_method_name(self) -> str:
+        """Stable predictor identifier derived from the wrapped cleavage model."""
+        model_meta = getattr(self.cleavage_model, "model", None)
+        if model_meta is not None and getattr(model_meta, "name", None):
+            return str(model_meta.name)
+        return self.cleavage_model.__class__.__name__.lower()
+
     def __str__(self) -> str:
         model_name = getattr(
             getattr(self.cleavage_model, "model", None),

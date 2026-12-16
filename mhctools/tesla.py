@@ -519,19 +519,19 @@ class TESLAClassifier(NewModelPredictorMixin):
             raise ValueError(
                 "TESLAClassifier requires affinity_predictor and stability_predictor "
                 "for predict(); use score_features() for precomputed values or "
-                "run inside a Pipeline with upstream affinity and stability steps")
+                "run inside a Panel with upstream affinity and stability steps")
         if isinstance(self.affinity_predictor, str):
             raise ValueError(
-                f"affinity_predictor={self.affinity_predictor!r} is a Pipeline "
-                "step name; run inside a Pipeline or pass a predictor instance directly")
+                f"affinity_predictor={self.affinity_predictor!r} is a Panel "
+                "step name; run inside a Panel or pass a predictor instance directly")
         if isinstance(self.stability_predictor, str):
             raise ValueError(
-                f"stability_predictor={self.stability_predictor!r} is a Pipeline "
-                "step name; run inside a Pipeline or pass a predictor instance directly")
+                f"stability_predictor={self.stability_predictor!r} is a Panel "
+                "step name; run inside a Panel or pass a predictor instance directly")
         if isinstance(self.foreignness_predictor, str):
             raise ValueError(
-                f"foreignness_predictor={self.foreignness_predictor!r} is a Pipeline "
-                "step name; run inside a Pipeline or pass a predictor instance directly")
+                f"foreignness_predictor={self.foreignness_predictor!r} is a Panel "
+                "step name; run inside a Panel or pass a predictor instance directly")
 
         aff_map = extract_allele_values(
             self.affinity_predictor, muts + refs, "affinity")

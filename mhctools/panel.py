@@ -10,14 +10,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Kind-aware composable predictor :class:`Pipeline`.
+"""Kind-aware composable predictor :class:`Panel`.
 
 Combines independent and dependent ``mhctools`` predictors into one reusable
-object supporting:
+assay panel supporting:
 
-* Plain lists ``Pipeline([MHCflurry(...), Pepsickle(), TESLAClassifier()])``
-* Named ``(name, step)`` pairs ``Pipeline([("ba", MHCflurry(...)), ("tesla", TESLAClassifier())])``
-* Ordered dicts ``Pipeline({"ba": MHCflurry(...), "tesla": TESLAClassifier()})``
+* Plain lists ``Panel([MHCflurry(...), Pepsickle(), TESLAClassifier()])``
+* Named ``(name, step)`` pairs ``Panel([("ba", MHCflurry(...)), ("tesla", TESLAClassifier())])``
+* Ordered dicts ``Panel({"ba": MHCflurry(...), "tesla": TESLAClassifier()})``
 
 Upstream predictions are cached and automatically wired by :class:`Kind` into
 downstream composite predictors (such as :class:`~mhctools.TESLAClassifier` and
@@ -93,8 +93,8 @@ def _merge_mhc_dependence(first: str, second: str) -> str:
     )
 
 
-class _CachedPredictor:
-    """In-memory view over an already-executed upstream Pipeline step."""
+class CachedPredictor:
+    """In-memory view over an already-executed upstream Panel step."""
 
     def __init__(self, source_predictor: Any, results_by_peptide: dict[str, PeptideResult]):
         self._source = source_predictor
@@ -128,15 +128,15 @@ class _CachedPredictor:
 
 
 def _validate_step(step: Any) -> None:
-    if isinstance(step, Pipeline):
+    if isinstance(step, Panel):
         return
     if not callable(getattr(step, "predict", None)):
         raise TypeError(
-            f"Pipeline step {step!r} does not implement predict()")
+            f"Panel step {step!r} does not implement predict()")
     if not callable(getattr(step, "kind_support", None)):
         name = step.__name__ if inspect.isclass(step) else step.__class__.__name__
         raise TypeError(
-            f"Pipeline step {name} does not implement kind_support(). "
+            f"Panel step {name} does not implement kind_support(). "
             f"If it is a per-bond cleavage model, call "
             f".as_peptide_predictor(scoring=...) first."
         )
@@ -155,13 +155,13 @@ def _validate_step(step: Any) -> None:
         name = step.__name__ if inspect.isclass(step) else step.__class__.__name__
         raise TypeError(
             f"{name}.predict(tcrs) scores TCRs against one fixed pMHC target "
-            f"rather than peptides and cannot be used inside a Pipeline."
+            f"rather than peptides and cannot be used inside a Panel."
         )
 
 
 def _default_step_name(step: Any) -> str:
-    if isinstance(step, Pipeline):
-        return "pipeline"
+    if isinstance(step, Panel):
+        return "panel"
     if inspect.isclass(step):
         return _sanitize_column_prefix(step.__name__)
     return _predictor_column_prefix(step)
@@ -173,7 +173,7 @@ def _normalize_steps(steps) -> tuple[tuple[tuple[str, Any], ...], frozenset[str]
         for name, step in steps.items():
             if not isinstance(name, str) or not name.strip():
                 raise ValueError(
-                    f"Pipeline step names must be non-empty strings, got {name!r}")
+                    f"Panel step names must be non-empty strings, got {name!r}")
             raw_entries.append((name.strip(), step))
     elif isinstance(steps, Iterable) and not isinstance(steps, (str, bytes)):
         for item in steps:
@@ -181,18 +181,18 @@ def _normalize_steps(steps) -> tuple[tuple[tuple[str, Any], ...], frozenset[str]
                     and isinstance(item[0], str)):
                 name, step = item
                 if not name.strip():
-                    raise ValueError("Pipeline step names must be non-empty strings")
+                    raise ValueError("Panel step names must be non-empty strings")
                 raw_entries.append((name.strip(), step))
             else:
                 raw_entries.append((None, item))
     else:
         raise TypeError(
-            "Pipeline expects a sequence of steps, (name, step) pairs, or a "
+            "Panel expects a sequence of steps, (name, step) pairs, or a "
             f"dict mapping name -> step; got {type(steps).__name__}"
         )
 
     if not raw_entries:
-        raise ValueError("Pipeline requires at least one step")
+        raise ValueError("Panel requires at least one step")
 
     seen_explicit: set[str] = set()
     used_names: set[str] = set()
@@ -203,7 +203,7 @@ def _normalize_steps(steps) -> tuple[tuple[tuple[str, Any], ...], frozenset[str]
         _validate_step(step)
         if explicit_name is not None:
             if explicit_name in seen_explicit or explicit_name in used_names:
-                raise ValueError(f"Duplicate Pipeline step name {explicit_name!r}")
+                raise ValueError(f"Duplicate Panel step name {explicit_name!r}")
             seen_explicit.add(explicit_name)
             used_names.add(explicit_name)
             explicit_names.add(explicit_name)
@@ -247,7 +247,7 @@ def _step_kind_support(step: Any) -> dict[str, dict[str, str]]:
 
 
 def _predict_signature_info(step: Any) -> tuple[set[str], bool]:
-    if isinstance(step, Pipeline):
+    if isinstance(step, Panel):
         accepted: set[str] = {"n_flanks", "c_flanks"}
         accepts_var_kw = False
         for _, sub in step.steps:
@@ -270,11 +270,12 @@ def _predict_signature_info(step: Any) -> tuple[set[str], bool]:
     return accepted_names, accepts_var_kw
 
 
-def _is_composite_step(step: Any) -> bool:
+def is_composite_step(step: Any) -> bool:
+    """Return True if ``step`` consumes upstream ``Kind`` predictions."""
     return isinstance(step, (TESLAClassifier, NeoantigenFitness))
 
 
-def _resolve_upstream_dependency(
+def resolve_upstream_dependency(
         step_name: str,
         step: Any,
         attr_name: str,
@@ -292,22 +293,22 @@ def _resolve_upstream_dependency(
                 kinds = {canonical_kind(k) for k in prior_pred.kind_support()}
                 if required_kind not in kinds:
                     raise ValueError(
-                        f"Pipeline step {step_name!r} requested "
+                        f"Panel step {step_name!r} requested "
                         f"{attr_name}={target_spec!r}, but step {prior_name!r} "
                         f"emits {sorted(kinds)} rather than {required_kind!r}"
                     )
-                return _CachedPredictor(prior_pred, prior_cache)
+                return CachedPredictor(prior_pred, prior_cache)
         raise ValueError(
-            f"Pipeline step {step_name!r} references {attr_name}={target_spec!r}, "
-            f"which is not an earlier step in the Pipeline"
+            f"Panel step {step_name!r} references {attr_name}={target_spec!r}, "
+            f"which is not an earlier step in the Panel"
         )
 
     if target_spec is not None:
         # Reuse cached outputs if the user wired the exact same predictor
-        # instance that already ran as an earlier step in this Pipeline.
+        # instance that already ran as an earlier step in this Panel.
         for _, prior_pred, prior_cache in prior_runs:
             if prior_pred is target_spec:
-                return _CachedPredictor(prior_pred, prior_cache)
+                return CachedPredictor(prior_pred, prior_cache)
         return target_spec
 
     # Auto-resolve from prior steps by Kind (scientifically scoped for R(s))
@@ -323,11 +324,11 @@ def _resolve_upstream_dependency(
 
     if len(matches) == 1:
         _, prior_pred, prior_cache = matches[0]
-        return _CachedPredictor(prior_pred, prior_cache)
+        return CachedPredictor(prior_pred, prior_cache)
     if len(matches) > 1:
         names = [m[0] for m in matches]
         raise ValueError(
-            f"Pipeline step {step_name!r} ({step.__class__.__name__}) found "
+            f"Panel step {step_name!r} ({step.__class__.__name__}) found "
             f"multiple upstream {required_kind} providers: {names}. "
             f"Disambiguate with {step.__class__.__name__}({attr_name}={names[0]!r})."
         )
@@ -336,29 +337,29 @@ def _resolve_upstream_dependency(
             "IEDBForeignness" if require_iedb_foreignness else required_kind
         )
         raise ValueError(
-            f"Pipeline step {step_name!r} ({step.__class__.__name__}) requires "
-            f"an upstream {expected} step in the Pipeline (or explicit "
+            f"Panel step {step_name!r} ({step.__class__.__name__}) requires "
+            f"an upstream {expected} step in the Panel (or explicit "
             f"{attr_name}=...)"
         )
     return None
 
 
-def _bind_composite_step(
+def bind_composite_step(
         step_name: str,
         step: Any,
         prior_runs: list[tuple[str, Any, dict[str, PeptideResult]]],
 ) -> Any:
     """Return a bound copy of a composite step backed by cached upstream results."""
     if isinstance(step, TESLAClassifier):
-        aff = _resolve_upstream_dependency(
+        aff = resolve_upstream_dependency(
             step_name, step, "affinity_predictor", step.affinity_predictor,
             Kind.pMHC_affinity, prior_runs, required=True,
         )
-        stab = _resolve_upstream_dependency(
+        stab = resolve_upstream_dependency(
             step_name, step, "stability_predictor", step.stability_predictor,
             Kind.pMHC_stability, prior_runs, required=True,
         )
-        foreign = _resolve_upstream_dependency(
+        foreign = resolve_upstream_dependency(
             step_name, step, "foreignness_predictor", step.foreignness_predictor,
             Kind.foreignness, prior_runs,
             require_iedb_foreignness=True, required=False,
@@ -379,11 +380,11 @@ def _bind_composite_step(
             foreignness_threshold=step.foreignness_threshold,
         )
     if isinstance(step, NeoantigenFitness):
-        aff = _resolve_upstream_dependency(
+        aff = resolve_upstream_dependency(
             step_name, step, "affinity_predictor", step.affinity_predictor,
             Kind.pMHC_affinity, prior_runs, required=True,
         )
-        foreign = _resolve_upstream_dependency(
+        foreign = resolve_upstream_dependency(
             step_name, step, "foreignness_predictor", step.foreignness_predictor,
             Kind.foreignness, prior_runs,
             require_iedb_foreignness=True, required=True,
@@ -396,7 +397,7 @@ def _bind_composite_step(
     return step
 
 
-def _affinity_steps_needing_refs(
+def affinity_steps_needing_refs(
         named_steps: list[tuple[str, Any]],
 ) -> set[str]:
     """Identify upstream affinity step names whose cached outputs will be queried
@@ -404,7 +405,7 @@ def _affinity_steps_needing_refs(
     needing: set[str] = set()
     seen_aff_steps: list[tuple[str, Any]] = []
     for name, step in named_steps:
-        if _is_composite_step(step):
+        if is_composite_step(step):
             spec = step.affinity_predictor
             if isinstance(spec, str):
                 needing.add(spec)
@@ -421,8 +422,8 @@ def _affinity_steps_needing_refs(
     return needing
 
 
-class Pipeline(NewModelPredictorMixin):
-    """Kind-aware composable predictor pipeline.
+class Panel(NewModelPredictorMixin):
+    """Kind-aware composable assay panel of ``mhctools`` predictors.
 
     Accepts a sequence of predictors, a sequence of ``(name, predictor)``
     pairs, or an ordered dict ``{name: predictor}``. Runs leaf predictors once
@@ -432,19 +433,19 @@ class Pipeline(NewModelPredictorMixin):
 
     Examples
     --------
-    >>> pipe = Pipeline({
+    >>> panel = Panel({
     ...     "mhc": MHCflurry(alleles=["HLA-A*02:01"]),
     ...     "stab": NetMHCstabpan(alleles=["HLA-A*02:01"]),
     ...     "iedb": IEDBForeignness(reference_peptides=["GILGFVFTL"]),
     ...     "tesla": TESLAClassifier(),
     ...     "fitness": NeoantigenFitness(),
     ... })
-    >>> results = pipe.predict(
+    >>> results = panel.predict(
     ...     ["ATRYNYTSEK"],
     ...     reference_peptides=["ATRYNYTSEV"],
     ...     abundances=[50.0],
     ... )
-    >>> df = pipe.annotate(candidates_df, allele_column="allele")
+    >>> df = panel.annotate(candidates_df, allele_column="allele")
 
     Parameters
     ----------
@@ -488,16 +489,16 @@ class Pipeline(NewModelPredictorMixin):
             mapping = dict(self.steps)
             if key not in mapping:
                 raise KeyError(
-                    f"Unknown Pipeline step {key!r}; steps are {list(mapping)}")
+                    f"Unknown Panel step {key!r}; steps are {list(mapping)}")
             return mapping[key]
-        raise TypeError(f"Pipeline index must be int or str, got {type(key).__name__}")
+        raise TypeError(f"Panel index must be int or str, got {type(key).__name__}")
 
     def __str__(self) -> str:
         parts = [
             f"{name}={step.__name__ if inspect.isclass(step) else step.__class__.__name__}"
             for name, step in self.steps
         ]
-        return f"Pipeline({', '.join(parts)})"
+        return f"Panel({', '.join(parts)})"
 
     def kind_support(self) -> dict[str, dict[str, str]]:
         """Merged prediction-kind metadata across all steps."""
@@ -556,10 +557,10 @@ class Pipeline(NewModelPredictorMixin):
                     resolved.append((name, step()))
                 except TypeError as exc:
                     raise TypeError(
-                        f"Pipeline step {name!r} is an uninstantiated class "
+                        f"Panel step {name!r} is an uninstantiated class "
                         f"{step.__name__} requiring constructor arguments (e.g. "
                         f"alleles=...); pass an initialized instance for "
-                        f"predict(), or use pipe.annotate(df, allele_column=...)."
+                        f"predict(), or use panel.annotate(df, allele_column=...)."
                     ) from exc
             else:
                 resolved.append((name, step))
@@ -642,7 +643,7 @@ class Pipeline(NewModelPredictorMixin):
             ref_peptides = [str(p).strip().upper() for p in ref_list]
 
         affinity_steps_for_refs = (
-            _affinity_steps_needing_refs(resolved_steps)
+            affinity_steps_needing_refs(resolved_steps)
             if ref_peptides else set()
         )
 
@@ -650,8 +651,8 @@ class Pipeline(NewModelPredictorMixin):
         step_outputs: list[list[PeptideResult]] = []
 
         for name, step in resolved_steps:
-            if _is_composite_step(step):
-                bound = _bind_composite_step(name, step, prior_runs)
+            if is_composite_step(step):
+                bound = bind_composite_step(name, step, prior_runs)
                 results = self._invoke_step(
                     bound,
                     materialized_peptides,
@@ -718,10 +719,10 @@ class Pipeline(NewModelPredictorMixin):
             variant_position_column: str | None = None,
             abundance_column: str | None = None,
             tcr_column: str | None = None) -> pd.DataFrame:
-        """Run the pipeline over a DataFrame and append one column per output.
+        """Run the panel over a DataFrame and append one column per output.
 
         Combines :func:`~mhctools.annotate_table`'s column routing with
-        ``Pipeline``'s upstream -> downstream ``Kind`` caching so composite
+        ``Panel``'s upstream -> downstream ``Kind`` caching so composite
         steps (such as :class:`TESLAClassifier` and :class:`NeoantigenFitness`)
         reuse base-predictor outputs without running them twice.
 
@@ -758,11 +759,11 @@ class Pipeline(NewModelPredictorMixin):
         Returns
         -------
         pandas.DataFrame
-            Copy of ``table`` with pipeline output columns appended.
+            Copy of ``table`` with panel output columns appended.
         """
         if not isinstance(table, pd.DataFrame):
             raise TypeError(
-                f"Pipeline.annotate expects a pandas DataFrame, got "
+                f"Panel.annotate expects a pandas DataFrame, got "
                 f"{type(table).__name__}")
 
         df = table.copy()
@@ -789,10 +790,10 @@ class Pipeline(NewModelPredictorMixin):
         step_specs: list[tuple[str, Any, list[Any]]] = []
         planned_columns: set[str] = set()
         for name, step in self.steps:
-            if isinstance(step, Pipeline):
+            if isinstance(step, Panel):
                 raise TypeError(
-                    "Nested Pipeline inside Pipeline.annotate() is not supported "
-                    "directly; flatten steps into one Pipeline.")
+                    "Nested Panel inside Panel.annotate() is not supported "
+                    "directly; flatten steps into one Panel.")
             specs = specs_for_predictor(
                 step,
                 prefix=name,
@@ -863,14 +864,14 @@ class Pipeline(NewModelPredictorMixin):
             if p is not None
         ]
         affinity_steps_for_refs = (
-            _affinity_steps_needing_refs([(n, p) for n, p, _ in built_steps])
+            affinity_steps_needing_refs([(n, p) for n, p, _ in built_steps])
             if ref_list else set()
         )
 
         prior_runs: list[tuple[str, Any, dict[str, PeptideResult]]] = []
         for name, predictor, specs in built_steps:
-            if _is_composite_step(predictor):
-                bound = _bind_composite_step(name, predictor, prior_runs)
+            if is_composite_step(predictor):
+                bound = bind_composite_step(name, predictor, prior_runs)
                 row_keys, results_by_key = _run_predictor_for_rows(
                     bound, row_contexts)
                 cache = {
@@ -975,7 +976,7 @@ class Pipeline(NewModelPredictorMixin):
         per_step_by_key: list[dict[tuple[str, int, str], PeptideResult]] = []
 
         for _, step in resolved_steps:
-            if isinstance(step, (ProcessingPredictor, CleavagePeptidePredictor, Pipeline)):
+            if isinstance(step, (ProcessingPredictor, CleavagePeptidePredictor, Panel)):
                 raw_by_seq = step.predict_proteins(
                     sequence_dict,
                     peptide_lengths=lengths,
