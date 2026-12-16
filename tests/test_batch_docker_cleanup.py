@@ -237,7 +237,7 @@ def test_launcher_subprocess_times_out_stalled_docker_create(tmp_path):
         "#!/bin/sh\n"
         f"printf '%s\\n' \"$1\" >> '{commands}'\n"
         "if [ \"$1\" = create ]; then\n"
-        "    sleep 5\n"
+        "    exec sleep 30\n"
         "fi\n"
         "exit 0\n"
     )
@@ -248,12 +248,12 @@ def test_launcher_subprocess_times_out_stalled_docker_create(tmp_path):
         env=dict(
             os.environ,
             NETMHC_BUNDLE_HOME=str(bundle),
-            MHCTOOLS_DOCKER_STARTUP_TIMEOUT="0.5",
+            MHCTOOLS_DOCKER_STARTUP_TIMEOUT="2.0",
             PATH=str(fake_bin) + os.pathsep + os.environ.get("PATH", os.defpath),
         ),
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=15,
     )
     assert completed.returncode == 124
     assert commands.read_text().splitlines() == ["create", "rm"]

@@ -170,7 +170,7 @@ def test_mafft_diagnostic_shim_reports_interrupted_run_distinct_from_not_invoked
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     fake_mafft = fake_bin / "mafft"
-    fake_mafft.write_text("#!/bin/sh\necho 'mafft started' >&2\nsleep 30\n")
+    fake_mafft.write_text("#!/bin/sh\necho 'mafft started' >&2\nexec sleep 30\n")
     fake_mafft.chmod(0o755)
     base_env = dict(os.environ, PATH=str(fake_bin) + os.pathsep + os.environ.get("PATH", os.defpath))
 

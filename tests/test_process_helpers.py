@@ -372,8 +372,12 @@ def test_legacy_keras_runtime_interpreter_is_a_directory():
 
 
 def test_legacy_keras_runtime_timeout():
-    # sys.executable is a real interpreter, so only the timeout can end this.
-    assert not legacy_keras_runtime_available(sys.executable, timeout=0.001)
+    with patch(
+        "mhctools.process_helpers.subprocess.run",
+        side_effect=TimeoutExpired(["python", "-c", "..."], timeout=7),
+    ) as run:
+        assert not legacy_keras_runtime_available("python", timeout=7)
+    assert run.call_args.kwargs["timeout"] == 7
 
 
 def test_legacy_keras_runtime_reports_probe_exit_status():
