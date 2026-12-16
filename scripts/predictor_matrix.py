@@ -332,9 +332,10 @@ ROWS = [
 ]
 
 # Names that are not predictors even though they are exported and have
-# `predict`/`kind_support` (shared base classes and adapters).
+# `predict`/`kind_support` (shared base classes, adapters, and pipelines).
 NOT_PREDICTORS = {
     "CleavagePeptidePredictor",
+    "Pipeline",
     "ProcessingPredictor",
     "ProteasomePredictor",
 }

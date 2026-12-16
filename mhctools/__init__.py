@@ -241,6 +241,9 @@ if TYPE_CHECKING:
         NATIVE_CLEAVAGE_SCORING_MODES as NATIVE_CLEAVAGE_SCORING_MODES,
         aggregate_bond_cleavage as aggregate_bond_cleavage,
     )
+    from .pipeline import (
+        Pipeline as Pipeline,
+    )
     from .cleavage_batch import (
         cleavage_overlays as cleavage_overlays,
         load_cleavage_batch as load_cleavage_batch,
@@ -570,6 +573,7 @@ _LAZY_IMPORTS = {
     "CleavagePeptidePredictor": (".cleavage_peptide", "CleavagePeptidePredictor"),
     "NATIVE_CLEAVAGE_SCORING_MODES": (".cleavage_peptide", "NATIVE_CLEAVAGE_SCORING_MODES"),
     "aggregate_bond_cleavage": (".cleavage_peptide", "aggregate_bond_cleavage"),
+    "Pipeline": (".pipeline", "Pipeline"),
     "cleavage_overlays": (".cleavage_batch", "cleavage_overlays"),
     "load_cleavage_batch": (".cleavage_batch", "load_cleavage_batch"),
     "normalize_cleavage_input": (".cleavage_batch", "normalize_cleavage_input"),
@@ -691,7 +695,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.25.0"
+__version__ = "4.26.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

@@ -374,7 +374,7 @@ class NeoantigenFitness(NewModelPredictorMixin):
     def __init__(
             self,
             affinity_predictor=None,
-            foreignness_predictor: IEDBForeignness | None = None,
+            foreignness_predictor: IEDBForeignness | str | None = None,
             *,
             correction_factor: float = LUKSZA_DEFAULT_CORRECTION_FACTOR):
         self.affinity_predictor = affinity_predictor
@@ -385,9 +385,8 @@ class NeoantigenFitness(NewModelPredictorMixin):
     @property
     def predictor_version(self) -> str:
         """Parameter- and reference-versioned identifier."""
-        ref_tag = ""
-        if self.foreignness_predictor is not None:
-            ref_tag = f":ref={self.foreignness_predictor.reference_sha256[:12]}"
+        ref_sha = getattr(self.foreignness_predictor, "reference_sha256", None)
+        ref_tag = f":ref={ref_sha[:12]}" if ref_sha else ""
         return f"luksza2017-fitness:corr={self.correction_factor:g}{ref_tag}"
 
     def __str__(self) -> str:
@@ -539,7 +538,16 @@ class NeoantigenFitness(NewModelPredictorMixin):
         if self.foreignness_predictor is None:
             raise ValueError(
                 "NeoantigenFitness requires foreignness_predictor for end-to-end "
-                "scoring; use score_from_features() for precomputed values")
+                "scoring; use score_from_features() for precomputed values or "
+                "run inside a Pipeline with an upstream IEDBForeignness step")
+        if isinstance(self.affinity_predictor, str):
+            raise ValueError(
+                f"affinity_predictor={self.affinity_predictor!r} is a Pipeline "
+                "step name; run inside a Pipeline or pass a predictor instance directly")
+        if isinstance(self.foreignness_predictor, str):
+            raise ValueError(
+                f"foreignness_predictor={self.foreignness_predictor!r} is a Pipeline "
+                "step name; run inside a Pipeline or pass a predictor instance directly")
 
         aff_map = self._predict_affinities_by_allele(muts + refs)
         foreignness_results = self.foreignness_predictor.predict(muts)
