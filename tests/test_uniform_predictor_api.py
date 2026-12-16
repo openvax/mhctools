@@ -2,13 +2,14 @@
 
 import math
 
+import pandas as pd
 import pytest
 
 from mhctools import (
+    AnnotationSpec,
     BondAssayDomain,
     BondCleavageObservation,
     Calis,
-    CavacoHalfLife,
     CleavagePeptidePredictor,
     DPP4qPISA,
     IEDBForeignness,
@@ -19,17 +20,18 @@ from mhctools import (
     PeptideResult,
     PhageScout,
     Prediction,
-    PredictorPanel,
     ProteasomePredictor,
     RandomBindingPredictor,
     SCORING_MODES,
     TESLAClassifier,
     aggregate_bond_cleavage,
+    annotate_table,
     fit_bond_cleavage_calibration,
     luksza_amplitude,
     merge_peptide_results,
     score_internal_survival,
     score_nterm_cterm_product_anti_max_internal,
+    specs_for_predictor,
 )
 from mhctools.peptidases import get_cleavage_model
 from mhctools.pred import COLUMNS
@@ -454,132 +456,146 @@ def test_cleavage_peptide_predictor_calibrated_probabilities_and_protein_scan():
 
 
 # ---------------------------------------------------------------------------
-# PredictorPanel & PeptideResult.merge
+# QuantitativeCleavageMixin.as_peptide_predictor, annotate_table, merge helpers
 # ---------------------------------------------------------------------------
 
 
-def test_predictor_panel_combines_heterogeneous_predictors_and_proteins():
-    binding = RandomBindingPredictor(alleles=["HLA-A*02:01"])
-    calis = Calis()
-    cavaco = CavacoHalfLife()
-    iedb = IEDBForeignness(reference_peptides=["GILGFVFTL", "SIINFEKL"])
-    cat_s = CleavagePeptidePredictor(
-        ITCellCleavage("S"), scoring="cterm_minus_max_internal")
-    proteasome = _StubProteasome(
-        {"L": 0.85, "A": 0.1, "G": 0.2}, scoring="cterm_max_internal")
-
-    panel = PredictorPanel([binding, calis, cavaco, iedb, cat_s, proteasome])
-    assert len(panel) == 6
-    support = panel.kind_support()
-    assert set(support) == {
-        Kind.pMHC_affinity,
-        Kind.immunogenicity,
-        Kind.peptide_half_life,
-        Kind.foreignness,
-        Kind.endolysosomal_cleavage,
-        Kind.proteasome_cleavage,
+def test_cleavage_models_expose_as_peptide_predictor_shortcut():
+    itcell = ITCellCleavage("S")
+    cat_s = itcell.as_peptide_predictor(scoring="cterm_minus_max_internal")
+    assert isinstance(cat_s, CleavagePeptidePredictor)
+    assert cat_s.kind_support() == {
+        Kind.endolysosomal_cleavage: {"mhc_dependence": "none", "mhc_class": "none"},
     }
-    assert panel.predictors_for_kind(Kind.immunogenicity) == (calis,)
-    assert panel.predictors_for_kind(Kind.endolysosomal_cleavage) == (cat_s,)
-
-    # Iterator input works without exhaustion across members
-    results = panel.predict(
-        (p for p in ["SIINFEKL", "GILGFVFTL"]),
-        n_flanks=["AAA", "GGG"],
-        c_flanks=["TTT", "CCC"],
+    direct = CleavagePeptidePredictor(itcell, scoring="cterm_minus_max_internal")
+    assert (
+        cat_s.predict(["SIINFEKL"], n_flanks=["AAA"], c_flanks=["GGG"])[0].endolysosomal_cleavage.score
+        == pytest.approx(
+            direct.predict(["SIINFEKL"], n_flanks=["AAA"], c_flanks=["GGG"])[0].endolysosomal_cleavage.score
+        )
     )
-    assert len(results) == 2
-    r0 = results[0]
-    assert r0.peptide == "SIINFEKL"
-    assert r0.affinity is not None and r0.affinity.allele == "HLA-A*02:01"
-    assert r0.immunogenicity is not None
-    assert r0.peptide_half_life is not None
-    assert r0.foreignness is not None
-    assert r0.endolysosomal_cleavage is not None
-    assert r0.cleavage is not None
 
-    # predict_dataframe produces one tidy 17-column DataFrame
-    df = panel.predict_dataframe(
-        ["SIINFEKL"], n_flanks=["AAA"], c_flanks=["TTT"], sample_name="s1")
-    assert list(df.columns) == list(COLUMNS)
-    assert set(df["kind"]) == set(support)
-    assert (df["sample_name"] == "s1").all()
+    ps = PhageScout().as_peptide_predictor(scoring="max_internal")
+    assert ps.predict(["SIINFEKL"])[0].processing is not None
 
-    # predict_proteins works across BOTH protein-scanning AND peptide-only predictors
-    by_protein = panel.predict_proteins(
-        {"ova": "AAASIINFEKLGGG"}, peptide_lengths=[8], flank_length=3)
-    assert "ova" in by_protein
-    assert len(by_protein["ova"]) == 14 - 8 + 1
-    win = [r for r in by_protein["ova"] if r.peptide == "SIINFEKL"][0]
-    assert win.offset == 3
-    assert win.source_sequence_name == "ova"
-    assert win.affinity is not None
-    assert win.immunogenicity is not None
-    assert win.endolysosomal_cleavage is not None
-    assert win.cleavage is not None
-    assert win.peptide_half_life is not None
-    assert win.foreignness is not None
+    dpp4 = DPP4qPISA().as_peptide_predictor(scoring="max_internal")
+    assert dpp4.predict(["APSIINFEKL"])[0].processing is not None
 
 
-def test_predictor_panel_forwards_extra_inputs_and_supports_nesting():
+def test_annotate_table_accepts_bare_predictors_classes_strings_and_routes_context():
+    # Two rows share peptide="SIINFEKL" with DIFFERENT flanks to verify flank-aware
+    # predictors receive distinct per-row flanks while peptide-only predictors deduplicate.
+    calis_calls = []
+
+    class _CountingCalis(Calis):
+        def predict(self, peptides):
+            calis_calls.append(list(peptides))
+            return super().predict(peptides)
+
+    df = pd.DataFrame({
+        "peptide": ["SIINFEKL", "SIINFEKL", "GILGFVFTL"],
+        "allele": ["HLA-A*02:01", "HLA-A*02:01", "HLA-B*07:02"],
+        "n_flank": ["AAA", "WWW", "GGG"],
+        "c_flank": ["TTT", "KKK", "CCC"],
+    })
+    cat_s = ITCellCleavage("S").as_peptide_predictor(scoring="cterm_minus_max_internal")
+    proteasome = _StubProteasome(
+        {"L": 0.85, "A": 0.1, "W": 0.7, "K": 0.9, "G": 0.2},
+        scoring="nterm_cterm_product_max_internal",
+    )
+
+    scored = annotate_table(
+        df,
+        [
+            RandomBindingPredictor,                             # bare class -> built with union_alleles
+            _CountingCalis(),                                   # bare instance
+            "cavaco",                                           # CLI spec string
+            cat_s,                                              # .as_peptide_predictor() instance
+            AnnotationSpec(proteasome, "prot_score", field="proteasome_cleavage"),
+        ],
+        allele_column="allele",
+    )
+
+    # Calis only ran on the 2 unique peptides (not 3), ignoring flanks
+    assert calis_calls == [["SIINFEKL", "GILGFVFTL"]]
+    assert "random_affinity" in scored.columns
+    assert "random_affinity_best_allele" in scored.columns
+    assert "countingcalis_immunogenicity" in scored.columns
+    assert "cavaco_peptide_half_life" in scored.columns
+    assert "itcell_cats_240_endolysosomal_cleavage" in scored.columns
+    assert "prot_score" in scored.columns
+
+    # Rows 0 and 1 have the same peptide but different flanks -> distinct cleavage scores!
+    assert (
+        scored.loc[0, "itcell_cats_240_endolysosomal_cleavage"]
+        != scored.loc[1, "itcell_cats_240_endolysosomal_cleavage"]
+    )
+    assert scored.loc[0, "prot_score"] != scored.loc[1, "prot_score"]
+    # Peptide-only Calis gives identical scores for rows 0 and 1
+    assert (
+        scored.loc[0, "countingcalis_immunogenicity"]
+        == scored.loc[1, "countingcalis_immunogenicity"]
+    )
+
+
+def test_annotate_table_routes_reference_peptides_and_abundances_and_handles_missing():
     aff = _MultiAlleleStubPredictor(
         {
             ("MVMAYDHYV", "HLA-A*02:01"): 15.0,
             ("MVMAYDRYV", "HLA-A*02:01"): 900.0,
+            ("GILGFVFTL", "HLA-A*02:01"): 12.0,
         },
         Kind.pMHC_affinity,
     )
     stab = _MultiAlleleStubPredictor(
-        {("MVMAYDHYV", "HLA-A*02:01"): 4.0}, Kind.pMHC_stability)
-    iedb = IEDBForeignness(reference_peptides=["GILGFVFTL"])
-    inner = PredictorPanel([Calis(), NeoAgGBM()])
-    outer = PredictorPanel([
-        aff,
-        inner,
-        NeoantigenFitness(affinity_predictor=aff, foreignness_predictor=iedb),
-        TESLAClassifier(
-            affinity_predictor=aff,
-            stability_predictor=stab,
-            foreignness_predictor=iedb,
-        ),
-    ])
-
-    results = outer.predict(
-        ["MVMAYDHYV"],
-        reference_peptides=["MVMAYDRYV"],
-        abundances=[60.0],
+        {
+            ("MVMAYDHYV", "HLA-A*02:01"): 4.0,
+            ("GILGFVFTL", "HLA-A*02:01"): 6.0,
+        },
+        Kind.pMHC_stability,
     )
-    assert len(results) == 1
-    imm_by_name = {
-        p.predictor_name: p
-        for p in results[0].filter(kind=Kind.immunogenicity)
-    }
-    assert set(imm_by_name) == {"calis", "neoag_gbm", "neoantigen_fitness", "tesla"}
-    assert imm_by_name["tesla"].score == 1.0
-    assert imm_by_name["tesla"].allele == "HLA-A*02:01"
-    assert imm_by_name["neoantigen_fitness"].allele == "HLA-A*02:01"
+    iedb = IEDBForeignness(reference_peptides=["GILGFVFTL"])
+    tesla = TESLAClassifier(
+        affinity_predictor=aff,
+        stability_predictor=stab,
+        foreignness_predictor=iedb,
+    )
+    fitness = NeoantigenFitness(
+        affinity_predictor=aff,
+        foreignness_predictor=iedb,
+    )
 
-    # Unknown extra keyword rejected early and loudly
-    with pytest.raises(TypeError, match="not_a_real_kwarg"):
-        outer.predict(
-            ["MVMAYDHYV"],
-            reference_peptides=["MVMAYDRYV"],
-            abundances=[60.0],
-            not_a_real_kwarg=123,
-        )
+    # Row 0 has full SNV context; row 1 has missing reference_peptide/abundance
+    df = pd.DataFrame({
+        "peptide": ["MVMAYDHYV", "GILGFVFTL"],
+        "reference_peptide": ["MVMAYDRYV", None],
+        "abundance": [60.0, float("nan")],
+    })
+    # Works cleanly even with allele_column=None when predictors carry fixed alleles!
+    scored = annotate_table(
+        df,
+        [Calis(), NeoAgGBM(), fitness, tesla],
+    )
+    assert scored.loc[0, "tesla_immunogenicity"] == 1.0
+    assert scored.loc[0, "neoantigen_fitness_immunogenicity"] > 0.0
+    assert not math.isnan(scored.loc[0, "neoag_gbm_immunogenicity"])
+    # Row 1 still gets Calis, while paired/abundance models cleanly yield NaN
+    assert not math.isnan(scored.loc[1, "calis_immunogenicity"])
+    assert math.isnan(scored.loc[1, "neoag_gbm_immunogenicity"])
+    assert math.isnan(scored.loc[1, "neoantigen_fitness_immunogenicity"])
+    assert math.isnan(scored.loc[1, "tesla_immunogenicity"])
 
 
-def test_predictor_panel_validation_and_merge_helpers():
-    with pytest.raises(ValueError, match="at least one predictor"):
-        PredictorPanel([])
-
+def test_specs_for_predictor_validation_and_merge_helpers():
     # Unwrapped per-bond cleavage model gives an actionable error
-    with pytest.raises(TypeError, match="CleavagePeptidePredictor"):
-        PredictorPanel([PhageScout()])
+    with pytest.raises(TypeError, match="as_peptide_predictor"):
+        specs_for_predictor(PhageScout())
+    with pytest.raises(TypeError, match="as_peptide_predictor"):
+        specs_for_predictor(PhageScout)
 
     # Fixed-pMHC TCR-only predictor rejected clearly
     with pytest.raises(TypeError, match="fixed pMHC target"):
-        PredictorPanel([_FixedTCRStub()])
+        specs_for_predictor(_FixedTCRStub())
 
     # PeptideResult.merge & merge_peptide_results guard against peptide mismatch
     r_a = PeptideResult(preds=(Prediction(kind=Kind.immunogenicity, score=0.5, peptide="SIINFEKL"),))

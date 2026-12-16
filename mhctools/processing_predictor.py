@@ -190,6 +190,8 @@ class ProcessingPredictor:
         Default: ``"nterm_cterm_max_internal"``.
     """
 
+    uses_flanking_sequences = True
+
     def __init__(
             self,
             default_peptide_lengths=None,

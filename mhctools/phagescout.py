@@ -13,7 +13,9 @@ import math
 from types import MappingProxyType
 
 from ._resources import load_json_resource
-from .cleavage import CleavageModel, CleavageResult, CleavageSite, coerce_peptide
+from .cleavage import (
+    CleavageModel, CleavageResult, CleavageSite, QuantitativeCleavageMixin,
+    coerce_peptide)
 from .peptide_input import CANONICAL_AMINO_ACIDS
 
 
@@ -102,7 +104,7 @@ def _full_weights(path):
         return _peptide_weights(source, 5)
 
 
-class PhageScout:
+class PhageScout(QuantitativeCleavageMixin):
     """Score released human ELANE/CTSG sequence-specificity profiles.
 
     Parameters

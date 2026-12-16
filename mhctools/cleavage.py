@@ -33,6 +33,59 @@ def coerce_peptide(peptide):
     return peptide
 
 
+class QuantitativeCleavageMixin:
+    """Shared peptide-level aggregation bridge for quantitative per-bond cleavage models."""
+
+    def as_peptide_predictor(
+            self,
+            scoring=None,
+            *,
+            calibration=None,
+            domain=None,
+            kind=None,
+            default_peptide_lengths=None):
+        """Wrap this per-bond cleavage model as a peptide-level predictor.
+
+        Returns a :class:`~mhctools.CleavagePeptidePredictor` exposing
+        ``predict(peptides, n_flanks=..., c_flanks=...)``,
+        ``predict_dataframe(...)``, ``predict_proteins(...)``, and
+        ``kind_support()`` so it plugs directly into :func:`~mhctools.annotate_table`
+        and :func:`~mhctools.merge_peptide_results`.
+
+        Parameters
+        ----------
+        scoring : str or callable, optional
+            Aggregation mode over ``(c_term, n_term, internal)``. Probability
+            modes (such as ``"cterm_max_internal"`` or
+            ``"nterm_cterm_product_max_internal"``) require ``calibration``;
+            uncalibrated native scores support native modes such as
+            ``"cterm_minus_max_internal"`` or ``"max_internal"``.
+        calibration : BondCleavageCalibration, optional
+            Optional assay-matched calibration converting native scores into
+            ``[0, 1]`` cleavage fractions with strict out-of-domain abstention.
+        domain : BondAssayDomain, optional
+            Optional target assay domain verified against ``calibration.domain``.
+        kind : str, optional
+            Override emitted :class:`~mhctools.Kind`.
+        default_peptide_lengths : int or list of int, optional
+            Default lengths for ``predict_proteins()`` (default ``[9]``).
+
+        Returns
+        -------
+        CleavagePeptidePredictor
+        """
+        from .cleavage_peptide import CleavagePeptidePredictor
+
+        return CleavagePeptidePredictor(
+            self,
+            scoring=scoring,
+            calibration=calibration,
+            domain=domain,
+            kind=kind,
+            default_peptide_lengths=default_peptide_lengths,
+        )
+
+
 @dataclass(frozen=True)
 class CleavageModel:
     """Model provenance and applicability; compartments are enzyme locations.

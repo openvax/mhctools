@@ -85,9 +85,8 @@ _UNREGISTERED_BY_DESIGN = {
     # foreignness sub-predictors plus wildtype references (and abundances).
     "NeoantigenFitness",
     "TESLAClassifier",
-    # Composable adapter and multi-predictor panel wrap predictor instances.
+    # Composable adapter wrapping per-bond cleavage models.
     "CleavagePeptidePredictor",
-    "PredictorPanel",
     # Alignment-based foreignness/dissimilarity predictors require an explicit
     # reference epitope/proteome corpus (reference_peptides / reference_fasta).
     "IEDBForeignness",

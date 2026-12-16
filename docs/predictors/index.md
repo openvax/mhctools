@@ -49,43 +49,53 @@ The prediction method and its inputs depend on the family:
 
 ## Combining predictors
 
-Use `PredictorPanel` to run multiple heterogeneous predictors through one
-`predict()`, `predict_dataframe()`, or `predict_proteins()` call and merge
-their predictions per peptide. `PredictorPanel` forwards `n_flanks`/`c_flanks`
-and extra model-specific keyword arguments (`reference_peptides`, `abundances`,
-`tcrs`, `mhc`) only to the member predictors that accept them.
+Use `annotate_table(df, predictors)` to run any mix of predictors over a
+DataFrame and append their columns side by side. Pass bare predictor instances,
+predictor classes (auto-constructed for the table's alleles), CLI spec strings,
+or explicit `AnnotationSpec` objects. Optional context columns (`n_flank`,
+`c_flank`, `reference_peptide`, `variant_position`, `abundance`, `tcr`) are
+routed automatically to predictors whose `predict()` method consumes them.
 
 ```python
+import pandas as pd
 from mhctools import (
     Calis,
     CavacoHalfLife,
-    CleavagePeptidePredictor,
     ITCellCleavage,
-    PredictorPanel,
     RandomBindingPredictor,
+    annotate_table,
 )
 
-panel = PredictorPanel([
-    RandomBindingPredictor(alleles=["HLA-A*02:01"]),
-    Calis(),
-    CavacoHalfLife(),
-    CleavagePeptidePredictor(ITCellCleavage("S"), scoring="cterm_minus_max_internal"),
-])
-results = panel.predict(
-    ["SIINFEKL", "GILGFVFTL"],
-    n_flanks=["AAA", "GGG"],
-    c_flanks=["TTT", "CCC"],
+df = pd.DataFrame({
+    "peptide": ["SIINFEKL", "GILGFVFTL"],
+    "allele": ["HLA-A*02:01", "HLA-A*02:01"],
+    "n_flank": ["AAA", "GGG"],
+    "c_flank": ["TTT", "CCC"],
+})
+scored = annotate_table(
+    df,
+    [
+        RandomBindingPredictor,
+        Calis(),
+        CavacoHalfLife(),
+        ITCellCleavage("S").as_peptide_predictor(scoring="cterm_minus_max_internal"),
+    ],
+    allele_column="allele",
 )
-df = panel.predict_dataframe(["SIINFEKL"], n_flanks=["AAA"], c_flanks=["TTT"])
 ```
+
+For raw `PeptideResult` lists, combine aligned outputs with
+`merge_peptide_results([pred1.predict(...), pred2.predict(...)])` or
+`PeptideResult.merge(r1, r2)`.
 
 To score calibrated `[0, 1]` bond probabilities with `p(C) * (1 - max(internal))`
 (`"cterm_max_internal"`) or `p(N) * p(C) * (1 - max(internal))`
 (`"nterm_cterm_product_max_internal"`), pass a fitted `BondCleavageCalibration`
-to `CleavagePeptidePredictor` (or use `Pepsickle` / `NetChop`, which emit
-per-bond probabilities directly). Uncalibrated native cleavage models support
-native-scale aggregations (`"cterm"`, `"nterm"`, `"max_internal"`,
-`"cterm_minus_max_internal"`, `"nterm_cterm_minus_max_internal"`).
+to `.as_peptide_predictor(calibration=..., scoring=...)` (or use `Pepsickle` /
+`NetChop`, which emit per-bond probabilities directly). Uncalibrated native
+cleavage models support native-scale aggregations (`"cterm"`, `"nterm"`,
+`"max_internal"`, `"cterm_minus_max_internal"`,
+`"nterm_cterm_minus_max_internal"`).
 
 Every predictor also has `predict_proteins()` to scan protein sequences and
 `predict_dataframe()` / `predict_proteins_dataframe()`. See [results and

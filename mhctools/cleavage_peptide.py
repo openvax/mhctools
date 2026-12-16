@@ -15,7 +15,7 @@
 Bridges per-bond quantitative cleavage predictors (such as :class:`PhageScout`,
 :class:`ITCellCleavage`, :class:`DPP4qPISA`, or any calibrated
 :class:`BondCleavageCalibration`) onto the uniform peptide-level
-:class:`PeptideResult` / :class:`PredictorPanel` API.
+:class:`PeptideResult` / :func:`annotate_table` API.
 
 Scientific guardrails
 ---------------------
@@ -416,7 +416,7 @@ class CleavagePeptidePredictor(NewModelPredictorMixin):
     optionally paired with a :class:`BondCleavageCalibration`, into a standard
     ``mhctools`` peptide-level predictor supporting ``predict()``,
     ``predict_dataframe()``, ``predict_proteins()``, ``kind_support()``, and
-    direct composition inside :class:`PredictorPanel`.
+    direct use inside :func:`annotate_table` or :func:`merge_peptide_results`.
 
     Parameters
     ----------

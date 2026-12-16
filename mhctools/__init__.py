@@ -30,6 +30,7 @@ if TYPE_CHECKING:
         best_direction as best_direction,
         canonical_kind as canonical_kind,
         intern_measurement_context as intern_measurement_context,
+        merge_peptide_results as merge_peptide_results,
         preds_from_rows as preds_from_rows,
     )
     from .sample import (
@@ -58,6 +59,7 @@ if TYPE_CHECKING:
         annotate_table as annotate_table,
         parse_annotation_spec as parse_annotation_spec,
         parse_annotation_specs as parse_annotation_specs,
+        specs_for_predictor as specs_for_predictor,
     )
     from .artifacts import (
         ArtifactStatus as ArtifactStatus,
@@ -238,10 +240,6 @@ if TYPE_CHECKING:
         CleavagePeptidePredictor as CleavagePeptidePredictor,
         NATIVE_CLEAVAGE_SCORING_MODES as NATIVE_CLEAVAGE_SCORING_MODES,
         aggregate_bond_cleavage as aggregate_bond_cleavage,
-    )
-    from .predictor_panel import (
-        PredictorPanel as PredictorPanel,
-        merge_peptide_results as merge_peptide_results,
     )
     from .cleavage_batch import (
         cleavage_overlays as cleavage_overlays,
@@ -440,6 +438,7 @@ _LAZY_IMPORTS = {
     "best_direction": (".pred", "best_direction"),
     "canonical_kind": (".pred", "canonical_kind"),
     "intern_measurement_context": (".pred", "intern_measurement_context"),
+    "merge_peptide_results": (".pred", "merge_peptide_results"),
     "preds_from_rows": (".pred", "preds_from_rows"),
     "MultiSample": (".sample", "MultiSample"),
     "TCR": (".tcr", "TCR"),
@@ -458,6 +457,7 @@ _LAZY_IMPORTS = {
     "annotate_table": (".annotate", "annotate_table"),
     "parse_annotation_spec": (".annotate", "parse_annotation_spec"),
     "parse_annotation_specs": (".annotate", "parse_annotation_specs"),
+    "specs_for_predictor": (".annotate", "specs_for_predictor"),
     "ArtifactStatus": (".artifacts", "ArtifactStatus"),
     "artifact_status": (".artifacts", "artifact_status"),
     "resolve_artifact_path": (".artifacts", "resolve_artifact_path"),
@@ -570,8 +570,6 @@ _LAZY_IMPORTS = {
     "CleavagePeptidePredictor": (".cleavage_peptide", "CleavagePeptidePredictor"),
     "NATIVE_CLEAVAGE_SCORING_MODES": (".cleavage_peptide", "NATIVE_CLEAVAGE_SCORING_MODES"),
     "aggregate_bond_cleavage": (".cleavage_peptide", "aggregate_bond_cleavage"),
-    "PredictorPanel": (".predictor_panel", "PredictorPanel"),
-    "merge_peptide_results": (".predictor_panel", "merge_peptide_results"),
     "cleavage_overlays": (".cleavage_batch", "cleavage_overlays"),
     "load_cleavage_batch": (".cleavage_batch", "load_cleavage_batch"),
     "normalize_cleavage_input": (".cleavage_batch", "normalize_cleavage_input"),
@@ -693,7 +691,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.24.1"
+__version__ = "4.25.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;
