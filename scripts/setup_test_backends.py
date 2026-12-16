@@ -97,7 +97,7 @@ def half_life(root, python, config):
 
 
 def recognition(root, python, config):
-    # CapHLA executes in-process; install mhctools[caphla] in the caller's env.
+    # CapHLA executes in-process using the base PyTorch dependency.
     fetch("caphla")
     config["TULIP_HOME"] = fetch("tulip")
     runtime = make_env(root, "tulip", python, [

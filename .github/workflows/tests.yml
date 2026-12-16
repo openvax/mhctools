@@ -354,10 +354,10 @@ jobs:
             env/test-backends/PeptiVerse
           key: half-life-${{ runner.os }}-${{ hashFiles('mhctools/peptiverse.py', 'mhctools/peptiverse_cpp.py') }}
 
-      - name: Verify the NetTCR compatibility extra installs cleanly without TensorFlow/LiteRT
+      - name: Verify mhctools installs cleanly without TensorFlow/LiteRT
         if: matrix.group == 'nettcr'
         run: |
-          python -m pip install -e ".[nettcr]"
+          python -m pip install -e .
           python -m pip check
 
       - name: Provision upstream models and isolated runtimes

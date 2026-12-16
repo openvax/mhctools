@@ -83,8 +83,8 @@ def test_no_unreferenced_requirements_file():
     assert not (REPO_ROOT / "requirements.txt").exists()
 
 
-def test_nettcr_extra_requires_no_tflite_or_tensorflow_runtime(pyproject):
-    """NetTCR runs natively in pure NumPy across Python 3.11-3.14 (#651)."""
+def test_no_tflite_tensorflow_or_empty_extras(pyproject):
+    """NetTCR runs natively in pure NumPy across Python 3.11-3.14 (#651) and no empty extras remain."""
     core_deps = {
         _distribution_name(req).lower()
         for req in pyproject["project"]["dependencies"]
@@ -93,8 +93,11 @@ def test_nettcr_extra_requires_no_tflite_or_tensorflow_runtime(pyproject):
     assert "ai-edge-litert" not in core_deps
     assert "tflite-runtime" not in core_deps
 
-    nettcr_reqs = pyproject["project"]["optional-dependencies"]["nettcr"]
-    assert nettcr_reqs == []
+    optional_deps = pyproject["project"]["optional-dependencies"]
+    assert "nettcr" not in optional_deps
+    assert all(reqs for reqs in optional_deps.values()), (
+        "empty compatibility extras should not remain in pyproject.toml"
+    )
 
     assert pyproject["project"]["requires-python"] == ">=3.11"
     classifiers = set(pyproject["project"]["classifiers"])

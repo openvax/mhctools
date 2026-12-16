@@ -69,7 +69,7 @@ def test_predict_table_collision_names_cli_overwrite_flag(capsys, tmp_path):
 
 
 def test_missing_backend_reuses_artifact_install_guidance(monkeypatch):
-    detail = "Install mhctools[pepsickle] to obtain the packaged weights"
+    detail = "Install pepsickle to obtain the packaged weights"
     status = ArtifactStatus(
         name="pepsickle",
         status="unavailable",

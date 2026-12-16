@@ -35,7 +35,7 @@ import mhctools
 try:
     mhctools.WEIRDO()
 except ImportError as error:
-    assert 'mhctools[weirdo]' in str(error)
+    assert 'weirdo' in str(error).lower()
 else:
     raise AssertionError('missing optional dependency was not reported')
 """

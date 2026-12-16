@@ -25,9 +25,7 @@ NetTCR ships its pretrained weights in its git repository as small TFLite
 models. This wrapper runs the pan cross-validation ensemble in-process through
 mhctools's built-in pure-NumPy TFLite evaluator — it needs neither NetTCR's
 conda environment nor TensorFlow or LiteRT, and runs natively on Python
-3.11–3.14 ([#651](https://github.com/openvax/mhctools/issues/651)). The
-`mhctools[nettcr]` extra remains an empty compatibility alias so existing
-install commands keep working.
+3.11–3.14 ([#651](https://github.com/openvax/mhctools/issues/651)).
 
 ```python
 from mhctools import NetTCR, TCR
