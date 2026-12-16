@@ -49,11 +49,11 @@ The prediction method and its inputs depend on the family:
 
 ## Combining predictors
 
-Use `Pipeline` to bundle predictors into one reusable object (accepting a list,
-`(name, predictor)` pairs, or an ordered dict). `Pipeline` runs leaf predictors
-once and automatically wires upstream `Kind` predictions into downstream
-composite models such as `TESLAClassifier()` and `NeoantigenFitness()` without
-duplicate inference or manual column wiring.
+Use `Panel` to bundle predictors into one reusable assay panel (accepting a
+list, `(name, predictor)` pairs, or an ordered dict). `Panel` runs leaf
+predictors once and automatically wires upstream `Kind` predictions into
+downstream composite models such as `TESLAClassifier()` and
+`NeoantigenFitness()` without duplicate inference or manual column wiring.
 
 ```python
 from mhctools import (
@@ -61,12 +61,12 @@ from mhctools import (
     IEDBForeignness,
     ITCellCleavage,
     NeoantigenFitness,
-    Pipeline,
+    Panel,
     RandomBindingPredictor,
     TESLAClassifier,
 )
 
-pipe = Pipeline({
+panel = Panel({
     "mhc": RandomBindingPredictor(alleles=["HLA-A*02:01"]),
     "cat_s": ITCellCleavage("S").as_peptide_predictor(scoring="cterm_minus_max_internal"),
     "iedb": IEDBForeignness(reference_peptides=["GILGFVFTL"]),
@@ -74,17 +74,17 @@ pipe = Pipeline({
     "fitness": NeoantigenFitness(),
 })
 
-results = pipe.predict(
+results = panel.predict(
     ["SIINFEKL"],
     n_flanks=["AAA"],
     c_flanks=["TTT"],
     reference_peptides=["SIINFEKV"],
 )
-wide_df = pipe.annotate(candidates_df, allele_column="allele")
-tidy_df = pipe.predict_dataframe(["SIINFEKL"], n_flanks=["AAA"], c_flanks=["TTT"], reference_peptides=["SIINFEKV"])
+wide_df = panel.annotate(candidates_df, allele_column="allele")
+tidy_df = panel.predict_dataframe(["SIINFEKL"], n_flanks=["AAA"], c_flanks=["TTT"], reference_peptides=["SIINFEKV"])
 ```
 
-For one-off DataFrame scoring without building a `Pipeline`, call
+For one-off DataFrame scoring without building a `Panel`, call
 `annotate_table(df, [RandomBindingPredictor, Calis(), "cavaco"], allele_column="allele")`
 directly. For raw `PeptideResult` lists, combine aligned outputs with
 `merge_peptide_results([pred1.predict(...), pred2.predict(...)])` or
