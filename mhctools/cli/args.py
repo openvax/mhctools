@@ -265,10 +265,11 @@ def add_mhc_args(arg_parser, *, predictor_required=True):
     mhc_options_arg_group.add_argument(
         "--mhc-peptide-lengths",
         type=parse_int_list,
-        help="Peptide lengths to predict, e.g. '9' or '8-11' or '8,9,10'. "
-             "Defaults to each predictor's own default lengths, which are "
-             "narrower than the lengths it supports (the NetMHC family "
-             "defaults to 9 alone).")
+        help="Peptide lengths to predict, e.g. '9' or '8-12' or '8,9,10'. "
+             "Defaults to each predictor's own default lengths (8-12 for "
+             "class I predictors supporting 8-12mers such as MHCflurry, "
+             "NetMHCpan, MixMHCpred, PRIME, and Pepsickle; 9 for legacy "
+             "allele-specific NetMHC/SMM; 15-20 for NetMHCIIpan).")
 
     mhc_options_arg_group.add_argument(
         "--mhc-epitope-lengths",

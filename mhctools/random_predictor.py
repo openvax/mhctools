@@ -14,7 +14,7 @@
 
 import random
 
-from .base_predictor import BasePredictor
+from .base_predictor import BasePredictor, DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 from .binding_prediction import BindingPrediction
 from .binding_prediction_collection import BindingPredictionCollection
 
@@ -30,7 +30,7 @@ class RandomBindingPredictor(BasePredictor):
     alleles : iterable of str, optional
         MHC alleles to emit predictions for. Defaults to ``["HLA-A*02:01"]``.
     default_peptide_lengths : iterable of int, optional
-        Default peptide lengths for protein scanning. Defaults to ``[9]``.
+        Default peptide lengths for protein scanning. Defaults to ``[8, 9, 10, 11, 12]``.
     """
 
     def __init__(
@@ -40,7 +40,7 @@ class RandomBindingPredictor(BasePredictor):
         if alleles is None:
             alleles = ['HLA-A*02:01']
         if default_peptide_lengths is None:
-            default_peptide_lengths = [9]
+            default_peptide_lengths = list(DEFAULT_CLASS_I_PEPTIDE_LENGTHS)
         BasePredictor.__init__(
             self,
             alleles=alleles,

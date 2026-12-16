@@ -41,6 +41,7 @@ from collections import defaultdict
 from typing import Callable, Optional
 
 from .base_predictor import (
+    DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
     _check_flank_inputs,
     _normalize_sequence_dict,
     _peptide_contexts,
@@ -440,7 +441,7 @@ class CleavagePeptidePredictor(NewModelPredictorMixin):
         Override emitted :class:`Kind` (defaults to inferred kind from the
         wrapped model's compartment/enzyme metadata).
     default_peptide_lengths : list of int or int, optional
-        Default peptide lengths for :meth:`predict_proteins` (default ``[9]``).
+        Default peptide lengths for :meth:`predict_proteins` (default ``[8, 9, 10, 11, 12]``).
     """
 
     uses_flanking_sequences = True
@@ -477,7 +478,7 @@ class CleavagePeptidePredictor(NewModelPredictorMixin):
         mode_name, _ = _resolve_mode(scoring, calibrated_or_prob=calibrated_or_prob)
 
         if default_peptide_lengths is None:
-            default_peptide_lengths = [9]
+            default_peptide_lengths = list(DEFAULT_CLASS_I_PEPTIDE_LENGTHS)
         elif isinstance(default_peptide_lengths, int):
             default_peptide_lengths = [default_peptide_lengths]
 

@@ -46,7 +46,11 @@ import pandas as pd
 
 from ._fasta import read_fasta_records, write_fasta_records
 from .allele_normalization import normalize_allele_name_or_raw
-from .base_predictor import BasePredictor, _check_flank_inputs
+from .base_predictor import (
+    BasePredictor,
+    DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
+    _check_flank_inputs,
+)
 from .binding_prediction import BindingPrediction
 from .binding_prediction_collection import BindingPredictionCollection
 from .pred import Kind, PeptideResult, Prediction
@@ -443,7 +447,7 @@ class MixMHCpred(BasePredictor):
     def __init__(
             self,
             alleles=None,
-            default_peptide_lengths=(9,),
+            default_peptide_lengths=DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
             program_name=None,
             exclude_peptides_with_cysteine=False,
             python_executable=None,

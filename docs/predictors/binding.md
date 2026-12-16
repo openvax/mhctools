@@ -38,8 +38,9 @@ results[0].affinity.value                 # predicted IC50, nM
 results[0].presentation.percentile_rank   # %Rank of the eluted-ligand score
 ```
 
-The default window is 9 residues. Pass `default_peptide_lengths=[8, 9, 10, 11]`
-to the constructor or `peptide_lengths=` to `predict_proteins()` for more.
+The default window is 8-12 residues. Pass `default_peptide_lengths=[9]` (or
+any supported list) to the constructor or `peptide_lengths=` to
+`predict_proteins()` to customize it.
 `process_limit`, `max_peptides_per_file` and `max_alleles_per_command` control
 how large batches are split across `netMHCpan` processes.
 
@@ -380,8 +381,9 @@ A few differences are worth knowing before you rely on them:
 
 - The class-II alias now uses 4.3 rather than the hosted service's 4.1 default.
   Local versions and percentile calibration can produce different values.
-- The class-I compatibility names keep their original default windows of 8–11
-  residues; the canonical local classes keep their own defaults.
+- `IedbNetMHCpan` defaults to 8–12 residues matching `NetMHCpan41_BA`; the
+  legacy allele-specific compatibility names (`IedbNetMHCcons`, `IedbSMM`,
+  `IedbSMM_PMBEC`) keep their 8–11 residue default windows.
 - `IedbNetMHCpan` emits affinity only, while `NetMHCpan41_BA.predict()` can emit
   both affinity and presentation.
 - Affinity is still IC50 in nM.

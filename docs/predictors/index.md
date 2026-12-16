@@ -110,21 +110,22 @@ defaults are usually narrower than the model's supported range:
 
 | Predictors | Default lengths |
 |---|---|
-| [NetMHCpan](binding.md#netmhcpan), [NetMHC](binding.md#netmhc), [NetMHCcons](binding.md#netmhccons), [MHCflurry](binding.md#mhcflurry), [MixMHCpred](binding.md#mixmhcpred), [SMM](binding.md#smm-and-smm-pmbec), [PRIME](immunogenicity.md#prime), [Pepsickle](processing.md#pepsickle), [NetChop](processing.md#netchop) | 9 |
+| [NetMHCpan](binding.md#netmhcpan), [MHCflurry](binding.md#mhcflurry), [MixMHCpred](binding.md#mixmhcpred), [PRIME](immunogenicity.md#prime), [Pepsickle](processing.md#pepsickle), [NetChop](processing.md#netchop), `CleavagePeptidePredictor`, `RandomBindingPredictor` | 8-12 |
+| [NetMHC](binding.md#netmhc), [NetMHCcons](binding.md#netmhccons), [SMM](binding.md#smm-and-smm-pmbec) | 9 |
 | [NetMHCIIpan](binding.md#netmhciipan) | 15-20 |
 | [MixMHC2pred](binding.md#mixmhc2pred) | 15 |
-| [NetCleave](processing.md#netcleave) | 9 (class I), 15 (class II) |
-| Historical `Iedb*` names | 8-11 (class I), 15-20 (class II) |
+| [NetCleave](processing.md#netcleave) | 8-12 (class I), 15 (class II) |
+| Historical `Iedb*` names | 8-12 (`IedbNetMHCpan`), 8-11 (`IedbNetMHCcons`/`IedbSMM*`), 15-20 (class II) |
 | [NetMHCstabpan](binding.md#netmhcstabpan) | none; pass `peptide_lengths=` |
 
 Override per call or per predictor:
 
 ```python
-predictor.predict_proteins(proteins, peptide_lengths=[8, 9, 10, 11])
-NetMHCpan42(alleles=["HLA-A*02:01"], default_peptide_lengths=[8, 9, 10, 11])
+predictor.predict_proteins(proteins, peptide_lengths=[8, 9, 10, 11, 12])
+NetMHCpan42(alleles=["HLA-A*02:01"], default_peptide_lengths=[8, 9, 10, 11, 12])
 ```
 
-On the command line use `--mhc-peptide-lengths 8-11`. Passing explicit peptides
+On the command line use `--mhc-peptide-lengths 8-12`. Passing explicit peptides
 to `predict()` is not limited by these defaults, but each model still has its
 own supported range (for example MixMHCpred 8-14, [CapHLA](binding.md#caphla) 7-25, [DeepImmuno](immunogenicity.md#deepimmuno)
 9-10 only, [PlifePred2](peptide-pk.md#plifepred2) 12-100, [ERAMER](processing.md#eramer) 9-16).

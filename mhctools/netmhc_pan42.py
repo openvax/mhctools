@@ -12,6 +12,7 @@
 
 """Wrappers for NetMHCpan 4.2 class I binding and elution predictors."""
 
+from .base_predictor import DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 from .netmhc_pan4_base import NetMHCpan4Base
 from .parsing import parse_netmhcpan41_stdout
 from .pred import Kind
@@ -30,7 +31,7 @@ class NetMHCpan42(NetMHCpan4Base):
     def __init__(
             self,
             alleles=None,
-            default_peptide_lengths=(9,),
+            default_peptide_lengths=DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
             program_name="netMHCpan-4.2",
             process_limit=-1,
             mode="binding_affinity",
@@ -64,7 +65,7 @@ class NetMHCpan42_EL(NetMHCpan42):
     def __init__(
             self,
             alleles=None,
-            default_peptide_lengths=(9,),
+            default_peptide_lengths=DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
             program_name="netMHCpan-4.2",
             process_limit=-1,
             extra_flags=(),
@@ -88,7 +89,7 @@ class NetMHCpan42_BA(NetMHCpan42):
     def __init__(
             self,
             alleles=None,
-            default_peptide_lengths=(9,),
+            default_peptide_lengths=DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
             program_name="netMHCpan-4.2",
             process_limit=-1,
             extra_flags=(),

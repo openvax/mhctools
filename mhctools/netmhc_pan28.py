@@ -13,6 +13,7 @@
 """Wrapper for the NetMHCpan 2.8 command-line class I binding predictor."""
 
 from .base_commandline_predictor import BaseCommandlinePredictor
+from .base_predictor import DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 from .parsing import parse_netmhcpan28_stdout, parse_netmhcpan_to_preds
 
 
@@ -40,7 +41,7 @@ class NetMHCpan28(BaseCommandlinePredictor):
     def __init__(
             self,
             alleles=None,
-            default_peptide_lengths=(9,),
+            default_peptide_lengths=DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
             program_name="netMHCpan-2.8",
             process_limit=-1,
             extra_flags=(),

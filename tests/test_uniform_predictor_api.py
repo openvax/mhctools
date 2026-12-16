@@ -1,4 +1,4 @@
-"""Tests for unified pMHC predictor APIs, CleavagePeptidePredictor, and PredictorPanel."""
+"""Tests for unified pMHC predictor APIs, CleavagePeptidePredictor, and table annotation."""
 
 import math
 

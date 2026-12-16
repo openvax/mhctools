@@ -8,6 +8,7 @@ first prediction, start with [getting started](getting-started.md).
 | Read predictions and scores | [Results](#results) | [Results and DataFrames](results.md) |
 | Scan a protein with the right flanks | [Protein-scan flank windows](#protein-scan-flank-windows) | [Protein-scan recipe](recipes.md#scan-proteins-instead-of-peptides) |
 | Describe a peptide or TCR | [Inputs](#inputs) | [Input shapes](predictors/index.md#input-shapes) |
+| Combine predictors into a panel | [Composing predictors](#composing-predictors) | [Combining predictors](predictors/index.md#combining-predictors) |
 | Add predictions to a table | [Table annotation](#annotating-tables) | [Annotation recipe](recipes.md) |
 | Spell an allele for a tool | [Allele spellings](#allele-spellings) | [Allele names](alleles.md#in-each-tools-spelling) |
 | Download or inspect models | [Models and artifacts](#models-and-artifacts) | [Getting models](artifacts.md) |
@@ -73,6 +74,29 @@ and [peptide types](https://github.com/openvax/mhctools/blob/master/mhctools/pep
 ::: mhctools.PeptideInput
 
 ::: mhctools.PeptideContext
+
+## Composing predictors
+
+[`Panel`][mhctools.Panel] bundles independent and dependent predictors into one
+reusable assay panel, caching upstream predictions and wiring them by
+[`Kind`][mhctools.Kind] into composite scorers such as `TESLAClassifier` and
+`NeoantigenFitness`. [`CleavagePeptidePredictor`][mhctools.CleavagePeptidePredictor]
+adapts quantitative per-bond cleavage models to the same peptide-level
+interface. [`CachedPredictor`][mhctools.panel.CachedPredictor] and
+[`bind_composite_step()`][mhctools.panel.bind_composite_step] expose the
+Kind-based caching and wiring primitives for downstream libraries.
+
+See [combining predictors](predictors/index.md#combining-predictors).
+Source: [panel composition](https://github.com/openvax/mhctools/blob/master/mhctools/panel.py)
+and [peptide-level cleavage adapter](https://github.com/openvax/mhctools/blob/master/mhctools/cleavage_peptide.py).
+
+::: mhctools.Panel
+
+::: mhctools.CleavagePeptidePredictor
+
+::: mhctools.panel.CachedPredictor
+
+::: mhctools.panel.bind_composite_step
 
 ## Annotating tables
 

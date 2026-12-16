@@ -36,7 +36,7 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 - Python classes: `NetMHCpan`, `NetMHCpan41`, `NetMHCpan41_BA`, `NetMHCpan41_EL`, `NetMHCpan42`, `NetMHCpan42_BA`, `NetMHCpan42_EL`
 - CLI names: `netmhcpan`, `netmhcpan41`, `netmhcpan41-ba`, `netmhcpan41-el`, `netmhcpan42`, `netmhcpan42-ba`, `netmhcpan42-el`
 - Prediction kinds: `pMHC_affinity`, `pMHC_presentation`
-- Default scanning lengths: 9
+- Default scanning lengths: 8-12
 - Installation: your licensed DTU install
 - License: dtu
 
@@ -45,7 +45,7 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 - Python classes: `NetMHCpan4`, `NetMHCpan4_BA`, `NetMHCpan4_EL`
 - CLI names: `netmhcpan4`, `netmhcpan4-ba`, `netmhcpan4-el`
 - Prediction kinds: `pMHC_affinity`, `pMHC_presentation`
-- Default scanning lengths: 9
+- Default scanning lengths: 8-12
 - Installation: your licensed DTU install
 - License: dtu
 
@@ -54,7 +54,7 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 - Python classes: `NetMHCpan3`, `NetMHCpan28`
 - CLI names: `netmhcpan3`, `netmhcpan28`
 - Prediction kinds: `pMHC_affinity`
-- Default scanning lengths: 9
+- Default scanning lengths: 8-12
 - Installation: your licensed DTU install
 - License: dtu
 
@@ -99,7 +99,7 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 - Python classes: `MHCflurry`, `MHCflurry_Affinity`
 - CLI names: `mhcflurry`, `mhcflurry-affinity`
 - Prediction kinds: `pMHC_affinity`, `pMHC_presentation`, `antigen_processing`
-- Default scanning lengths: 9
+- Default scanning lengths: 8-12 (8-15 supported)
 - Installation: `mhctools fetch mhcflurry`
 - License: open
 
@@ -126,7 +126,7 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 - Python classes: `MixMHCpred`
 - CLI names: `mixmhcpred`
 - Prediction kinds: `pMHC_presentation`
-- Default scanning lengths: 9 (8-14 supported)
+- Default scanning lengths: 8-12 (8-14 supported)
 - Installation: upstream release + `MIXMHCPRED_PATH`
 - License: academic
 
@@ -153,7 +153,7 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 - Python classes: `IedbNetMHCpan`, `IedbNetMHCcons`, `IedbNetMHCIIpan`, `IedbSMM`, `IedbSMM_PMBEC`
 - CLI names: `netmhcpan-iedb`, `netmhccons-iedb`, `netmhciipan-iedb`, `smm-iedb`, `smm-pmbec-iedb`
 - Prediction kinds: `pMHC_affinity`
-- Default scanning lengths: 8-11 (class I), 15-20 (II)
+- Default scanning lengths: 8-12 (IedbNetMHCpan), 8-11 (legacy class I), 15-20 (II)
 - Installation: the local predictor each one maps to
 - License: dtu
 
@@ -162,7 +162,7 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 - Python classes: `RandomBindingPredictor`
 - CLI names: `random`
 - Prediction kinds: `pMHC_affinity`
-- Default scanning lengths: 9
+- Default scanning lengths: 8-12
 - Installation: built in
 - License: builtin
 
@@ -213,7 +213,7 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 - Python classes: `Pepsickle`
 - CLI names: `pepsickle`
 - Prediction kinds: `proteasome_cleavage`
-- Default scanning lengths: 9
+- Default scanning lengths: 8-12
 - Installation: installed with mhctools
 - License: open
 
@@ -222,7 +222,7 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 - Python classes: `NetChop`
 - CLI names: `netchop`
 - Prediction kinds: `proteasome_cleavage`
-- Default scanning lengths: 9
+- Default scanning lengths: 8-12
 - Installation: your licensed DTU install (`NETCHOP_HOME`)
 - License: dtu
 
@@ -231,7 +231,7 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 - Python classes: `NetCleave`, `NetCleave_I`, `NetCleave_II`
 - CLI names: `netcleave`, `netcleave-i`, `netcleave-ii`
 - Prediction kinds: `proteasome_cleavage`, `endolysosomal_cleavage`
-- Default scanning lengths: 9 (I), 15 (II)
+- Default scanning lengths: 8-12 (I), 15 (II)
 - Installation: `mhctools fetch netcleave --accept-license`
 - License: unlicensed
 
@@ -318,7 +318,7 @@ See the [immunogenicity guide](predictors/immunogenicity.md) for examples and mo
 - Python classes: `PRIME`
 - CLI names: `prime`
 - Prediction kinds: `immunogenicity`
-- Default scanning lengths: 9
+- Default scanning lengths: 8-12 (8-14 supported)
 - Installation: upstream clone + MixMHCpred 3.0+
 - License: academic
 

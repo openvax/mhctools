@@ -102,7 +102,7 @@ class Pepsickle(ProteasomePredictor):
     Parameters
     ----------
     default_peptide_lengths : list of int, optional
-        Peptide lengths used when scanning proteins. Default ``[9]``.
+        Peptide lengths used when scanning proteins. Default ``[8, 9, 10, 11, 12]``.
 
     scoring : callable, optional
         See :class:`ProcessingPredictor`.  Default:

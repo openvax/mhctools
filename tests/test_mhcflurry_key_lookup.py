@@ -182,7 +182,10 @@ def test_mhcflurry_kind_support_marks_presentation_as_haplotype_level():
         aff_allele_str="HLA-A*02:01",
         pres_allele_str="HLA-A*02:01",
         supported=["HLA-A*02:01"])
-    predictor = MHCflurry(alleles=["HLA-A*02:01"], predictor=fake)
+    predictor = MHCflurry(
+        alleles=["HLA-A*02:01"],
+        default_peptide_lengths=[9],
+        predictor=fake)
 
     support = predictor.kind_support()
 
@@ -199,7 +202,10 @@ def test_mhcflurry_forwards_flanks_to_presentation_predictor():
         aff_allele_str="HLA-A*02:01",
         pres_allele_str="HLA-A*02:01",
         supported=["HLA-A*02:01"])
-    predictor = MHCflurry(alleles=["HLA-A*02:01"], predictor=fake)
+    predictor = MHCflurry(
+        alleles=["HLA-A*02:01"],
+        default_peptide_lengths=[9],
+        predictor=fake)
 
     results = predictor.predict(
         ["SIINFEKLA", "SIINFEKLA"],
@@ -294,7 +300,10 @@ def test_mhcflurry_predict_proteins_threads_flanking_context():
         aff_allele_str="HLA-A*02:01",
         pres_allele_str="HLA-A*02:01",
         supported=["HLA-A*02:01"])
-    predictor = MHCflurry(alleles=["HLA-A*02:01"], predictor=fake)
+    predictor = MHCflurry(
+        alleles=["HLA-A*02:01"],
+        default_peptide_lengths=[9],
+        predictor=fake)
 
     result = predictor.predict_proteins({"protein": "MSIINFEKLAC"})
 
@@ -336,7 +345,10 @@ def test_native_scan_expands_all_kinds_from_distinct_inputs(monkeypatch, mode):
     monkeypatch.setattr(fake.affinity_predictor, "predict_to_dataframe", affinity)
     monkeypatch.setattr(fake, "predict", presentation)
     predictor = MHCflurry(
-        alleles=alleles, predictor=fake, presentation_allele_mode=mode,
+        alleles=alleles,
+        default_peptide_lengths=[9],
+        predictor=fake,
+        presentation_allele_mode=mode,
         predictor_version="test-model-v1")
     predictor.n_flank_length = predictor.c_flank_length = 2
     proteins = {"first": "MASIINFEKLAGG", "copy": "MASIINFEKLAGG"}

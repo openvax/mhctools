@@ -53,6 +53,7 @@ import pandas as pd
 from .process_helpers import resolve_sidecar_python
 from .artifacts import resolve_artifact_path
 from .base_predictor import (
+    DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
     _check_flank_inputs,
     _normalize_sequence_dict,
     _peptide_contexts,
@@ -402,7 +403,7 @@ class NetCleave:
         ----------
         sequence_dict : dict or str
         peptide_lengths : list of int, optional
-            Default: ``[9]`` for class I, ``[15]`` for class II.
+            Default: ``[8, 9, 10, 11, 12]`` for class I, ``[15]`` for class II.
         flank_length : int
             Residues of flank recorded on each Prediction (default 3).
 
@@ -412,7 +413,11 @@ class NetCleave:
         """
         sequence_dict = _normalize_sequence_dict(sequence_dict)
         if peptide_lengths is None:
-            peptide_lengths = [9] if self.mhc_class == "I" else [15]
+            peptide_lengths = (
+                list(DEFAULT_CLASS_I_PEPTIDE_LENGTHS)
+                if self.mhc_class == "I"
+                else [15]
+            )
         elif isinstance(peptide_lengths, int):
             peptide_lengths = [peptide_lengths]
         else:

@@ -26,7 +26,7 @@ from .allele_normalization import (
 )
 
 from ._validation import require_items
-from .base_predictor import BasePredictor
+from .base_predictor import BasePredictor, DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 from .base_predictor import _check_flank_inputs
 from .binding_prediction import BindingPrediction
 from .binding_prediction_collection import BindingPredictionCollection
@@ -368,7 +368,7 @@ class MHCflurry(BasePredictor):
     def __init__(
             self,
             alleles,
-            default_peptide_lengths=(9,),
+            default_peptide_lengths=DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
             predictor=None,
             models_path=None,
             include_affinity_percentile_ranks=True,
@@ -758,7 +758,7 @@ class MHCflurry_Affinity(BasePredictor):
     def __init__(
             self,
             alleles,
-            default_peptide_lengths=(9,),
+            default_peptide_lengths=DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
             predictor=None,
             models_path=None,
             include_affinity_percentile_ranks=True,

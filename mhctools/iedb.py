@@ -14,9 +14,12 @@
 
 NetMHCpan uses 4.1 BA; NetMHCIIpan uses 4.3 BA. HTTP-only arguments
 (``url``, ``request_timeout``, ``raise_on_error``) are no longer supported.
-Class-I compatibility wrappers retain their 8–11 residue default windows.
+``IedbNetMHCpan`` defaults to 8–12 residues matching NetMHCpan; legacy
+allele-specific ``IedbNetMHCcons`` and ``IedbSMM``/``IedbSMM_PMBEC`` retain
+their 8–11 residue default windows.
 """
 
+from .base_predictor import DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 from .netmhc_cons import NetMHCcons
 from .netmhc_pan41 import NetMHCpan41_BA
 from .netmhcii_pan import NetMHCIIpan43_BA as IedbNetMHCIIpan
@@ -36,7 +39,8 @@ class IedbNetMHCcons(NetMHCcons):
 class IedbNetMHCpan(NetMHCpan41_BA):
     """Local NetMHCpan 4.1 with the historical affinity-only IEDB contract."""
 
-    def __init__(self, alleles=None, default_peptide_lengths=(8, 9, 10, 11),
+    def __init__(self, alleles=None,
+                 default_peptide_lengths=DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
                  program_name="netMHCpan-4.1", process_limit=-1, extra_flags=None):
         super().__init__(alleles=alleles, default_peptide_lengths=default_peptide_lengths,
                          program_name=program_name, process_limit=process_limit,

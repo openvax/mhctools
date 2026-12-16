@@ -44,7 +44,7 @@ def test_init_defaults():
     assert p.threshold == 0.5
     assert p.human_only is False
     assert p.isolate_subprocess is False
-    assert p.default_peptide_lengths == [9]
+    assert p.default_peptide_lengths == [8, 9, 10, 11, 12]
     assert p.scoring is score_cterm_anti_max_internal
     assert not hasattr(p, "alleles")
 
@@ -181,7 +181,7 @@ def test_predict_proteins(predictor):
     assert "spike" in result
     preds_list = result["spike"]
     assert all(isinstance(pp, PeptideResult) for pp in preds_list)
-    expected_count = len(PROTEIN) - 9 + 1
+    expected_count = sum(len(PROTEIN) - k + 1 for k in [8, 9, 10, 11, 12])
     assert len(preds_list) == expected_count
     for pp in preds_list:
         pred = pp.preds[0]
@@ -337,9 +337,10 @@ def test_scoring_cterm_only():
     p = Pepsickle(scoring=score_cterm)
     result = p.predict_proteins({"s": PROTEIN})
     probs = p.cleavage_probs(PROTEIN)
-    # First 9-mer: offset=0, c_term = probs[8]
+    # First 8-mer: offset=0, c_term = probs[7]
     first = result["s"][0].preds[0]
-    assert first.score == pytest.approx(probs[8])
+    assert len(first.peptide) == 8
+    assert first.score == pytest.approx(probs[7])
 
 
 def test_scoring_methods_produce_different_scores():
