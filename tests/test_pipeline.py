@@ -1,0 +1,339 @@
+"""Tests for the Kind-aware composable Pipeline class."""
+
+import pandas as pd
+import pytest
+
+from mhctools import (
+    Calis,
+    CavacoHalfLife,
+    IEDBForeignness,
+    ITCellCleavage,
+    Kind,
+    NeoAgGBM,
+    NeoantigenFitness,
+    PeptideResult,
+    PhageScout,
+    Pipeline,
+    Prediction,
+    ProteasomePredictor,
+    RandomBindingPredictor,
+    SelfDissimilarity,
+    TESLAClassifier,
+    luksza_amplitude,
+)
+from mhctools.pred import COLUMNS
+
+
+class _CountingMultiAlleleStub:
+    """Deterministic multi-allele predictor that counts every predict() call."""
+
+    def __init__(self, table, kind, mhc_class="I"):
+        self._table = dict(table)
+        self._kind = kind
+        self._mhc_class = mhc_class
+        self.calls = []
+
+    def kind_support(self):
+        return {
+            self._kind: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": self._mhc_class,
+            },
+        }
+
+    def predict(self, peptides):
+        if isinstance(peptides, str):
+            peptides = [peptides]
+        peps = list(peptides)
+        self.calls.append(peps)
+        out = []
+        for pep in peps:
+            preds = []
+            for (p, allele), val in self._table.items():
+                if p == pep:
+                    preds.append(Prediction(
+                        kind=self._kind,
+                        score=val,
+                        value=val,
+                        peptide=pep,
+                        allele=allele,
+                        predictor_name="stub",
+                    ))
+            out.append(PeptideResult(preds=tuple(preds)))
+        return out
+
+
+class _CountingIEDBForeignness(IEDBForeignness):
+    """Real IEDBForeignness that records how many times predict() ran."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.calls = []
+
+    def predict(self, peptides):
+        peps = [peptides] if isinstance(peptides, str) else list(peptides)
+        self.calls.append(peps)
+        return super().predict(peps)
+
+
+class _StubProteasome(ProteasomePredictor):
+    def __init__(self, probs_by_char, scoring=None):
+        super().__init__(scoring=scoring)
+        self._probs_by_char = dict(probs_by_char)
+
+    def cleavage_probs(self, sequence):
+        return [self._probs_by_char.get(ch, 0.1) for ch in sequence]
+
+
+class _FixedTCRStub:
+    def kind_support(self):
+        return {
+            Kind.pMHC_TCR_binding: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "I",
+            },
+        }
+
+    def predict(self, tcrs):
+        return []
+
+
+def test_pipeline_accepts_list_tuples_and_dict_and_supports_same_model_twice():
+    p_cterm = _StubProteasome({"L": 0.9, "A": 0.1, "W": 0.6}, scoring="cterm")
+    p_full = _StubProteasome(
+        {"L": 0.9, "A": 0.1, "W": 0.6},
+        scoring="nterm_cterm_product_max_internal",
+    )
+
+    # 1. Plain list auto-names duplicates cleanly
+    pipe_list = Pipeline([p_cterm, p_full, Calis()])
+    assert [name for name, _ in pipe_list.steps] == [
+        "stubproteasome", "stubproteasome_2", "calis"
+    ]
+    assert len(pipe_list) == 3
+    assert pipe_list[0] is p_cterm
+    assert pipe_list["calis"] is pipe_list[2]
+
+    # 2. List of (name, step) tuples (sklearn style)
+    pipe_tuples = Pipeline([("cterm", p_cterm), ("full", p_full)])
+    assert list(pipe_tuples.named_steps) == ["cterm", "full"]
+    assert pipe_tuples["full"] is p_full
+
+    # 3. Dict (ordered mapping)
+    pipe_dict = Pipeline({"cterm": p_cterm, "full": p_full, "imm": Calis()})
+    assert list(pipe_dict.named_steps) == ["cterm", "full", "imm"]
+    assert pipe_dict.steps_for_kind(Kind.proteasome_cleavage) == (
+        ("cterm", p_cterm),
+        ("full", p_full),
+    )
+
+    df = pd.DataFrame({
+        "peptide": ["AAAWAAAL"],
+        "n_flank": ["AAW"],
+        "c_flank": ["AAA"],
+    })
+    scored = pipe_dict.annotate(df)
+    # Explicitly named single-output steps use exact step names as columns!
+    assert list(scored.columns) == ["peptide", "n_flank", "c_flank", "cterm", "full", "imm"]
+    assert scored.loc[0, "cterm"] == pytest.approx(0.9)
+    assert scored.loc[0, "full"] == pytest.approx(0.6 * 0.9 * (1.0 - 0.6))
+
+
+def test_pipeline_wires_upstream_kinds_into_tesla_and_fitness_without_duplicate_runs():
+    aff = _CountingMultiAlleleStub(
+        {
+            ("MVMAYDHYV", "HLA-A*02:01"): 15.0,
+            ("MVMAYDRYV", "HLA-A*02:01"): 900.0,
+            ("MVMAYDHYV", "HLA-B*07:02"): 250.0,
+            ("MVMAYDRYV", "HLA-B*07:02"): 300.0,
+        },
+        Kind.pMHC_affinity,
+    )
+    stab = _CountingMultiAlleleStub(
+        {
+            ("MVMAYDHYV", "HLA-A*02:01"): 4.0,
+            ("MVMAYDHYV", "HLA-B*07:02"): 5.0,
+        },
+        Kind.pMHC_stability,
+    )
+    iedb = _CountingIEDBForeignness(reference_peptides=["MVMAYDHYV"])
+
+    # Neither TESLAClassifier() nor NeoantigenFitness() is manually wired!
+    pipe = Pipeline({
+        "aff": aff,
+        "stab": stab,
+        "iedb": iedb,
+        "calis": Calis(),
+        "neoag": NeoAgGBM(),
+        "tesla": TESLAClassifier(),
+        "fitness": NeoantigenFitness(),
+    })
+
+    results = pipe.predict(
+        ["MVMAYDHYV"],
+        reference_peptides=["MVMAYDRYV"],
+        abundances=[60.0],
+    )
+    # CRITICAL: Each base predictor ran EXACTLY ONCE (aff batched mut + wt together!)
+    assert aff.calls == [["MVMAYDHYV", "MVMAYDRYV"]]
+    assert stab.calls == [["MVMAYDHYV"]]
+    assert iedb.calls == [["MVMAYDHYV"]]
+
+    assert len(results) == 1
+    tesla_preds = {
+        p.allele: p.score
+        for p in results[0].filter(kind=Kind.immunogenicity)
+        if p.predictor_name == "tesla"
+    }
+    assert tesla_preds == {"HLA-A*02:01": 1.0, "HLA-B*07:02": 0.0}
+
+    fitness_preds = {
+        p.allele: p.score
+        for p in results[0].filter(kind=Kind.immunogenicity)
+        if p.predictor_name == "neoantigen_fitness"
+    }
+    r_val = iedb.score_peptide("MVMAYDHYV")
+    assert fitness_preds["HLA-A*02:01"] == pytest.approx(
+        luksza_amplitude(900.0, 15.0) * r_val)
+    assert fitness_preds["HLA-B*07:02"] == pytest.approx(
+        luksza_amplitude(300.0, 250.0) * r_val)
+
+    # predict_dataframe works uniformly with the same zero-duplication wiring
+    aff.calls.clear()
+    stab.calls.clear()
+    iedb.calls.clear()
+    tidy = pipe.predict_dataframe(
+        ["MVMAYDHYV"],
+        sample_name="p1",
+        reference_peptides=["MVMAYDRYV"],
+        abundances=[60.0],
+    )
+    assert list(tidy.columns) == list(COLUMNS)
+    assert len(aff.calls) == 1
+    assert len(stab.calls) == 1
+    assert len(iedb.calls) == 1
+
+    # pipe.annotate() also runs each base predictor EXACTLY ONCE!
+    aff.calls.clear()
+    stab.calls.clear()
+    iedb.calls.clear()
+    df = pd.DataFrame({
+        "peptide": ["MVMAYDHYV"],
+        "allele": ["HLA-A*02:01,HLA-B*07:02"],
+        "reference_peptide": ["MVMAYDRYV"],
+        "abundance": [60.0],
+    })
+    wide = pipe.annotate(df, allele_column="allele")
+    assert len(aff.calls) == 1
+    assert len(stab.calls) == 1
+    assert len(iedb.calls) == 1
+    assert wide.loc[0, "tesla"] == 1.0
+    assert wide.loc[0, "tesla_best_allele"] == "HLA-A*02:01"
+    assert wide.loc[0, "fitness"] == pytest.approx(luksza_amplitude(900.0, 15.0) * r_val)
+    assert wide.loc[0, "fitness_best_allele"] == "HLA-A*02:01"
+
+
+def test_pipeline_disambiguates_multiple_providers_and_guards_foreignness_semantics():
+    aff1 = _CountingMultiAlleleStub(
+        {("MVMAYDHYV", "HLA-A*02:01"): 15.0, ("MVMAYDRYV", "HLA-A*02:01"): 900.0},
+        Kind.pMHC_affinity,
+    )
+    aff2 = _CountingMultiAlleleStub(
+        {("MVMAYDHYV", "HLA-A*02:01"): 500.0, ("MVMAYDRYV", "HLA-A*02:01"): 500.0},
+        Kind.pMHC_affinity,
+    )
+    stab = _CountingMultiAlleleStub(
+        {("MVMAYDHYV", "HLA-A*02:01"): 4.0}, Kind.pMHC_stability)
+    iedb = _CountingIEDBForeignness(reference_peptides=["GILGFVFTL"])
+    self_diss = SelfDissimilarity(reference_proteome=["MKTAYIAKQRQISFVKSHFSRQ"])
+
+    # Ambiguous: two affinity steps -> fails loudly without explicit step name
+    ambiguous = Pipeline({"aff1": aff1, "aff2": aff2, "stab": stab, "tesla": TESLAClassifier()})
+    with pytest.raises(ValueError, match="multiple upstream pMHC_affinity providers"):
+        ambiguous.predict(
+            ["MVMAYDHYV"], reference_peptides=["MVMAYDRYV"], abundances=[60.0])
+
+    # Explicit step-name disambiguation works AND reuses aff1's cache (1 call total!)
+    # Meanwhile SelfDissimilarity (emits Kind.foreignness) is NOT confused with IEDBForeignness!
+    disambiguated = Pipeline({
+        "aff1": aff1,
+        "aff2": aff2,
+        "stab": stab,
+        "self_diss": self_diss,
+        "iedb": iedb,
+        "tesla": TESLAClassifier(affinity_predictor="aff1"),
+        "fitness": NeoantigenFitness(affinity_predictor="aff1"),
+    })
+    aff1.calls.clear()
+    aff2.calls.clear()
+    res = disambiguated.predict(
+        ["MVMAYDHYV"], reference_peptides=["MVMAYDRYV"], abundances=[60.0])
+    assert aff1.calls == [["MVMAYDHYV", "MVMAYDRYV"]]
+    assert aff2.calls == [["MVMAYDHYV"]]
+    tesla_pred = [p for p in res[0].preds if p.predictor_name == "tesla"][0]
+    assert tesla_pred.score == 1.0
+
+    # Without IEDBForeignness, SelfDissimilarity MUST NOT be auto-wired into NeoantigenFitness
+    wrong_foreign = Pipeline({
+        "aff1": aff1,
+        "self_diss": self_diss,
+        "fitness": NeoantigenFitness(),
+    })
+    with pytest.raises(ValueError, match="requires an upstream IEDBForeignness"):
+        wrong_foreign.predict(["MVMAYDHYV"], reference_peptides=["MVMAYDRYV"])
+
+    # Using a step-name string outside Pipeline raises a clear ValueError
+    with pytest.raises(ValueError, match="Pipeline step name"):
+        TESLAClassifier(
+            affinity_predictor="aff1", stability_predictor=stab
+        ).predict(["MVMAYDHYV"], reference_peptides=["MVMAYDRYV"], abundances=[60.0])
+
+
+def test_pipeline_annotate_class_steps_dedup_column_names_and_protein_scan():
+    # Unnamed pipeline deduplicates redundant column suffixes (iedb_foreignness, not _foreignness_foreignness)
+    iedb = IEDBForeignness(reference_peptides=["SIINFEKL"])
+    cat_s = ITCellCleavage("S").as_peptide_predictor(scoring="cterm_minus_max_internal")
+    pipe_classes = Pipeline([RandomBindingPredictor, Calis(), iedb, cat_s])
+    df = pd.DataFrame({
+        "peptide": ["SIINFEKL", "GILGFVFTL"],
+        "allele": ["HLA-A*02:01", "HLA-B*07:02"],
+        "n_flank": ["AAA", "GGG"],
+        "c_flank": ["TTT", "CCC"],
+    })
+    scored = pipe_classes.annotate(df, allele_column="allele")
+    assert "randombindingpredictor_affinity" in scored.columns
+    assert "calis_immunogenicity" in scored.columns
+    assert "iedb_foreignness" in scored.columns
+    assert "iedb_foreignness_foreignness" not in scored.columns
+    assert "itcell_cats_240_endolysosomal_cleavage" in scored.columns
+
+    # Protein scanning across mixed protein-scanning and peptide-only steps
+    pipe_inst = Pipeline({
+        "mhc": RandomBindingPredictor(alleles=["HLA-A*02:01"]),
+        "cat_s": cat_s,
+        "calis": Calis(),
+        "cavaco": CavacoHalfLife(),
+    })
+    by_prot = pipe_inst.predict_proteins(
+        {"ova": "AAASIINFEKLGGG"}, peptide_lengths=[8], flank_length=3)
+    win = [r for r in by_prot["ova"] if r.peptide == "SIINFEKL"][0]
+    assert win.offset == 3
+    assert win.affinity is not None
+    assert win.endolysosomal_cleavage is not None
+    assert win.immunogenicity is not None
+    assert win.peptide_half_life is not None
+
+
+def test_pipeline_validation_errors():
+    with pytest.raises(ValueError, match="at least one step"):
+        Pipeline([])
+    with pytest.raises(ValueError, match="Duplicate Pipeline step name"):
+        Pipeline([("a", Calis()), ("a", Calis())])
+    with pytest.raises(TypeError, match="as_peptide_predictor"):
+        Pipeline([PhageScout()])
+    with pytest.raises(TypeError, match="fixed pMHC target"):
+        Pipeline([_FixedTCRStub()])
+    with pytest.raises(TypeError, match="not_a_kwarg"):
+        Pipeline([Calis()]).predict(["SIINFEKL"], not_a_kwarg=1)
+    with pytest.raises(KeyError, match="missing"):
+        _ = Pipeline({"calis": Calis()})["missing"]

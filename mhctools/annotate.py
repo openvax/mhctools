@@ -352,7 +352,14 @@ def _default_fields_from_instance(predictor):
     return tuple(fields)
 
 
-def specs_for_predictor(predictor, *, prefix=None, add_best_allele=True):
+def _format_output_column(prefix, field):
+    if prefix == field or prefix.endswith("_" + field):
+        return prefix
+    return "%s_%s" % (prefix, field)
+
+
+def specs_for_predictor(predictor, *, prefix=None, add_best_allele=True,
+                        explicit_prefix=False):
     """Expand a predictor instance, class, spec string, or ``AnnotationSpec`` into specs.
 
     Parameters
@@ -417,7 +424,11 @@ def specs_for_predictor(predictor, *, prefix=None, add_best_allele=True):
             return [
                 AnnotationSpec(
                     predictor=factory,
-                    output_column="%s_%s" % (col_prefix, field),
+                    output_column=(
+                        col_prefix
+                        if explicit_prefix and len(fields) == 1
+                        else _format_output_column(col_prefix, field)
+                    ),
                     field=field,
                     add_best_allele=add_best_allele,
                 )
@@ -431,7 +442,11 @@ def specs_for_predictor(predictor, *, prefix=None, add_best_allele=True):
                 "instance or an AnnotationSpec(factory, ...) instead."
                 % predictor.__name__) from exc
         return specs_for_predictor(
-            instance, prefix=prefix, add_best_allele=add_best_allele)
+            instance,
+            prefix=prefix,
+            add_best_allele=add_best_allele,
+            explicit_prefix=explicit_prefix,
+        )
 
     if not callable(getattr(predictor, "predict", None)):
         raise TypeError(
@@ -463,7 +478,11 @@ def specs_for_predictor(predictor, *, prefix=None, add_best_allele=True):
     return [
         AnnotationSpec(
             predictor=predictor,
-            output_column="%s_%s" % (col_prefix, field),
+            output_column=(
+                col_prefix
+                if explicit_prefix and len(fields) == 1
+                else _format_output_column(col_prefix, field)
+            ),
             field=field,
             add_best_allele=add_best_allele,
         )
