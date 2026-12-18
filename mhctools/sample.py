@@ -12,9 +12,7 @@
 
 """Multi-sample prediction runner across per-sample MHC allele sets."""
 
-import pandas as pd
-
-from .pred import COLUMNS
+from .pred import sample_results_dataframe
 
 
 class MultiSample:
@@ -62,13 +60,7 @@ class MultiSample:
 
     def predict_dataframe(self, peptides):
         """predict() flattened to a DataFrame with sample_name column."""
-        dfs = []
-        for sample_name, pp_list in self.predict(peptides).items():
-            for pp in pp_list:
-                dfs.append(pp.to_dataframe(sample_name))
-        if not dfs:
-            return pd.DataFrame(columns=COLUMNS)
-        return pd.concat(dfs, ignore_index=True)
+        return sample_results_dataframe(self.predict(peptides))
 
     # --- protein scanning ---
 
@@ -89,12 +81,5 @@ class MultiSample:
 
     def predict_proteins_dataframe(self, sequence_dict, peptide_lengths=None):
         """predict_proteins() flattened to a DataFrame with sample_name column."""
-        dfs = []
-        for sample_name, seq_dict in self.predict_proteins(
-                sequence_dict, peptide_lengths).items():
-            for seq_name, pp_list in seq_dict.items():
-                for pp in pp_list:
-                    dfs.append(pp.to_dataframe(sample_name))
-        if not dfs:
-            return pd.DataFrame(columns=COLUMNS)
-        return pd.concat(dfs, ignore_index=True)
+        return sample_results_dataframe(
+            self.predict_proteins(sequence_dict, peptide_lengths))

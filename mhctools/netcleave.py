@@ -58,7 +58,7 @@ from .base_predictor import (
     _normalize_sequence_dict,
     _peptide_contexts,
 )
-from .pred import COLUMNS, Kind, PeptideResult, Prediction
+from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 from .unsupported_residue import UnsupportedResidueError
 
 logger = logging.getLogger(__name__)
@@ -477,23 +477,15 @@ class NetCleave:
     def predict_dataframe(self, peptides, n_flanks=None, c_flanks=None,
                           sample_name=""):
         """``predict()`` flattened to a DataFrame."""
-        dfs = [pp.to_dataframe(sample_name)
-               for pp in self.predict(peptides, n_flanks, c_flanks)]
-        if not dfs:
-            return pd.DataFrame(columns=COLUMNS)
-        return pd.concat(dfs, ignore_index=True)
+        return peptide_results_dataframe(
+            self.predict(peptides, n_flanks, c_flanks), sample_name)
 
     def predict_proteins_dataframe(self, sequence_dict, peptide_lengths=None,
                                    flank_length=3, sample_name=""):
         """``predict_proteins()`` flattened to a DataFrame."""
-        dfs = []
-        for pp_list in self.predict_proteins(
-                sequence_dict, peptide_lengths, flank_length).values():
-            for pp in pp_list:
-                dfs.append(pp.to_dataframe(sample_name))
-        if not dfs:
-            return pd.DataFrame(columns=COLUMNS)
-        return pd.concat(dfs, ignore_index=True)
+        results = self.predict_proteins(
+            sequence_dict, peptide_lengths, flank_length)
+        return peptide_results_dataframe(results, sample_name)
 
 
 class NetCleave_I(NetCleave):

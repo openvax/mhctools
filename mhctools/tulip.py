@@ -57,7 +57,7 @@ import pandas as pd
 
 from .process_helpers import resolve_sidecar_python
 from .artifacts import resolve_artifact_path
-from .pred import COLUMNS, Kind, PeptideResult, Prediction
+from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 from .tcr import TCR
 
 
@@ -346,8 +346,5 @@ class Tulip:
 
     def predict_dataframe(self, peptides, tcrs, mhc=None, sample_name=""):
         """``predict()`` flattened to a DataFrame."""
-        dfs = [pp.to_dataframe(sample_name)
-               for pp in self.predict(peptides, tcrs, mhc=mhc)]
-        if not dfs:
-            return pd.DataFrame(columns=COLUMNS)
-        return pd.concat(dfs, ignore_index=True)
+        return peptide_results_dataframe(
+            self.predict(peptides, tcrs, mhc=mhc), sample_name)

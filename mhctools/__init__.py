@@ -31,7 +31,9 @@ if TYPE_CHECKING:
         canonical_kind as canonical_kind,
         intern_measurement_context as intern_measurement_context,
         merge_peptide_results as merge_peptide_results,
+        peptide_results_dataframe as peptide_results_dataframe,
         preds_from_rows as preds_from_rows,
+        sample_results_dataframe as sample_results_dataframe,
     )
     from .sample import (
         MultiSample as MultiSample,
@@ -442,7 +444,9 @@ _LAZY_IMPORTS = {
     "canonical_kind": (".pred", "canonical_kind"),
     "intern_measurement_context": (".pred", "intern_measurement_context"),
     "merge_peptide_results": (".pred", "merge_peptide_results"),
+    "peptide_results_dataframe": (".pred", "peptide_results_dataframe"),
     "preds_from_rows": (".pred", "preds_from_rows"),
+    "sample_results_dataframe": (".pred", "sample_results_dataframe"),
     "MultiSample": (".sample", "MultiSample"),
     "TCR": (".tcr", "TCR"),
     "caphla_allele_key": (".allele_formats", "caphla_allele_key"),
@@ -695,7 +699,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.28.2"
+__version__ = "4.29.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

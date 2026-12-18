@@ -54,6 +54,7 @@ from .pred import (
     PeptideResult,
     Prediction,
     canonical_kind,
+    peptide_results_dataframe,
 )
 from .processing_predictor import SCORING_MODES
 from .wrapper_base import NewModelPredictorMixin
@@ -632,14 +633,6 @@ class CleavagePeptidePredictor(NewModelPredictorMixin):
             flank_length: int = 0,
             sample_name: str = ""):
         """``predict_proteins()`` flattened to a DataFrame."""
-        import pandas as pd
-        from .pred import COLUMNS
-
-        dfs = []
-        for pp_list in self.predict_proteins(
-                sequence_dict, peptide_lengths, flank_length).values():
-            for pp in pp_list:
-                dfs.append(pp.to_dataframe(sample_name))
-        if not dfs:
-            return pd.DataFrame(columns=COLUMNS)
-        return pd.concat(dfs, ignore_index=True)
+        results = self.predict_proteins(
+            sequence_dict, peptide_lengths, flank_length)
+        return peptide_results_dataframe(results, sample_name)

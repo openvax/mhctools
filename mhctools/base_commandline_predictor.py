@@ -47,7 +47,7 @@ from .cleanup_context import CleanupFiles
 from .input_file_formats import create_input_peptides_files
 from .process_helpers import run_multiple_commands_redirect_stdout
 from .binding_prediction_collection import BindingPredictionCollection
-from .pred import PeptideResult, Prediction
+from .pred import PeptideResult, Prediction, peptide_results_dataframe
 
 logger = logging.getLogger(__name__)
 
@@ -1052,17 +1052,10 @@ class BaseCommandlinePredictor(BasePredictor):
         the predictor does not support are simply absent from the result rather
         than raising, so the DataFrame can be shorter than the input.
         """
-        import pandas as pd
-        from .pred import COLUMNS
-
-        dfs = [
-            pp.to_dataframe(sample_name)
-            for pp in self.predict_pairs(
-                peptides, alleles, skip_unsupported=skip_unsupported)
-            if pp is not None]
-        if not dfs:
-            return pd.DataFrame(columns=COLUMNS)
-        return pd.concat(dfs, ignore_index=True)
+        results = self.predict_pairs(
+            peptides, alleles, skip_unsupported=skip_unsupported)
+        return peptide_results_dataframe(
+            (result for result in results if result is not None), sample_name)
 
     def _require_alleles(self):
         """Guard the allele-consuming predict paths. alleles is optional at

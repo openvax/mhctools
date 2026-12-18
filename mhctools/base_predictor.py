@@ -35,6 +35,7 @@ from .pred import (
     Kind,
     PeptideResult,
     Prediction,
+    peptide_results_dataframe,
 )
 
 logger = logging.getLogger(__name__)
@@ -281,16 +282,8 @@ class BasePredictor:
     def predict_dataframe(
             self, peptides, sample_name="", n_flanks=None, c_flanks=None):
         """predict() flattened to a DataFrame."""
-        import pandas as pd
-        dfs = [
-            pp.to_dataframe(sample_name)
-            for pp in self.predict(
-                peptides, n_flanks=n_flanks, c_flanks=c_flanks)
-        ]
-        if not dfs:
-            from .pred import COLUMNS
-            return pd.DataFrame(columns=COLUMNS)
-        return pd.concat(dfs, ignore_index=True)
+        results = self.predict(peptides, n_flanks=n_flanks, c_flanks=c_flanks)
+        return peptide_results_dataframe(results, sample_name)
 
     def protein_flank_lengths(self):
         """Return the configured N- and C-terminal protein-scan window limits.
@@ -427,15 +420,8 @@ class BasePredictor:
 
     def predict_proteins_dataframe(self, sequence_dict, peptide_lengths=None, sample_name=""):
         """predict_proteins() flattened to a DataFrame."""
-        import pandas as pd
-        dfs = []
-        for name, pp_list in self.predict_proteins(sequence_dict, peptide_lengths).items():
-            for pp in pp_list:
-                dfs.append(pp.to_dataframe(sample_name))
-        if not dfs:
-            from .pred import COLUMNS
-            return pd.DataFrame(columns=COLUMNS)
-        return pd.concat(dfs, ignore_index=True)
+        results = self.predict_proteins(sequence_dict, peptide_lengths)
+        return peptide_results_dataframe(results, sample_name)
 
     def _default_pred_kind(self):
         """Override in subclasses to set the Kind for compat conversion."""

@@ -10,6 +10,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import pandas as pd
 import pytest
 
 from mhctools.pred import (
@@ -515,6 +516,31 @@ def test_predict_proteins_preserves_distinct_flanking_contexts():
     assert c_flanks[1] == "YA"
     assert n_flanks[5] == "CY"
     assert c_flanks[5] == "Z"
+
+
+def test_dataframe_paths_build_one_table_for_the_batch(monkeypatch):
+    predictor = FlankEchoPredictor()
+    proteins = {"repeat": "TTABCYYTTABCYY", "other": "SSABCYY"}
+    peptides = ["ABC", "ABC"]
+    flanks = dict(n_flanks=["TT", "SS"], c_flanks=["YY", "YY"])
+    exact = predictor.predict(peptides, **flanks)
+    scan = predictor.predict_proteins(proteins)
+    expected_exact = pd.concat(
+        [r.to_dataframe("s") for r in exact], ignore_index=True)
+    expected_scan = pd.concat(
+        [r.to_dataframe("s") for group in scan.values() for r in group],
+        ignore_index=True)
+
+    def reject_per_occurrence_frame(*args, **kwargs):
+        pytest.fail("Batch formatting called PeptideResult.to_dataframe")
+
+    monkeypatch.setattr(PeptideResult, "to_dataframe", reject_per_occurrence_frame)
+    pd.testing.assert_frame_equal(
+        predictor.predict_dataframe(peptides, sample_name="s", **flanks),
+        expected_exact, check_exact=True)
+    pd.testing.assert_frame_equal(
+        predictor.predict_proteins_dataframe(proteins, sample_name="s"),
+        expected_scan, check_exact=True)
 
 
 @pytest.mark.parametrize("lengths", [[3], [4, 3]])

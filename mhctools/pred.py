@@ -15,9 +15,11 @@
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from functools import lru_cache
+from itertools import chain
 from numbers import Real
 from typing import Optional
 
@@ -888,12 +890,7 @@ class PeptideResult:
     # --- dataframe ---
 
     def to_dataframe(self, sample_name=""):
-        import pandas as pd
-
-        rows = [p.to_row(sample_name) for p in self.preds]
-        if not rows:
-            return pd.DataFrame(columns=COLUMNS)
-        return pd.DataFrame(rows, columns=COLUMNS)
+        return peptide_results_dataframe([self], sample_name)
 
     # --- best_by (public, direction-aware) ---
 
@@ -941,6 +938,70 @@ class PeptideResult:
         (see :data:`VALUE_BEST_DIRECTIONS`). Raises ``ValueError`` for kinds
         without a registered ``value`` direction."""
         return self.best_by(kind, "value")
+
+
+def peptide_results_dataframe(results, sample_name=""):
+    """Convert a peptide batch or protein scan to one prediction table.
+
+    Parameters
+    ----------
+    results : iterable of PeptideResult or mapping
+        Output of ``predict()`` or ``predict_proteins()``. Protein mappings
+        are traversed in insertion order, retaining repeated occurrences.
+    sample_name : str, optional
+        Sample name for every row.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per prediction in native order, with the canonical
+        columns even when no predictions were returned.
+    """
+    return sample_results_dataframe({sample_name: results})
+
+
+def sample_results_dataframe(samples):
+    """Convert the output of a multi-sample prediction to one table.
+
+    Parameters
+    ----------
+    samples : mapping
+        Sample names mapped to peptide results or protein scans, as
+        returned by ``MultiSample.predict()`` or ``MultiSample.predict_proteins()``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Canonical prediction rows in sample, occurrence and prediction order.
+    """
+    import pandas as pd
+
+    rows = []
+    null_blocks = defaultdict(list)
+    for sample_name, results in samples.items():
+        if isinstance(results, Mapping):
+            results = chain.from_iterable(results.values())
+        for result in results:
+            occurrence = [pred.to_row(sample_name) for pred in result.preds]
+            block = slice(len(rows), len(rows) + len(occurrence))
+            rows.extend(occurrence)
+            # With per-occurrence frames, an entirely missing column (also
+            # every column of an empty result) contributed object dtype.
+            for column in COLUMNS:
+                if not occurrence or (occurrence[0][column] is None and
+                                      all(row[column] is None for row in occurrence)):
+                    null_blocks[column].append(block)
+
+    frame = pd.DataFrame.from_records(rows, columns=COLUMNS)
+    for column, blocks in null_blocks.items():
+        if frame[column].dtype != object:
+            # Keep NaN within partially populated occurrences, and None
+            # where the whole occurrence lacked this field.
+            values = frame[column].to_numpy(dtype=object, copy=True)
+            for block in blocks:
+                values[block] = None
+            frame[column] = pd.Series(values, dtype=object)
+    return frame
 
 
 def merge_peptide_results(result_lists) -> list[PeptideResult]:

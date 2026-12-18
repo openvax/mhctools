@@ -24,9 +24,7 @@ allele-independent ``kind_support`` shape used by Calis, DeepTAP, and ERAMER.
 import inspect
 from typing import TYPE_CHECKING, Any
 
-import pandas as pd
-
-from .pred import COLUMNS
+from .pred import peptide_results_dataframe
 
 
 class NewModelPredictorMixin:
@@ -69,13 +67,8 @@ class NewModelPredictorMixin:
             call_kwargs["n_flanks"] = n_flanks
         if c_flanks is not None and (accepts_var_kw or "c_flanks" in params):
             call_kwargs["c_flanks"] = c_flanks
-        dfs = [
-            pp.to_dataframe(sample_name)
-            for pp in self.predict(peptides, **call_kwargs)
-        ]
-        if not dfs:
-            return pd.DataFrame(columns=COLUMNS)
-        return pd.concat(dfs, ignore_index=True)
+        return peptide_results_dataframe(
+            self.predict(peptides, **call_kwargs), sample_name)
 
 
 class AlleleFreePredictor(NewModelPredictorMixin):
