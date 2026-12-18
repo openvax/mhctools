@@ -44,6 +44,7 @@ from .pred import (
     Kind,
     PeptideResult,
     Prediction,
+    peptide_results_dataframe,
 )
 
 
@@ -362,13 +363,8 @@ class ProcessingPredictor:
     def predict_dataframe(self, peptides, n_flanks=None, c_flanks=None,
                           sample_name=""):
         """``predict()`` flattened to a DataFrame."""
-        import pandas as pd
-        from .pred import COLUMNS
-        dfs = [pp.to_dataframe(sample_name)
-               for pp in self.predict(peptides, n_flanks, c_flanks)]
-        if not dfs:
-            return pd.DataFrame(columns=COLUMNS)
-        return pd.concat(dfs, ignore_index=True)
+        return peptide_results_dataframe(
+            self.predict(peptides, n_flanks, c_flanks), sample_name)
 
     def predict_proteins(self, sequence_dict, peptide_lengths=None,
                          flank_length=0):
@@ -425,16 +421,9 @@ class ProcessingPredictor:
             self, sequence_dict, peptide_lengths=None,
             flank_length=0, sample_name=""):
         """``predict_proteins()`` flattened to a DataFrame."""
-        import pandas as pd
-        from .pred import COLUMNS
-        dfs = []
-        for name, pp_list in self.predict_proteins(
-                sequence_dict, peptide_lengths, flank_length).items():
-            for pp in pp_list:
-                dfs.append(pp.to_dataframe(sample_name))
-        if not dfs:
-            return pd.DataFrame(columns=COLUMNS)
-        return pd.concat(dfs, ignore_index=True)
+        results = self.predict_proteins(
+            sequence_dict, peptide_lengths, flank_length)
+        return peptide_results_dataframe(results, sample_name)
 
     def predict_cleavage_sites(self, sequence_dict):
         """

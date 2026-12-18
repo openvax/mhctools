@@ -44,6 +44,10 @@ and [sample helper](https://github.com/openvax/mhctools/blob/master/mhctools/sam
 
 ::: mhctools.MultiSample
 
+::: mhctools.peptide_results_dataframe
+
+::: mhctools.sample_results_dataframe
+
 ## Protein-scan flank windows
 
 `BasePredictor.protein_flank_lengths()` returns the maximum upstream and

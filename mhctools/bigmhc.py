@@ -29,15 +29,14 @@ import importlib
 import os
 import sys
 
-import pandas as pd
 import torch
 
 from .artifacts import resolve_artifact_path
 from .pred import (
-    COLUMNS,
     Kind,
     PeptideResult,
     Prediction,
+    peptide_results_dataframe,
 )
 from .wrapper_base import NewModelPredictorMixin
 from .allele_normalization import normalize_allele_name
@@ -336,11 +335,8 @@ class BigMHC(NewModelPredictorMixin):
 
     def predict_pairs_dataframe(self, peptides, alleles=None, sample_name=""):
         """``predict_pairs()`` flattened to a DataFrame."""
-        dfs = [pp.to_dataframe(sample_name)
-               for pp in self.predict_pairs(peptides, alleles)]
-        if not dfs:
-            return pd.DataFrame(columns=COLUMNS)
-        return pd.concat(dfs, ignore_index=True)
+        return peptide_results_dataframe(
+            self.predict_pairs(peptides, alleles), sample_name)
 
     def predict(self, peptides):
         """Predict scores for peptides against all alleles.

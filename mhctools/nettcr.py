@@ -41,7 +41,7 @@ import pandas as pd
 from ._tflite_numpy import NumpyTFLiteInterpreter
 from .artifacts import resolve_artifact_path
 from .unsupported_residue import UnsupportedResidueError
-from .pred import COLUMNS, Kind, PeptideResult, Prediction
+from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 from .tcr import TCR
 
 
@@ -394,14 +394,10 @@ class NetTCR:
                     % peptide_col)
             peptide_list = peptides[peptide_col].tolist()
             row_tcrs = self._tcrs_from_dataframe(peptides, cdr_cols=cdr_cols)
-            dfs = [pp.to_dataframe(sample_name)
-                   for pp in self.predict_pairs(zip(peptide_list, row_tcrs))]
+            results = self.predict_pairs(zip(peptide_list, row_tcrs))
         else:
             if tcrs is None:
                 raise ValueError(
                     "tcrs is required unless peptides is a DataFrame")
-            dfs = [pp.to_dataframe(sample_name)
-                   for pp in self.predict(peptides, tcrs)]
-        if not dfs:
-            return pd.DataFrame(columns=COLUMNS)
-        return pd.concat(dfs, ignore_index=True)
+            results = self.predict(peptides, tcrs)
+        return peptide_results_dataframe(results, sample_name)

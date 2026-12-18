@@ -55,11 +55,11 @@ from .base_predictor import _normalize_sequence_dict, _peptide_contexts
 from .cleavage_peptide import CleavagePeptidePredictor
 from .foreignness import IEDBForeignness, NeoantigenFitness
 from .pred import (
-    COLUMNS,
     Kind,
     PeptideResult,
     canonical_kind,
     merge_peptide_results,
+    peptide_results_dataframe,
 )
 from .processing_predictor import ProcessingPredictor
 from .tesla import TESLAClassifier
@@ -1045,14 +1045,9 @@ class Panel(NewModelPredictorMixin):
             sample_name: str = "",
             **kwargs) -> pd.DataFrame:
         """``predict_proteins()`` flattened to a tidy DataFrame."""
-        dfs = []
-        for pp_list in self.predict_proteins(
-                sequence_dict,
-                peptide_lengths=peptide_lengths,
-                flank_length=flank_length,
-                **kwargs).values():
-            for pp in pp_list:
-                dfs.append(pp.to_dataframe(sample_name))
-        if not dfs:
-            return pd.DataFrame(columns=COLUMNS)
-        return pd.concat(dfs, ignore_index=True)
+        results = self.predict_proteins(
+            sequence_dict,
+            peptide_lengths=peptide_lengths,
+            flank_length=flank_length,
+            **kwargs)
+        return peptide_results_dataframe(results, sample_name)

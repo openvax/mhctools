@@ -26,7 +26,7 @@ import re
 from .artifacts import resolve_artifact_path
 from .allele_formats import caphla_allele_key
 from .allele_normalization import parse_allele
-from .pred import COLUMNS, Kind, PeptideResult, Prediction
+from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 from .unsupported_residue import UnsupportedResidueError
 from .wrapper_base import NewModelPredictorMixin
 
@@ -325,13 +325,8 @@ class CapHLA(NewModelPredictorMixin):
 
     def predict_pairs_dataframe(self, peptides, alleles=None, sample_name=""):
         """Flatten :meth:`predict_pairs` to one canonical row per output kind."""
-        import pandas as pd
-        frames = [
-            result.to_dataframe(sample_name)
-            for result in self.predict_pairs(peptides, alleles)]
-        if not frames:
-            return pd.DataFrame(columns=COLUMNS)
-        return pd.concat(frames, ignore_index=True)
+        return peptide_results_dataframe(
+            self.predict_pairs(peptides, alleles), sample_name)
 
     def predict(self, peptides):
         """Predict each peptide against every configured allele."""

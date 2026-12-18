@@ -113,6 +113,19 @@ df = predictor.predict_dataframe(["SIINFEKL"], sample_name="pat001")
 df = predictor.predict_proteins_dataframe({"TP53": "MEEPQ..."}, sample_name="pat001")
 ```
 
+If you already have results from `predict()` or `predict_proteins()`, convert
+the whole batch without running the predictor again.
+
+```python
+from mhctools import peptide_results_dataframe
+
+df = peptide_results_dataframe(results, sample_name="pat001")
+```
+
+For results from `MultiSample`, use `mhctools.sample_results_dataframe(results)`
+to keep each sample's name. Both functions preserve occurrence order and
+return the same columns for empty batches.
+
 The columns are the same for every predictor, and are defined once as
 `mhctools.pred.COLUMNS`:
 
