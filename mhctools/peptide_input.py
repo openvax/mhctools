@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, fields, replace
+from dataclasses import dataclass, fields, replace
 import hashlib
 import json
 import math
@@ -96,7 +96,25 @@ class PeptideContext:
 
     def to_dict(self):
         """Return a JSON-friendly representation."""
-        return asdict(self)
+        return {
+            "administration_route": self.administration_route,
+            "formulation": self.formulation,
+            "cargo": self.cargo,
+            "administered_material": self.administered_material,
+            "released_material": self.released_material,
+            "measured_analyte": self.measured_analyte,
+            "study_id": self.study_id,
+            "assay_species": self.assay_species,
+            "matrix": self.matrix,
+            "cell_type": self.cell_type,
+            "cell_subtype": self.cell_subtype,
+            "maturation_state": self.maturation_state,
+            "readout": self.readout,
+            "timepoint": self.timepoint,
+            "time_unit": self.time_unit,
+            "conditions": self.conditions,
+            "schema_version": self.schema_version,
+        }
 
     @classmethod
     def from_dict(cls, value):
@@ -213,7 +231,20 @@ class PeptideInput:
 
     def to_dict(self, *, compact=False):
         """Return a JSON-friendly representation, optionally omitting defaults."""
-        result = asdict(self)
+        ctx = self.context
+        result = {
+            "sequence": self.sequence,
+            "n_term": self.n_term,
+            "c_term": self.c_term,
+            "attachments": self.attachments,
+            "occurrence_id": self.occurrence_id,
+            "source_sequence_name": self.source_sequence_name,
+            "source_start": self.source_start,
+            "source_gene": self.source_gene,
+            "source_species": self.source_species,
+            "context": ctx.to_dict() if ctx is not None else None,
+            "schema_version": self.schema_version,
+        }
         if compact:
             defaults = {
                 "attachments": (), "occurrence_id": None,

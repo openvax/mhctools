@@ -959,3 +959,99 @@ def test_parent_peptide_and_pmhc_half_lives_remain_distinct():
     half_life_kinds = (Kind.pMHC_stability, Kind.peptide_half_life)
     assert len(set(half_life_kinds)) == 2
     assert {value_unit(k) for k in half_life_kinds} == {"hours"}
+
+
+def test_prediction_to_dict_matches_asdict_exactly_and_returns_fresh_dicts():
+    """Regression for #742: direct to_dict matches dataclasses.asdict() in keys and values."""
+    from dataclasses import asdict
+    from mhctools.peptide_input import PeptideContext, PeptideInput
+    from mhctools.pred import MeasurementContext
+
+    minimal = Prediction(
+        kind=Kind.pMHC_affinity,
+        score=0.85,
+        peptide="SIINFEKL",
+        allele="HLA-A*02:01",
+        value=120.5,
+        percentile_rank=0.8,
+        source_sequence_name="OVA",
+        offset=257,
+        predictor_name="mhcflurry",
+        predictor_version="2.1.0",
+    )
+    ctx = PeptideContext(
+        administration_route="iv",
+        study_id="study-1",
+        matrix="serum",
+        timepoint=2.5,
+        time_unit="hours",
+        conditions=(("pH", "7.4"), ("temp", "37C")),
+    )
+    pi = PeptideInput(
+        sequence="SIINFEKL",
+        n_term="acetylated",
+        c_term="amidated",
+        attachments=(("N", "PEG4"), ("K7", "biotin")),
+        occurrence_id="occ-1",
+        source_sequence_name="OVA",
+        source_start=257,
+        source_gene="SERPINB14",
+        source_species="Gallus gallus",
+        context=ctx,
+    )
+    mc = MeasurementContext(
+        estimate_type="observed",
+        status="available",
+        analyte="peptide",
+        compartment="plasma",
+        matrix="serum",
+        unit="hours",
+        transform="linear",
+        score_semantics="confidence",
+        timepoint=1.0,
+        time_unit="hours",
+        time_origin="dose",
+        series_id="s1",
+        detail="LC-MS",
+    )
+    rich = Prediction(
+        kind=Kind.peptide_half_life,
+        score=0.9,
+        peptide="SIINFEKL",
+        n_flank="LEQLE",
+        c_flank="TEWTS",
+        value=4.2,
+        source_sequence_name="OVA",
+        offset=257,
+        predictor_name="custom",
+        predictor_version="1.0",
+        measurement_context=mc,
+        peptide_input=pi,
+        cache_key="k123",
+    )
+
+    for obj in (minimal, rich, mc, pi, ctx):
+        direct = obj.to_dict()
+        expected = asdict(obj)
+        assert direct == expected
+        assert list(direct.keys()) == list(expected.keys())
+
+    # Nested dicts also match key order and return fresh copies per call
+    d1 = rich.to_dict()
+    assert list(d1["measurement_context"].keys()) == list(asdict(mc).keys())
+    assert list(d1["peptide_input"].keys()) == list(asdict(pi).keys())
+    assert list(d1["peptide_input"]["context"].keys()) == list(asdict(ctx).keys())
+    d1["peptide"] = "MUTATED"
+    d1["measurement_context"]["unit"] = "MUTATED"
+    d1["peptide_input"]["sequence"] = "MUTATED"
+    d1["peptide_input"]["context"]["matrix"] = "MUTATED"
+    assert rich.to_dict() == asdict(rich)
+
+    # Round-trip and compact PeptideInput serialization remain intact
+    assert Prediction.from_dict(minimal.to_dict()) == minimal
+    assert Prediction.from_dict(rich.to_dict()) == rich
+    assert PeptideInput("SIINFEKL").to_dict(compact=True) == {
+        "sequence": "SIINFEKL",
+        "n_term": "free",
+        "c_term": "free",
+    }

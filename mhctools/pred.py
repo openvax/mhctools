@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, fields
+from dataclasses import dataclass, fields
 from functools import lru_cache
 from numbers import Real
 from typing import Optional
@@ -212,7 +212,25 @@ class MeasurementContext:
 
     def to_dict(self):
         """Serialize to a JSON-friendly dictionary."""
-        return asdict(self)
+        return {
+            "estimate_type": self.estimate_type,
+            "status": self.status,
+            "analyte": self.analyte,
+            "compartment": self.compartment,
+            "matrix": self.matrix,
+            "unit": self.unit,
+            "transform": self.transform,
+            "score_semantics": self.score_semantics,
+            "class_label": self.class_label,
+            "concentration_basis": self.concentration_basis,
+            "pk_scope": self.pk_scope,
+            "timepoint": self.timepoint,
+            "time_unit": self.time_unit,
+            "time_origin": self.time_origin,
+            "series_id": self.series_id,
+            "detail": self.detail,
+            "schema_version": self.schema_version,
+        }
 
     @classmethod
     def from_dict(cls, value):
@@ -586,7 +604,26 @@ class Prediction:
 
     def to_dict(self):
         """Serialize to a JSON-friendly dict."""
-        return asdict(self)
+        mc = self.measurement_context
+        pi = self.peptide_input
+        return {
+            "kind": self.kind,
+            "score": self.score,
+            "peptide": self.peptide,
+            "allele": self.allele,
+            "tcr": self.tcr,
+            "n_flank": self.n_flank,
+            "c_flank": self.c_flank,
+            "value": self.value,
+            "percentile_rank": self.percentile_rank,
+            "source_sequence_name": self.source_sequence_name,
+            "offset": self.offset,
+            "predictor_name": self.predictor_name,
+            "predictor_version": self.predictor_version,
+            "measurement_context": mc.to_dict() if mc is not None else None,
+            "peptide_input": pi.to_dict() if pi is not None else None,
+            "cache_key": self.cache_key,
+        }
 
     @classmethod
     def from_dict(cls, d):
