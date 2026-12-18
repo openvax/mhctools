@@ -17,7 +17,7 @@ from numpy import testing
 import pandas as pd
 
 from mhcflurry import Class1AffinityPredictor
-from mhctools import MHCflurry, MHCflurry_Affinity, mhcflurry_composite_version
+from mhctools import MHCflurry, MHCflurry_Affinity, Panel, mhcflurry_composite_version
 from mhctools.pred import Kind
 
 import pytest
@@ -125,6 +125,17 @@ def test_mhcflurry_predict_proteins_matches_direct_flanked_prediction():
         direct.presentation_percentile.iloc[0],
         rtol=1e-6,
         atol=1e-6)
+
+
+def test_panel_matches_standalone_mhcflurry_protein_scans():
+    model = MHCflurry(alleles=[DEFAULT_ALLELE], default_peptide_lengths=[9])
+    proteins = {"p": "MAAGVTDVGMAVATGSWDSFLK", "repeat": "VTDVGMAVA"}
+    direct = model.predict_proteins_dataframe(proteins)
+    for panel in (Panel([model]), Panel([Panel([model])], default_peptide_lengths=9)):
+        assert panel.resolve_peptide_lengths() == [9]
+        assert panel.protein_input_flank_lengths() == model.protein_flank_lengths()
+        pd.testing.assert_frame_equal(
+            panel.predict_proteins_dataframe(proteins), direct, rtol=1e-6, atol=1e-6)
 
 
 @pytest.mark.parametrize("mode", ["haplotype", "per_allele"])

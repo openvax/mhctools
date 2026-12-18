@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from mhctools import Panel, RandomBindingPredictor
 from mhctools.artifacts import resolve_artifact_path
 from mhctools.netcleave import (
     NetCleave,
@@ -99,7 +100,8 @@ def test_prediction_uses_writable_scratch_not_model_checkout(tmp_path, monkeypat
     assert not list((checkout / "output").iterdir())
 
 
-def test_predict_proteins_accepts_one_shot_peptide_lengths(tmp_path, monkeypatch):
+@pytest.fixture
+def fixed_netcleave(tmp_path, monkeypatch):
     checkout = tmp_path / "netcleave"
     checkout.mkdir()
     populate_snapshot(checkout, "netcleave")
@@ -115,6 +117,11 @@ def test_predict_proteins_accepts_one_shot_peptide_lengths(tmp_path, monkeypatch
         return [0.5] * len(requests)
 
     monkeypatch.setattr(predictor, "_run_netcleave", fake_run_netcleave)
+    return predictor, captured
+
+
+def test_predict_proteins_accepts_one_shot_peptide_lengths(fixed_netcleave):
+    predictor, captured = fixed_netcleave
     results = predictor.predict_proteins(
         {"p1": "SIINFEKLLDGH", "p2": "GILGFVFTLDGH"},
         peptide_lengths=iter([9]),
@@ -124,6 +131,18 @@ def test_predict_proteins_accepts_one_shot_peptide_lengths(tmp_path, monkeypatch
     assert [r.cleavage.peptide for r in results["p1"] if r.cleavage is not None] == ["SIINFEKLL"]
     assert [r.cleavage.peptide for r in results["p2"] if r.cleavage is not None] == ["GILGFVFTL"]
     assert [req[0] for req in captured] == ["SIINFEKLL", "GILGFVFTL"]
+
+
+def test_panel_preserves_netcleave_defaults_and_empty_terminal_results(fixed_netcleave):
+    predictor, _ = fixed_netcleave
+    protein = "MAAGVTDVGMAVATGSWDSFLK"
+    panel = Panel([predictor])
+    assert panel.protein_input_flank_lengths() == (0, 3)
+    direct = predictor.predict_proteins(protein)
+    assert panel.predict_proteins(protein) == direct
+    mixed = Panel([predictor, RandomBindingPredictor()]).predict_proteins(protein)
+    assert [r.cleavage for r in mixed["seq"]] == [r.cleavage for r in direct["seq"]]
+    assert all(r.affinity is not None for r in mixed["seq"])
 
 
 @pytest.mark.parametrize("csv_body", [

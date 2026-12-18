@@ -60,6 +60,26 @@ separate inputs and are not defined by the scan-window limits. Custom scanner
 subclasses should override this public method instead of the former private
 `_predict_protein_flank_lengths` hook.
 
+### Preparing a protein fragment for a Panel
+
+`Panel.resolve_peptide_lengths()` reports the lengths that the scanner uses.
+A call override takes priority, followed by the panel's explicit
+`default_peptide_lengths`, then the first configured step in depth-first
+order. The fallback is `[9]`. Querying an uninitialized class only reads its
+class defaults. Pass an instance to include settings learned during construction.
+
+`Panel.protein_input_flank_lengths()` reports how much sequence to retain
+on each side of the candidate windows. A panel with steps requiring `(5, 1)`
+and `(0, 4)` needs `(5, 4)` for input preparation. Each step still receives
+its own flanks. Peptide-only panels return `(0, 0)`. If any step needs the
+whole protein or has unknown limits, the result is `None` and callers should
+keep the entire sequence.
+
+For a single native predictor, wrapping it in a panel preserves its scan
+order and predictions. A mixed panel scans all steps at shared lengths and
+aligns their results by source, offset and peptide. Use lengths supported by
+every step.
+
 ## Inputs
 
 [`TCR`][mhctools.TCR] carries receptor sequences and gene identifiers.

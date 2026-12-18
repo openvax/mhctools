@@ -31,6 +31,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 import inspect
+from numbers import Integral
 from types import MappingProxyType
 from typing import Any
 
@@ -939,21 +940,87 @@ class Panel(NewModelPredictorMixin):
 
         return df
 
-    def _resolve_peptide_lengths(self, peptide_lengths) -> list[int]:
+    def resolve_peptide_lengths(
+            self, peptide_lengths: int | Iterable[int] | None = None) -> list[int]:
+        """Return the lengths this panel will scan, in scan order.
+
+        Parameters
+        ----------
+        peptide_lengths : int or iterable of int, optional
+            Override for this call, as in :meth:`predict_proteins`.
+
+        Returns
+        -------
+        list of int
+            A fresh list. An explicit panel default takes precedence over
+            the first configured step in depth-first order. Lazy classes
+            contribute only defaults available without construction.
+            With no configured lengths the panel scans 9-mers.
+        """
         if peptide_lengths is None:
-            if self.default_peptide_lengths is not None:
-                return list(self.default_peptide_lengths)
-            for _, step in self.steps:
+            # Apply the fallback only once, after all nested steps.
+            pending: list[Any] = [self]
+            while pending:
+                step = pending.pop()
                 member_lengths = getattr(step, "default_peptide_lengths", None)
-                if member_lengths:
-                    return list(member_lengths)
-            return [9]
-        if isinstance(peptide_lengths, int):
-            return [peptide_lengths]
-        lengths = list(peptide_lengths)
-        if not lengths:
-            raise ValueError("peptide_lengths must be a non-empty list of ints")
-        return lengths
+                if member_lengths and not isinstance(member_lengths, property):
+                    peptide_lengths = member_lengths
+                    break
+                if isinstance(step, Panel):
+                    pending.extend(child for _, child in reversed(step.steps))
+            else:
+                return [9]
+        lengths = ([peptide_lengths] if isinstance(peptide_lengths, int)
+                   else list(peptide_lengths))
+        if not lengths or any(
+                isinstance(n, bool) or not isinstance(n, Integral) or n <= 0
+                for n in lengths):
+            raise ValueError("peptide_lengths must be a non-empty list of positive ints")
+        return [int(n) for n in lengths]
+
+    def protein_input_flank_lengths(self) -> tuple[int, int] | None:
+        """Return the context to retain when preparing a protein fragment.
+
+        Returns
+        -------
+        tuple of int or None
+            Maximum required upstream and downstream residues, independently
+            across all steps. Peptide-only panels return ``(0, 0)``. Keep
+            the full sequence if any step uses the whole protein or has
+            unknown requirements (``None``), including unresolved lazy scanners.
+
+        Notes
+        -----
+        Each step still uses its own inference window. The panel maximum
+        must never be used to construct individual prediction flanks.
+        """
+        upstream = downstream = 0
+        for name, step in self.steps:
+            if isinstance(step, (ProcessingPredictor, CleavagePeptidePredictor)):
+                return None
+            if not callable(getattr(step, "predict_proteins", None)):
+                if getattr(step, "uses_flanking_sequences", False):
+                    return None
+                continue
+            resolver = getattr(step, "protein_input_flank_lengths", None)
+            if resolver is None:
+                resolver = getattr(step, "protein_flank_lengths", None)
+            if inspect.isclass(step) or not callable(resolver):
+                if getattr(step, "uses_flanking_sequences", None) is False:
+                    continue
+                return None
+            limits = resolver()
+            if limits is None:
+                return None
+            if (not isinstance(limits, (tuple, list)) or len(limits) != 2
+                    or any(isinstance(n, bool) or not isinstance(n, Integral) or n < 0
+                           for n in limits)):
+                raise ValueError(
+                    f"Panel step {name!r} must declare two nonnegative integer "
+                    f"flank lengths or None, got {limits!r}")
+            upstream = max(upstream, int(limits[0]))
+            downstream = max(downstream, int(limits[1]))
+        return upstream, downstream
 
     def predict_proteins(
             self,
@@ -961,47 +1028,64 @@ class Panel(NewModelPredictorMixin):
             peptide_lengths=None,
             flank_length: int = 0,
             **kwargs) -> dict[str, list[PeptideResult]]:
-        """Scan full proteins across every step and merge per window."""
+        """Scan at the shared lengths, preserving each step's native context.
+
+        A single native scanner retains its result order. With multiple
+        steps, results are aligned by source, offset and peptide. The
+        optional ``flank_length`` records flanks on peptide-only and
+        whole-protein results without changing model inputs.
+        """
         self._validate_extra_kwargs(kwargs)
         sequence_dict = _normalize_sequence_dict(sequence_dict)
-        lengths = self._resolve_peptide_lengths(peptide_lengths)
-        contexts = list(
-            _peptide_contexts(sequence_dict, lengths, flank_length=flank_length)
-        )
-        if not contexts:
+        lengths = self.resolve_peptide_lengths(peptide_lengths)
+        if not sequence_dict or max(map(len, sequence_dict.values())) < min(lengths):
             return {}
 
         resolved_steps = self._ensure_instantiated_steps()
+        if len(resolved_steps) == 1 and not flank_length and not kwargs:
+            scan = getattr(resolved_steps[0][1], "predict_proteins", None)
+            if callable(scan):
+                return scan(sequence_dict, peptide_lengths=lengths)
+
+        contexts = _peptide_contexts(sequence_dict, lengths, flank_length=flank_length)
+        by_source = defaultdict(list)
+        for ctx in contexts:
+            by_source[ctx.source_sequence_name].append(ctx)
         unique_peptides = list(dict.fromkeys(ctx.peptide for ctx in contexts))
         per_step_by_key: list[dict[tuple[str, int, str], PeptideResult]] = []
 
-        for _, step in resolved_steps:
-            if isinstance(step, (ProcessingPredictor, CleavagePeptidePredictor, Panel)):
-                raw_by_seq = step.predict_proteins(
-                    sequence_dict,
-                    peptide_lengths=lengths,
-                    flank_length=flank_length,
-                )
-                indexed = {
-                    (seq_name, res.offset, res.peptide): res
-                    for seq_name, res_list in raw_by_seq.items()
-                    for res in res_list
-                }
-                per_step_by_key.append(indexed)
-            elif (callable(getattr(step, "predict_proteins", None))
-                  and getattr(step, "uses_flanking_sequences", False)):
-                raw_by_seq = step.predict_proteins(
-                    sequence_dict, peptide_lengths=lengths)
-                indexed = {
-                    (seq_name, res.offset, res.peptide): res
-                    for seq_name, res_list in raw_by_seq.items()
-                    for res in res_list
-                }
-                per_step_by_key.append(indexed)
+        for name, step in resolved_steps:
+            scan = getattr(step, "predict_proteins", None)
+            peptide_only = getattr(step, "uses_flanking_sequences", None) is False
+            if callable(scan) and not (peptide_only and kwargs):
+                options = {}
+                if isinstance(step, (ProcessingPredictor, CleavagePeptidePredictor, Panel)):
+                    options["flank_length"] = flank_length
+                raw_by_seq = scan(sequence_dict, peptide_lengths=lengths, **options)
+                indexed = {}
+                for seq_name, windows in by_source.items():
+                    results = raw_by_seq.get(seq_name, ())
+                    if len(results) != len(windows):
+                        raise ValueError(
+                            f"Panel step {name!r} returned {len(results)} results "
+                            f"for {len(windows)} windows of {seq_name!r}")
+                    for window, res in zip(windows, results):
+                        # Empty results have no coordinates. Native scanners
+                        # report them in place, e.g. NetCleave at a terminus.
+                        location = res if res.preds else window
+                        indexed[(seq_name, location.offset, location.peptide)] = res
+                    if peptide_only and flank_length:
+                        # Record flanks after aligning the native batch, which
+                        # may have been scored in a different window order.
+                        for window in windows:
+                            key = (seq_name, window.offset, window.peptide)
+                            indexed[key] = PeptideResult(preds=tuple(
+                                replace(p, n_flank=window.n_flank, c_flank=window.c_flank)
+                                for p in indexed[key].preds))
             else:
                 flat_results = self._invoke_step(
                     step, unique_peptides, extra_kwargs=kwargs)
-                by_peptide = dict(zip(unique_peptides, flat_results))
+                by_peptide = dict(zip(unique_peptides, flat_results, strict=True))
                 indexed = {}
                 for ctx in contexts:
                     base_res = by_peptide[ctx.peptide]
@@ -1026,7 +1110,7 @@ class Panel(NewModelPredictorMixin):
                     indexed[(ctx.source_sequence_name, ctx.offset, ctx.peptide)] = (
                         PeptideResult(preds=relocated_preds)
                     )
-                per_step_by_key.append(indexed)
+            per_step_by_key.append(indexed)
 
         out: dict[str, list[PeptideResult]] = defaultdict(list)
         for ctx in contexts:
