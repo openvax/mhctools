@@ -136,6 +136,8 @@ class NetCleave:
                 "mhc_class must be one of %s, got %r"
                 % (self.VALID_CLASSES, mhc_class))
         self.mhc_class = mhc_class
+        self.default_peptide_lengths = (
+            list(DEFAULT_CLASS_I_PEPTIDE_LENGTHS) if mhc_class == "I" else [15])
         self.mhc_allele = mhc_allele
         self.netcleave_dir = str(resolve_artifact_path("netcleave", netcleave_path))
         self.python_executable = resolve_sidecar_python(
@@ -392,6 +394,17 @@ class NetCleave:
                 peptide, score, n_flank=n_flank, c_flank=c_flank))
         return results
 
+    def protein_input_flank_lengths(self):
+        """Return the context required to build the cleavage site.
+
+        Returns
+        -------
+        tuple of int
+            Only the downstream residues contribute to the input site.
+            The scanner can record additional flanks on its predictions.
+        """
+        return (0, _C_FLANK_REQUIRED)
+
     def predict_proteins(self, sequence_dict, peptide_lengths=None,
                          flank_length=3):
         """Score peptides scanned from full protein sequences.
@@ -413,11 +426,7 @@ class NetCleave:
         """
         sequence_dict = _normalize_sequence_dict(sequence_dict)
         if peptide_lengths is None:
-            peptide_lengths = (
-                list(DEFAULT_CLASS_I_PEPTIDE_LENGTHS)
-                if self.mhc_class == "I"
-                else [15]
-            )
+            peptide_lengths = self.default_peptide_lengths
         elif isinstance(peptide_lengths, int):
             peptide_lengths = [peptide_lengths]
         else:

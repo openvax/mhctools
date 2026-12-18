@@ -1,5 +1,7 @@
 """Tests for the Kind-aware composable Panel class."""
 
+import random
+
 import pandas as pd
 import pytest
 
@@ -323,6 +325,62 @@ def test_panel_annotate_class_steps_dedup_column_names_and_protein_scan():
     assert win.endolysosomal_cleavage is not None
     assert win.immunogenicity is not None
     assert win.peptide_half_life is not None
+
+
+def test_wrapping_a_binding_predictor_preserves_native_rows_and_scores():
+    proteins = {"p": "MAAGVTDVGMAVATGSWDSFLK", "repeat": "MAAGVTDVG"}
+    model = RandomBindingPredictor(alleles=["HLA-A*02:01"], default_peptide_lengths=[9])
+    panel = Panel([("binding", model)])
+    assert panel.resolve_peptide_lengths() == [9]
+    assert panel.protein_input_flank_lengths() == (0, 0)
+    # Replay the same random draws to detect changes in batch order.
+    state = random.getstate()
+    direct = model.predict_proteins_dataframe(proteins)
+    assert len(direct) == 15
+    for wrapped in (panel, Panel([panel])):
+        random.setstate(state)
+        pd.testing.assert_frame_equal(
+            wrapped.predict_proteins_dataframe(proteins), direct, check_exact=True)
+    random.setstate(state)
+    recorded = panel.predict_proteins_dataframe(proteins, flank_length=2)
+    assert recorded.n_flank.str.len().max() == recorded.c_flank.str.len().max() == 2
+    keys = ["source_sequence_name", "offset"]
+    pd.testing.assert_frame_equal(
+        recorded.set_index(keys).sort_index().drop(columns=["n_flank", "c_flank"]),
+        direct.set_index(keys).sort_index().drop(columns=["n_flank", "c_flank"]),
+        check_exact=True)
+
+
+def test_panel_scan_lengths_follow_nested_defaults_and_explicit_overrides():
+    model = RandomBindingPredictor(default_peptide_lengths=[10, 8])
+    implicit = Panel([Panel([Calis()]), Panel([model]), RandomBindingPredictor()])
+    explicit = Panel([implicit], default_peptide_lengths=11)
+    for panel, override, expected in (
+            (implicit, None, [10, 8]), (explicit, None, [11]),
+            (explicit, 9, [9]), (explicit, [9, 8], [9, 8])):
+        assert panel.resolve_peptide_lengths(override) == expected
+        rows = panel.predict_proteins({"p": "MAAGVTDVGMAV"}, peptide_lengths=override)["p"]
+        assert [(len(r.peptide), r.offset) for r in rows] == [
+            (length, i) for length in expected for i in range(13 - length)]
+    implicit.resolve_peptide_lengths().clear()
+    assert model.default_peptide_lengths == [10, 8]
+    for invalid in ([], [0], [-1], [True], [8.5]):
+        with pytest.raises(ValueError, match="non-empty"):
+            explicit.resolve_peptide_lengths(invalid)
+
+
+def test_panel_lazy_steps_and_whole_protein_context():
+    lazy = Panel([Calis])
+    assert lazy.resolve_peptide_lengths() == [9]
+    assert lazy.protein_input_flank_lengths() == (0, 0)
+    assert len(lazy.predict_proteins("MAAGVTDVGMAV")["seq"]) == 4
+    for step in (_StubProteasome({"A": 0.2}), ITCellCleavage("S").as_peptide_predictor()):
+        panel = Panel([lazy, Panel([step])], default_peptide_lengths=9)
+        assert panel.protein_input_flank_lengths() is None
+        protein = "MAAGVTDVGMAV"
+        direct = step.predict_proteins(protein, peptide_lengths=[9], flank_length=2)
+        mixed = panel.predict_proteins(protein, flank_length=2)
+        assert [r.preds[-1] for r in mixed["seq"]] == [r.preds[0] for r in direct["seq"]]
 
 
 def test_panel_validation_errors():
