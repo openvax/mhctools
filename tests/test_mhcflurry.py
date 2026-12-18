@@ -128,6 +128,56 @@ def test_mhcflurry_predict_proteins_matches_direct_flanked_prediction():
 
 
 @pytest.mark.parametrize("mode", ["haplotype", "per_allele"])
+def test_shared_affinity_matches_separate_native_calls(monkeypatch, mode):
+    alleles = ["HLA-B*07:02", "HLA-A*02:01"]
+    peptides = ["GILGFVFTL", "SIINFEKL", "GILGFVFTL"]
+    flanks = dict(n_flanks=["MA", "", "W"], c_flanks=["", "GG", "K"])
+    model = MHCflurry(alleles=alleles, presentation_allele_mode=mode)
+    backend = model.predictor
+    affinity = backend.affinity_predictor
+    expected_affinity = affinity.predict_to_dataframe(
+        peptides=peptides * len(alleles),
+        alleles=[a for a in alleles for _ in peptides],
+        include_percentile_ranks=True)
+    expected_presentation = backend.predict(
+        peptides=peptides,
+        alleles=alleles if mode == "haplotype" else {a: [a] for a in alleles},
+        include_affinity_percentile=False, verbose=0, **flanks)
+
+    calls = []
+    cartesian = affinity.predict_cartesian_pan_allele
+
+    def record_pairs(peptides, alleles, **kwargs):
+        calls.append((list(peptides.sequences), list(alleles)))
+        return cartesian(peptides=peptides, alleles=alleles, **kwargs)
+
+    def reject_second_pass(**kwargs):
+        pytest.fail("The native presentation call already evaluated these affinities")
+
+    monkeypatch.setattr(affinity, "predict_cartesian_pan_allele", record_pairs)
+    monkeypatch.setattr(affinity, "predict_to_dataframe", reject_second_pass)
+    results = model.predict(peptides, **flanks)
+    assert calls == [(peptides, sorted(alleles))]
+    assert [r.peptide for r in results] == peptides
+    for i, result in enumerate(results):
+        affinities = result.filter(kind=Kind.pMHC_affinity)
+        expected = expected_affinity.iloc[i::len(peptides)]
+        assert [p.allele for p in affinities] == alleles
+        # The flat and Cartesian network paths reduce in different precision.
+        testing.assert_allclose([p.value for p in affinities], expected.prediction, rtol=1e-5)
+        testing.assert_allclose(
+            [p.percentile_rank for p in affinities], expected.prediction_percentile,
+            rtol=0, atol=0.001)
+        presentations = result.filter(kind=Kind.pMHC_presentation)
+        expected = expected_presentation[expected_presentation.peptide_num == i]
+        assert [p.allele for p in presentations] == expected.best_allele.tolist()
+        testing.assert_allclose([p.score for p in presentations], expected.presentation_score)
+        testing.assert_allclose(
+            [p.percentile_rank for p in presentations], expected.presentation_percentile)
+        assert result.processing.score == expected.processing_score.iloc[0]
+
+
+@pytest.mark.parametrize("mode", ["haplotype", "per_allele"])
 def test_mhcflurry_native_scan_reuses_complete_contexts(monkeypatch, mode):
     """The #626 scan retains occurrences with bit-identical repeated scores."""
     proteins = dict(

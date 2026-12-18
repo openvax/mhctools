@@ -519,10 +519,12 @@ class MHCflurry(BasePredictor):
         when ``presentation_allele_mode`` is ``"haplotype"`` and per-allele
         when it is ``"per_allele"``.
 
-        Uses batch prediction across alleles for affinity. For presentation,
-        haplotype mode passes the allele list as one MHCflurry sample genotype;
-        per-allele mode passes a sample-to-one-allele dict.
+        Native MHCflurry evaluates the union of all sample alleles once.
+        Each single-allele sample supplies its own affinity. In haplotype
+        mode a joint sample supplies MHCflurry's winner and presentation.
         """
+        from mhcflurry import Class1AffinityPredictor, Class1PresentationPredictor
+
         from .pred import PeptideResult
 
         peptide_list, n_flank_list, c_flank_list = _check_flank_inputs(
@@ -534,46 +536,41 @@ class MHCflurry(BasePredictor):
                 c_flank_list = [""] * len(peptide_list)
         allele_list = list(self.alleles)
 
-        # Build cross product
-        batch_peptides = peptide_list * len(allele_list)
-        batch_requests = [a for a in allele_list for _ in peptide_list]
-        batch_alleles = [self._allele_model_names[a] for a in batch_requests]
-        batch_indices = list(range(len(peptide_list))) * len(allele_list)
-
-        # Single batched call for affinity
-        try:
-            aff_df = self.predictor.affinity_predictor.predict_to_dataframe(
-                peptides=batch_peptides,
-                alleles=batch_alleles,
-                include_percentile_ranks=self.include_affinity_percentile_ranks,
-            )
-        except ValueError as error:
-            translated = translate_mhcflurry_residue_error(error, peptide_list)
-            if translated is not None:
-                if translated is error:
-                    raise
-                raise translated from error
-            raise
-
-        if self.presentation_allele_mode == "haplotype":
-            presentation_alleles = list(dict.fromkeys(self._allele_model_names.values()))
-        else:
-            presentation_alleles = {
-                allele: [self._allele_model_names[allele]]
-                for allele in allele_list
-            }
+        affinity_predictor = self.predictor.affinity_predictor
+        # Custom predictors (including subclasses) can implement independent
+        # scores or omit affinities from their presentation results.
+        share_affinities = (
+            type(self.predictor) is Class1PresentationPredictor
+            and type(affinity_predictor) is Class1AffinityPredictor
+            and callable(getattr(affinity_predictor, "predict_cartesian_pan_allele", None))
+        )
+        haplotype = self.presentation_allele_mode == "haplotype"
+        genotype = list(dict.fromkeys(self._allele_model_names.values()))
+        samples = {a: [self._allele_model_names[a]] for a in allele_list}
+        # One allele already supplies both outputs. For multiple alleles
+        # retain the native genotype order, including its tie breaking.
+        joint_sample = "sample1" if share_affinities and haplotype and len(allele_list) > 1 else None
+        if joint_sample is not None:
+            samples[joint_sample] = genotype
 
         kwargs = {
             "peptides": peptide_list,
-            "alleles": presentation_alleles,
-            "include_affinity_percentile": False,
+            "alleles": genotype if haplotype and not share_affinities else samples,
+            "include_affinity_percentile": (
+                share_affinities and self.include_affinity_percentile_ranks),
             "verbose": 0,
         }
         if n_flank_list is not None:
             kwargs["n_flanks"] = n_flank_list
-        if c_flank_list is not None:
             kwargs["c_flanks"] = c_flank_list
         try:
+            if not share_affinities:
+                aff_df = affinity_predictor.predict_to_dataframe(
+                    peptides=peptide_list * len(allele_list),
+                    alleles=[self._allele_model_names[a]
+                             for a in allele_list for _ in peptide_list],
+                    include_percentile_ranks=self.include_affinity_percentile_ranks,
+                )
             pres_df = self.predictor.predict(**kwargs)
         except ValueError as error:
             translated = translate_mhcflurry_residue_error(error, peptide_list)
@@ -582,8 +579,16 @@ class MHCflurry(BasePredictor):
                     raise
                 raise translated from error
             raise
+
+        if joint_sample is not None:
+            joint = pres_df.sample_name == joint_sample
+            aff_df = pres_df.loc[~joint]
+            pres_df = pres_df.loc[joint]
+        elif share_affinities:
+            aff_df = pres_df
+
         expected_presentation_rows = len(peptide_list)
-        if self.presentation_allele_mode == "per_allele":
+        if not haplotype:
             expected_presentation_rows *= len(allele_list)
         if len(pres_df) != expected_presentation_rows:
             raise ValueError(
@@ -601,7 +606,7 @@ class MHCflurry(BasePredictor):
         seen_presentation_keys = set()
         for row_position, row in enumerate(pres_df.itertuples(index=False)):
             row_index = int(getattr(row, "peptide_num", row_position))
-            if self.presentation_allele_mode == "haplotype":
+            if haplotype:
                 model_allele = getattr(row, "best_allele", getattr(row, "allele", ""))
                 allele = next((a for a in allele_list
                                if self._allele_model_names[a] == model_allele), "")
@@ -636,13 +641,24 @@ class MHCflurry(BasePredictor):
                 row_index, getattr(row, "processing_score", None))
 
         groups = [list() for _ in peptide_list]
-        for row_index, allele, row in zip(
-                batch_indices, batch_requests, aff_df.itertuples(index=False), strict=True):
+        # Singleton samples and the legacy affinity call are allele-major.
+        pairs = ((i, a) for a in allele_list for i in range(len(peptide_list)))
+        for (row_index, allele), row in zip(pairs, aff_df.itertuples(index=False), strict=True):
             pep = row.peptide
-            affinity_nM = row.prediction
-            affinity_pct = (
-                row.prediction_percentile
-                if hasattr(row, 'prediction_percentile') else None)
+            if share_affinities:
+                if (row.sample_name != allele or row.peptide_num != row_index
+                        or pep != peptide_list[row_index]
+                        or row.best_allele != self._allele_model_names[allele]):
+                    raise ValueError(
+                        f"MHCflurry returned a misaligned affinity for peptide "
+                        f"index {row_index} and allele {allele!r}")
+                affinity_nM = row.affinity
+                affinity_pct = (
+                    row.affinity_percentile
+                    if self.include_affinity_percentile_ranks else None)
+            else:
+                affinity_nM = row.prediction
+                affinity_pct = getattr(row, "prediction_percentile", None)
 
             aff_score = max(0.0, min(1.0,
                 1.0 - math.log(max(affinity_nM, 1e-6)) / math.log(50000)))

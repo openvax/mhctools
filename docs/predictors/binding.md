@@ -140,6 +140,19 @@ results[0].processing.score      # antigen-processing score, not allele-specific
 - `"auto"` (the default) uses haplotype mode for up to six alleles and
   per-allele mode for larger panels.
 
+With native MHCflurry predictors that support Cartesian prediction,
+`predict()` and protein scans request all samples together. MHCflurry
+evaluates each peptide against the union of their alleles. The single-allele
+samples supply affinities and optional affinity percentiles. In haplotype
+mode, MHCflurry selects the winning allele and computes the presentation
+score and percentile for the full genotype.
+
+The Cartesian and standalone affinity calculations can differ slightly
+in floating-point rounding, including in the calibrated affinity ranks.
+The legacy `predict_peptides()` method still uses standalone affinity
+prediction. Custom predictor implementations retain separate affinity and
+presentation calls.
+
 MHCflurry predictions carry both the Python package and the official
 model-release identity in `predictor_version`, for example
 `2.2.1+release-2.2.0`. The version is captured when weights are loaded and
