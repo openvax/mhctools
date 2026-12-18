@@ -8,6 +8,7 @@
 
 import types
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -240,6 +241,58 @@ def test_mhcflurry_presentation_uses_full_haplotype_once():
     assert len(result.filter(kind=Kind.pMHC_affinity)) == 2
     assert len(result.filter(kind=Kind.pMHC_presentation)) == 1
     assert result.presentation.allele == "HLA-B*07:02"
+
+
+@pytest.mark.parametrize("mode", ["haplotype", "per_allele"])
+def test_native_affinities_share_one_pass_and_keep_ties_and_occurrences(monkeypatch, mode):
+    from mhcflurry import (
+        Class1AffinityPredictor, Class1PresentationPredictor,
+        HistogramPercentRankTransform,
+    )
+
+    # Request B before A, opposite the backend's sorted evaluation order.
+    # The two A requests also share one effective model key.
+    b, a = "HLA-B*07:02", "HLA-A*02:01"
+    requested = [b, a, "HLA-A*02:01:01:01"]
+    peptides = ["GILGFVFTL", "NLVPMVATV", "GILGFVFTL"]
+    calls = []
+
+    def cartesian(peptides, alleles, **kwargs):
+        calls.append((list(peptides.sequences), list(alleles)))
+        return np.array([[50., 50.], [20., 80.], [50., 50.]])
+
+    affinity = Class1AffinityPredictor(
+        allele_to_allele_specific_models={a: [], b: []})
+    monkeypatch.setattr(affinity, "predict_cartesian_pan_allele", cartesian)
+    # Use native pooling and scoring, with fixed numerical inputs.
+    transform = HistogramPercentRankTransform().fit(np.linspace(0, 1, 101), bins=100)
+    backend = Class1PresentationPredictor(
+        affinity_predictor=affinity,
+        processing_predictor_with_flanks=types.SimpleNamespace(
+            predict=lambda **kwargs: np.array([0.1, 0.2, 0.9])),
+        weights_dataframe=pd.DataFrame(
+            dict(intercept=[0.0], affinity_score=[1.0], processing_score=[1.0]),
+            index=["with_flanks"]),
+        percent_rank_transform=transform)
+    predictor = MHCflurry(
+        requested, predictor=backend, presentation_allele_mode=mode,
+        include_affinity_percentile_ranks=False)
+    results = predictor.predict(peptides, n_flanks=["M", "A", "V"], c_flanks=["", "S", "K"])
+
+    assert calls == [(peptides, [a, b])]
+    assert [r.peptide for r in results] == peptides
+    assert [r.processing.score for r in results] == [0.1, 0.2, 0.9]
+    assert [r.processing.n_flank for r in results] == ["M", "A", "V"]
+    assert results[0].presentation.score != results[2].presentation.score
+    for i, result in enumerate(results):
+        affinities = result.filter(kind=Kind.pMHC_affinity)
+        assert [p.allele for p in affinities] == requested
+        assert [p.value for p in affinities] == ([80., 20., 20.] if i == 1 else [50.] * 3)
+        assert all(p.percentile_rank is None for p in affinities)
+        presentations = result.filter(kind=Kind.pMHC_presentation)
+        assert [p.allele for p in presentations] == (
+            [a if i == 1 else b] if mode == "haplotype" else requested)
+        assert len(result.filter(kind=Kind.antigen_processing)) == 1
 
 
 def test_mhcflurry_large_panel_uses_one_sample_per_allele():
