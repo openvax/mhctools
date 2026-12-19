@@ -55,7 +55,7 @@ from .annotation_fields import (
     output_field_tokens as output_field_tokens,
 )
 from .allele_normalization import normalize_allele_name_or_raw
-from .pred import Kind, canonical_kind, reduce_op
+from .pred import Kind, PeptideResult, canonical_kind, reduce_op
 
 
 # Whitespace, comma, or semicolon separate multiple alleles packed into one
@@ -530,7 +530,7 @@ def _predict_accepted_params(predictor):
 
 
 def _run_predictor_for_rows(predictor, row_contexts):
-    """Run ``predictor.predict`` once on deduplicated row contexts.
+    """Run a predictor once on deduplicated row contexts.
 
     Returns ``(row_keys, results_by_key)`` where each ``row_key`` is either
     ``None`` (row has a missing required input and should receive ``NaN``) or
@@ -562,6 +562,31 @@ def _run_predictor_for_rows(predictor, row_contexts):
     )
 
     peptides = row_contexts["peptides"]
+    if use_tcrs and callable(getattr(predictor, "predict_pairs", None)):
+        # predict() crosses every peptide with every receptor. Annotation
+        # needs only the requested pairs, expanded over each row's alleles.
+        alleles = row_contexts["alleles"] if "mhc" in accepted else None
+        row_keys = []
+        pairs = {}
+        for i, (peptide, tcr) in enumerate(zip(peptides, row_contexts["tcrs"], strict=True)):
+            if peptide is None or tcr is None or (alleles is not None and not alleles[i]):
+                row_keys.append(None)
+                continue
+            key = (peptide, tcr)
+            row_keys.append(key)
+            if alleles is None:
+                pairs[key] = key
+            else:
+                for allele in alleles[i]:
+                    pairs[(*key, allele)] = key
+        if not pairs:
+            return row_keys, {}
+        grouped = {}
+        for key, result in zip(pairs.values(), predictor.predict_pairs(list(pairs)), strict=True):
+            grouped.setdefault(key, []).append(result)
+        # The per-row reducer below selects only alleles from that row.
+        return row_keys, {key: PeptideResult.merge(*rows) for key, rows in grouped.items()}
+
     n_rows = len(peptides)
     n_flanks = row_contexts["n_flanks"] or ([""] * n_rows)
     c_flanks = row_contexts["c_flanks"] or ([""] * n_rows)
@@ -811,6 +836,7 @@ def annotate_table(
 
     row_contexts = {
         "peptides": peptides,
+        "alleles": row_alleles if allele_column is not None else None,
         "n_flanks": (
             [_normalize_optional_text(v) for v in df[resolved_n_flank]]
             if resolved_n_flank is not None else None

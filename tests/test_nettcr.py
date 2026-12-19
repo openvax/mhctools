@@ -22,7 +22,7 @@ import pytest
 
 from mhctools._tflite_numpy import NumpyTFLiteInterpreter
 from mhctools.artifacts import resolve_artifact_path
-from mhctools import TCR
+from mhctools import Panel, TCR, annotate_table
 from mhctools.nettcr import (
     NetTCR,
     _BLOSUM50,
@@ -636,6 +636,24 @@ def _nettcr_dataframe(column_names=None):
     return pd.DataFrame(values)
 
 
+def test_nettcr_annotation_scores_only_distinct_row_pairs():
+    tcr1, tcr2 = [TCR.from_dict(row) for row in _nettcr_dataframe().to_dict("records")]
+    table = pd.DataFrame({
+        "peptide": ["SPRWYFYYL"] * 4,
+        "tcr": [tcr1, tcr2, tcr1, None],
+        "allele": ["A0201", "B0702", "B0702", "A0201"],
+    })
+    model = _FakeNetTCR()
+    inputs = (["SPRWYFYYL"] * 2, [tcr1.cdr_dict(), tcr2.cdr_dict()])
+    for frame in (Panel([model]).annotate(table, allele_column="allele"),
+                  annotate_table(table, [model], allele_column="allele")):
+        score = frame["fakenettcr_score"]
+        assert score.iloc[:3].tolist() == pytest.approx([0.25, 0.35, 0.25])
+        assert pd.isna(score.iloc[3])
+        assert frame["fakenettcr_score_best_allele"].isna().all()
+    assert model.calls == [inputs, inputs]
+
+
 def test_predict_accepts_one_shot_iterators():
     predictor = _FakeNetTCR()
     peptides = ["SPRWYFYYL", "AVFDRKSDAK"]
@@ -729,6 +747,20 @@ def test_predict_dataframe_accepts_custom_column_mapping():
     assert predictor.calls[0][0] == ["SPRWYFYYL", "AVFDRKSDAK"]
     assert predictor.calls[0][1][0]["a3"] == "GTEIGGGTSYGKLT"
     assert out["peptide"].tolist() == ["SPRWYFYYL", "AVFDRKSDAK"]
+
+
+def test_panel_preserves_nettcr_paired_dataframe_and_validation():
+    predictor = _FakeNetTCR()
+    table = _nettcr_dataframe({"peptide": "epitope", "cdr3b": "beta"})
+    options = dict(peptide_col="epitope", cdr_cols={"cdr3b": "beta"}, sample_name="s1")
+    expected = predictor.predict_dataframe(table, **options)
+    for panel in (Panel([predictor]), Panel([Panel([predictor])])):
+        pd.testing.assert_frame_equal(
+            panel.predict_dataframe(table, **options), expected, check_exact=True)
+        with pytest.raises(ValueError, match="tcrs must be omitted"):
+            panel.predict_dataframe(table, tcrs=TCR(), **options)
+    with pytest.raises(TypeError, match="annotate"):
+        Panel([predictor, _FakeNetTCR()]).predict_dataframe(table)
 
 
 def test_predict_dataframe_preserves_existing_cross_product_api():
@@ -853,6 +885,7 @@ def test_predict_cross_product(predictor):
     tcrs = [_row_to_pair(PUBLISHED_ENSEMBLE[2][0])[1],
             _row_to_pair(PUBLISHED_ENSEMBLE[5][0])[1]]
     results = predictor.predict(peptides, tcrs)
+    assert Panel([Panel([predictor])]).predict(peptides, tcrs=tcrs) == results
     assert len(results) == len(peptides)
     for pp in results:
         assert len(pp.preds) == len(tcrs)

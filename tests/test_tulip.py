@@ -28,7 +28,7 @@ import pandas as pd
 import pytest
 
 from mhctools.artifacts import resolve_artifact_path
-from mhctools import TCR
+from mhctools import Calis, Panel, TCR, annotate_table
 from mhctools.pred import COLUMNS, Kind
 from mhctools.tulip import (
     Tulip,
@@ -105,6 +105,50 @@ def _install_fake_predict(monkeypatch, fail=False):
 
 TCR1 = TCR(cdr3a="CAAA", cdr3b="CBBB", name="clone1")
 TCR2 = TCR(cdr3a="CAAAAA", cdr3b="CBBBBB", name="clone2")
+
+
+@pytest.mark.parametrize("mhc", [None, "HLA-A*02:01", ["HLA-A*02:01", "HLA-B*07:02"]])
+def test_panel_preserves_tulip_cross_product_and_mhc(tmp_path, monkeypatch, mhc):
+    _install_fake_predict(monkeypatch)
+    model = _stub_tulip(tmp_path)
+    peptides = ["GILGFVFTL", "NLVPMVATV"]
+    receptors = [TCR1, TCR2]
+    expected = model.predict_dataframe(peptides, tcrs=receptors, mhc=mhc)
+    assert len(expected) == 4
+    single = Panel([model])
+    for panel in (single, Panel([single])):
+        pd.testing.assert_frame_equal(
+            panel.predict_dataframe(peptides, tcrs=iter(receptors), mhc=mhc),
+            expected, check_exact=True)
+        with pytest.raises(ValueError, match="mhc list length"):
+            panel.predict(peptides, tcrs=TCR1, mhc=["HLA-A*02:01"])
+        with pytest.raises(TypeError, match="coreceptor"):
+            panel.predict(peptides, tcrs=TCR1, coreceptor="CD8")
+    mixed = Panel([Calis(), single]).predict(peptides, tcrs=TCR1, mhc=mhc)
+    for row, direct in zip(mixed, model.predict(peptides, TCR1, mhc), strict=True):
+        assert row.immunogenicity is not None
+        assert row.preds[1:] == direct.preds
+
+
+def test_tulip_annotation_preserves_row_receptor_and_alleles(tmp_path, monkeypatch):
+    _install_fake_predict(monkeypatch)
+    model = _stub_tulip(tmp_path)
+    table = pd.DataFrame({
+        "peptide": ["GILGFVFTL"] * 6,
+        "clone": [TCR1, TCR2, TCR1, TCR1, None, TCR2],
+        "alleles": ["A0201", "A0201", "A0201,B0702", "A0201", "B0702", None],
+    }, index=[4, 1, 2, 2, 5, 0])
+    options = dict(allele_column="alleles", tcr_column="clone")
+    for scored in (Panel([model]).annotate(table, **options),
+                   annotate_table(table, [model], **options)):
+        assert scored.index.equals(table.index)
+        # Three distinct (peptide, TCR, MHC) inputs, in first-seen order.
+        assert scored.tulip_score.iloc[:4].tolist() == [0, 1, 2, 0]
+        assert scored.tulip_score.iloc[4:].isna().all()
+        assert scored.tulip_score_best_allele.tolist() == [
+            "HLA-A*02:01", "HLA-A*02:01", "HLA-B*07:02", "HLA-A*02:01", None, None]
+    agnostic = Panel([model]).annotate(table, tcr_column="clone")
+    assert agnostic.tulip_score.iloc[:4].tolist() == [0, 1, 0, 0]
 
 
 def test_predict_pairs_maps_scores_by_position(tmp_path, monkeypatch):
@@ -259,6 +303,10 @@ def test_e2e_known_binder_scores_higher(predictor):
     results = predictor.predict("GILGFVFTL", [_E2E_TCR1, _E2E_TCR2], mhc="HLA-A*02:01")
     by_tcr = {p.tcr: p.score for p in results[0].preds}
     assert by_tcr["clone1"] > by_tcr["clone2"]
+    rows = pd.DataFrame({"peptide": ["GILGFVFTL"] * 2, "tcr": [_E2E_TCR1, _E2E_TCR2],
+                         "allele": ["HLA-A*02:01"] * 2})
+    scored = Panel([predictor]).annotate(rows, allele_column="allele")
+    assert scored.tulip_score.tolist() == pytest.approx([by_tcr["clone1"], by_tcr["clone2"]])
 
 
 @pytest.mark.requires_external_tool
