@@ -25,7 +25,7 @@ import sys
 from .process_helpers import resolve_sidecar_python
 from .cleavage import CleavageModel, CleavageResult, CleavageSite, coerce_peptide
 from .proteasome_predictor import ProteasomePredictor
-from .pepsickle_runtime import runtime_identity
+from .pepsickle_runtime import load_pepsickle_model, runtime_identity
 
 # Models are cached by family/population; C/I is an inference input.
 _model_cache = {}
@@ -403,14 +403,7 @@ class Pepsickle(ProteasomePredictor):
         if self._model is None:
             cache_key = (self.human_only, self.model_type)
             if cache_key not in _model_cache:
-                from pepsickle import model_functions
-                initialize = {
-                    "epitope": model_functions.initialize_epitope_model,
-                    "in-vitro": model_functions.initialize_digestion_gb_model,
-                    "in-vitro-2": model_functions.initialize_digestion_model,
-                }[self.model_type]
-                _model_cache[cache_key] = initialize(
-                    human_only=self.human_only)
+                _model_cache[cache_key] = load_pepsickle_model(self.human_only, self.model_type)
             self._model = _model_cache[cache_key]
         return self._model
 
@@ -433,9 +426,8 @@ class Pepsickle(ProteasomePredictor):
                 error, PEPSICKLE_SETUP)) from error
 
     def _cleavage_probs_in_process(self, sequence):
-        from pepsickle.model_functions import predict_protein_cleavage_locations
-        model = self._load_model()
-        preds_raw = predict_protein_cleavage_locations(
+        model, predict = self._load_model()
+        preds_raw = predict(
             sequence,
             model,
             mod_type=self.model_type,

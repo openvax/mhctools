@@ -56,6 +56,17 @@ def runtime_identity(human_only, model_type):
     }
 
 
+def load_pepsickle_model(human_only, model_type):
+    """Load the optional inference package only in the selected interpreter."""
+    functions = importlib.import_module("pepsickle.model_functions")
+    initialize = {
+        "epitope": functions.initialize_epitope_model,
+        "in-vitro": functions.initialize_digestion_gb_model,
+        "in-vitro-2": functions.initialize_digestion_model,
+    }[model_type]
+    return initialize(human_only=human_only), functions.predict_protein_cleavage_locations
+
+
 def _network_disabled(*args: Any, **kwargs: Any) -> NoReturn:
     raise RuntimeError("Network access is disabled during Pepsickle inference")
 
@@ -71,20 +82,13 @@ def main():
     socket.socket.connect = _network_disabled
     setattr(socket, "create_connection", _network_disabled)
     setattr(socket, "getaddrinfo", _network_disabled)
-    from pepsickle.model_functions import (
-        initialize_epitope_model, initialize_digestion_model,
-        initialize_digestion_gb_model, predict_protein_cleavage_locations,
-    )
-    initialize = {"epitope": initialize_epitope_model,
-                  "in-vitro": initialize_digestion_gb_model,
-                  "in-vitro-2": initialize_digestion_model}[request["model_type"]]
-    model = initialize(human_only=request["human_only"])
+    model, predict = load_pepsickle_model(request["human_only"], request["model_type"])
     if request.get("operation") == "probe":
         json.dump({"identity": identity}, sys.stdout)
         return
     results = {}
     for sequence in request["sequences"]:
-        predictions = predict_protein_cleavage_locations(
+        predictions = predict(
             sequence, model, mod_type=request["model_type"],
             proteasome_type=request["proteasome_type"] or "C",
             threshold=request["threshold"])
