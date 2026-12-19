@@ -80,6 +80,11 @@ order and predictions. A mixed panel scans all steps at shared lengths and
 aligns their results by source, offset and peptide. Use lengths supported by
 every step.
 
+`Panel.predict_proteins()` and `Panel.predict_proteins_dataframe()` forward
+predictor options only to steps that accept them, including inside nested
+panels. For peptide-only steps, supply per-peptide values such as
+`isoelectric_points` once per distinct peptide in first-seen order.
+
 ## Inputs
 
 [`TCR`][mhctools.TCR] carries receptor sequences and gene identifiers.

@@ -351,6 +351,49 @@ def test_wrapping_a_binding_predictor_preserves_native_rows_and_scores():
         check_exact=True)
 
 
+def test_nested_protein_options_preserve_values_provenance_and_validation():
+    model = CavacoHalfLife()
+    single = Panel([model], default_peptide_lengths=3)
+    nested = Panel([single])
+    options = {"isoelectric_points": [10]}
+    proteins = {"s": "AAA"}
+    direct = model.predict(["AAA"], **options)[0].peptide_half_life
+    expected = single.predict_proteins_dataframe(proteins, **options)
+
+    for panel in (single, nested, Panel([nested])):
+        result = panel.predict_proteins(proteins, **options)["s"][0].peptide_half_life
+        assert result.value == direct.value
+        assert result.predictor_version == direct.predictor_version
+        assert result.measurement_context == direct.measurement_context
+        assert result.cache_key == direct.cache_key
+        pd.testing.assert_frame_equal(
+            panel.predict_proteins_dataframe(proteins, **options), expected, check_exact=True)
+        for scan in (panel.predict_proteins, panel.predict_proteins_dataframe):
+            with pytest.raises(ValueError, match="one entry per input"):
+                scan(proteins, isoelectric_points=[])
+            with pytest.raises(TypeError, match="unrecognized_option"):
+                scan(proteins, unrecognized_option=True)
+
+
+def test_mixed_protein_options_reach_only_matching_steps_and_replay_iterators():
+    proteins = {"p": "MAAGVTDVGM", "repeat": "MAAGVTDVG"}
+    binding = RandomBindingPredictor(default_peptide_lengths=[9])
+    panel = Panel([binding, Panel([Calis()]), CavacoHalfLife(), Panel([CavacoHalfLife])])
+    expected = CavacoHalfLife().predict(
+        ["MAAGVTDVG", "AAGVTDVGM"], isoelectric_points=[10, 6])
+    expected_keys = {r.peptide: r.peptide_half_life.cache_key for r in expected}
+    state = random.getstate()
+    native = binding.predict_proteins(proteins)
+    random.setstate(state)
+    mixed = panel.predict_proteins(proteins, isoelectric_points=iter([10, 6]))
+    for name, rows in mixed.items():
+        by_offset = {r.offset: r.affinity for r in native[name]}
+        for row in rows:
+            assert row.immunogenicity is not None
+            assert [p.cache_key for p in row.preds[2:]] == [expected_keys[row.peptide]] * 2
+            assert row.affinity == by_offset[row.offset]
+
+
 def test_panel_scan_lengths_follow_nested_defaults_and_explicit_overrides():
     model = RandomBindingPredictor(default_peptide_lengths=[10, 8])
     implicit = Panel([Panel([Calis()]), Panel([model]), RandomBindingPredictor()])
