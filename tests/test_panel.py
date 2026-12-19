@@ -16,6 +16,7 @@ from mhctools import (
     PeptideResult,
     PhageScout,
     Panel,
+    PeptideInput,
     Prediction,
     ProteasomePredictor,
     RandomBindingPredictor,
@@ -325,6 +326,39 @@ def test_panel_annotate_class_steps_dedup_column_names_and_protein_scan():
     assert win.endolysosomal_cleavage is not None
     assert win.immunogenicity is not None
     assert win.peptide_half_life is not None
+
+
+@pytest.mark.parametrize("item", [
+    PeptideInput("SIINFEKL", occurrence_id="two", source_gene="second"),
+    PeptideInput("SIINFEKL", n_term="acetylated", occurrence_id="acetyl"),
+])
+def test_panel_preserves_single_structured_peptide(item):
+    model = CavacoHalfLife()
+    expected = model.predict(item, on_unsupported="record")
+    frame = model.predict_dataframe(item, on_unsupported="record")
+    assert expected[0].preds[0].peptide_input == item
+    single = Panel([model])
+    for panel in (single, Panel([single])):
+        for inputs in (item, [item]):
+            assert panel.predict(inputs, on_unsupported="record") == expected
+            pd.testing.assert_frame_equal(
+                panel.predict_dataframe(inputs, on_unsupported="record"), frame,
+                check_exact=True)
+        if item.n_term == "acetylated":
+            with pytest.raises(ValueError, match="Input 0 is unsupported"):
+                panel.predict(item)
+
+
+def test_panel_preserves_multiple_configured_alleles_and_repeated_peptides():
+    model = RandomBindingPredictor(alleles=["HLA-A*02:01", "HLA-B*07:02"])
+    peptides = ["MAAGVTDVG", "AAGVTDVGM", "MAAGVTDVG"]
+    state = random.getstate()
+    expected = model.predict_dataframe(peptides)
+    assert len(expected) == 6
+    for panel in (Panel([model]), Panel([Panel([model])])):
+        random.setstate(state)
+        pd.testing.assert_frame_equal(
+            panel.predict_dataframe(iter(peptides)), expected, check_exact=True)
 
 
 def test_wrapping_a_binding_predictor_preserves_native_rows_and_scores():

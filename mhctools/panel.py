@@ -55,6 +55,7 @@ from .annotate import (
 from .base_predictor import _normalize_sequence_dict, _peptide_contexts
 from .cleavage_peptide import CleavagePeptidePredictor
 from .foreignness import IEDBForeignness, NeoantigenFitness
+from .peptide_input import PeptideInput
 from .pred import (
     Kind,
     PeptideResult,
@@ -603,8 +604,8 @@ class Panel(NewModelPredictorMixin):
 
         Parameters
         ----------
-        peptides : str or iterable of str
-            Input peptide sequence(s).
+        peptides : str, PeptideInput, or iterable
+            Input sequences or structured records supported by every step.
         n_flanks, c_flanks : str or iterable of str, optional
             Optional flanking sequences forwarded to flank-aware steps.
         **kwargs
@@ -618,8 +619,10 @@ class Panel(NewModelPredictorMixin):
             One merged :class:`PeptideResult` per input peptide.
         """
         self._validate_extra_kwargs(kwargs)
+        if isinstance(peptides, pd.DataFrame):
+            raise TypeError("Use Panel.annotate() for a table or pass a peptide column")
         materialized_peptides = (
-            [peptides] if isinstance(peptides, str) else list(peptides)
+            [peptides] if isinstance(peptides, (str, PeptideInput)) else list(peptides)
         )
         if not materialized_peptides:
             return []
@@ -695,6 +698,22 @@ class Panel(NewModelPredictorMixin):
             step_outputs.append(results)
 
         return merge_peptide_results(step_outputs)
+
+    def predict_dataframe(self, peptides, sample_name="", n_flanks=None,
+                          c_flanks=None, **kwargs):
+        """Flatten predictions, preserving NetTCR's paired table input."""
+        if isinstance(peptides, pd.DataFrame):
+            from .nettcr import NetTCR
+
+            if len(self) == 1 and n_flanks is None and c_flanks is None:
+                _, step = self._ensure_instantiated_steps()[0]
+                if isinstance(step, (NetTCR, Panel)):
+                    return step.predict_dataframe(peptides, sample_name=sample_name, **kwargs)
+            raise TypeError(
+                "A paired CDR table requires a single NetTCR step without flanks. "
+                "Use Panel.annotate() with a TCR column for mixed predictors.")
+        return super().predict_dataframe(
+            peptides, sample_name=sample_name, n_flanks=n_flanks, c_flanks=c_flanks, **kwargs)
 
     def annotate(
             self,
@@ -817,6 +836,7 @@ class Panel(NewModelPredictorMixin):
 
         row_contexts = {
             "peptides": peptides,
+            "alleles": row_alleles if allele_column is not None else None,
             "n_flanks": (
                 [_normalize_optional_text(v) for v in df[resolved_n_flank]]
                 if resolved_n_flank is not None else None

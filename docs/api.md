@@ -115,6 +115,20 @@ interface. [`CachedPredictor`][mhctools.panel.CachedPredictor] and
 [`bind_composite_step()`][mhctools.panel.bind_composite_step] expose the
 Kind-based caching and wiring primitives for downstream libraries.
 
+Pass a single `PeptideInput` or a batch when every step supports structured
+peptides. The panel preserves each record's chemistry and provenance.
+
+Configure MHC binding predictors with their usual `alleles=` argument.
+For [TCR predictors](predictors/tcr.md), `panel.predict(peptides, tcrs=receptors)`
+scores every peptide with every receptor. Tulip also accepts `mhc=` as a
+single allele or one allele per peptide. NetTCR ignores the MHC input in a
+mixed panel. No built-in step accepts a `coreceptor=` argument.
+
+For paired rows use `panel.annotate(table, tcr_column="tcr", allele_column="allele")`.
+Each receptor stays on its own row. Tulip scores each listed allele and
+reports the best one. Omit `allele_column` to score without MHC. A panel
+wrapping only NetTCR also accepts NetTCR's CDR table via `predict_dataframe()`.
+
 See [combining predictors](predictors/index.md#combining-predictors).
 Source: [panel composition](https://github.com/openvax/mhctools/blob/master/mhctools/panel.py)
 and [peptide-level cleavage adapter](https://github.com/openvax/mhctools/blob/master/mhctools/cleavage_peptide.py).
