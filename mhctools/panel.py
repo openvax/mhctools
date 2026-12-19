@@ -28,7 +28,7 @@ per consumer.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import replace
 import inspect
 from numbers import Integral
@@ -567,15 +567,16 @@ class Panel(NewModelPredictorMixin):
                 resolved.append((name, step))
         return resolved
 
-    def _invoke_step(
-            self,
+    @staticmethod
+    def _step_kwargs(
             step: Any,
-            peptides: list[str],
+            extra_kwargs: dict[str, Any],
             *,
             n_flanks=None,
             c_flanks=None,
-            extra_kwargs: dict[str, Any],
-    ) -> list[PeptideResult]:
+    ) -> dict[str, Any]:
+        if not extra_kwargs and n_flanks is None and c_flanks is None:
+            return {}
         accepted, accepts_var_kw = _predict_signature_info(step)
         call_kwargs: dict[str, Any] = {}
         if n_flanks is not None and (accepts_var_kw or "n_flanks" in accepted):
@@ -585,7 +586,7 @@ class Panel(NewModelPredictorMixin):
         for key, value in extra_kwargs.items():
             if accepts_var_kw or key in accepted:
                 call_kwargs[key] = value
-        return list(step.predict(peptides, **call_kwargs))
+        return call_kwargs
 
     def predict(
             self,
@@ -654,13 +655,9 @@ class Panel(NewModelPredictorMixin):
         for name, step in resolved_steps:
             if is_composite_step(step):
                 bound = bind_composite_step(name, step, prior_runs)
-                results = self._invoke_step(
-                    bound,
-                    materialized_peptides,
-                    n_flanks=n_flanks,
-                    c_flanks=c_flanks,
-                    extra_kwargs=materialized_kwargs,
-                )
+                options = self._step_kwargs(
+                    bound, materialized_kwargs, n_flanks=n_flanks, c_flanks=c_flanks)
+                results = list(bound.predict(materialized_peptides, **options))
                 cache = {
                     str(p).strip().upper(): res
                     for p, res in zip(materialized_peptides, results)
@@ -679,24 +676,17 @@ class Panel(NewModelPredictorMixin):
             if name in affinity_steps_for_refs and not uses_flanks:
                 norm_muts = [str(p).strip().upper() for p in materialized_peptides]
                 union = list(dict.fromkeys(norm_muts + ref_peptides))
-                union_results = self._invoke_step(
-                    step,
-                    union,
-                    extra_kwargs=materialized_kwargs,
-                )
+                options = self._step_kwargs(step, materialized_kwargs)
+                union_results = list(step.predict(union, **options))
                 cache = dict(zip(union, union_results))
                 results = [cache[p] for p in norm_muts]
                 prior_runs.append((name, step, cache))
                 step_outputs.append(results)
                 continue
 
-            results = self._invoke_step(
-                step,
-                materialized_peptides,
-                n_flanks=n_flanks,
-                c_flanks=c_flanks,
-                extra_kwargs=materialized_kwargs,
-            )
+            options = self._step_kwargs(
+                step, materialized_kwargs, n_flanks=n_flanks, c_flanks=c_flanks)
+            results = list(step.predict(materialized_peptides, **options))
             cache = {
                 str(p).strip().upper(): res
                 for p, res in zip(materialized_peptides, results)
@@ -1034,6 +1024,7 @@ class Panel(NewModelPredictorMixin):
         steps, results are aligned by source, offset and peptide. The
         optional ``flank_length`` records flanks on peptide-only and
         whole-protein results without changing model inputs.
+        Predictor options are routed to matching steps through nested panels.
         """
         self._validate_extra_kwargs(kwargs)
         sequence_dict = _normalize_sequence_dict(sequence_dict)
@@ -1054,11 +1045,16 @@ class Panel(NewModelPredictorMixin):
         unique_peptides = list(dict.fromkeys(ctx.peptide for ctx in contexts))
         per_step_by_key: list[dict[tuple[str, int, str], PeptideResult]] = []
 
+        # Multiple branches can consume the same per-peptide inputs.
+        for key, value in kwargs.items():
+            if isinstance(value, Iterator):
+                kwargs[key] = list(value)
+
         for name, step in resolved_steps:
+            options = self._step_kwargs(step, kwargs)
             scan = getattr(step, "predict_proteins", None)
             peptide_only = getattr(step, "uses_flanking_sequences", None) is False
-            if callable(scan) and not (peptide_only and kwargs):
-                options = {}
+            if callable(scan) and not (peptide_only and options):
                 if isinstance(step, (ProcessingPredictor, CleavagePeptidePredictor, Panel)):
                     options["flank_length"] = flank_length
                 raw_by_seq = scan(sequence_dict, peptide_lengths=lengths, **options)
@@ -1083,8 +1079,7 @@ class Panel(NewModelPredictorMixin):
                                 replace(p, n_flank=window.n_flank, c_flank=window.c_flank)
                                 for p in indexed[key].preds))
             else:
-                flat_results = self._invoke_step(
-                    step, unique_peptides, extra_kwargs=kwargs)
+                flat_results = list(step.predict(unique_peptides, **options))
                 by_peptide = dict(zip(unique_peptides, flat_results, strict=True))
                 indexed = {}
                 for ctx in contexts:
