@@ -2,6 +2,13 @@
 
 Old spellings that still work, and what replaces them.
 
+## Optional Pepsickle runtime (4.31.0)
+
+New installations omit Pepsickle. Follow the [worker setup](predictors/processing.md#pepsickle)
+before running its predictors. Existing compatible installations still work.
+Downstream applications can use `mhctools.pepsickle_runtime_status()` to check
+availability and report the selected worker's version and weight hashes.
+
 ## CLI usability (4.7.1–4.8.0)
 
 `mhctools --version` and `mhctools -V` report the installed release starting in
@@ -45,27 +52,22 @@ Derived molecule counts change inversely; previously saved results are
 not rewritten. Independent regression values use the ExPASy table plus
 water with a 0.0003 Da tolerance for that terminal-water rounding.
 
-Biotite, ReportLab, WEIRDO, Pepsickle and PyTorch are normal requirements.
+Version 4.6.0 included Biotite, ReportLab, WEIRDO, Pepsickle and PyTorch.
 Biotite 2.0 requires Python 3.12 or later. The requirement `biotite>=1.6,<3`
 lets Python 3.11 use the newest compatible stable release (1.6.0 at this
 release); newer Python versions use 2.0. Both expose the same mass and FASTA
 APIs used here. The Python 3.11–3.14 CI matrix validates this boundary.
-The `weirdo`, `pepsickle`, `vaccine-report`, `caphla` and `nettcr` extra names
-remain accepted compatibility aliases and add no dependencies. No model
-download or license acceptance happens during installation.
+No model download or license acceptance happens during installation.
 
 | Retained extra/runtime | Reason |
 |---|---|
-| `nettcr` | Empty compatibility alias as of 4.14.0 ([#651](https://github.com/openvax/mhctools/issues/651)): NetTCR runs in-process on Python 3.11–3.14 through mhctools's pure-NumPy TFLite evaluator with no TensorFlow or LiteRT dependency. Licensed model files still require explicit fetching. |
 | `mixtcrpred` | Torchvision and Lightning are specific to this separately licensed model runtime; inference uses reviewed checkpoint compatibility handling. |
-| Pepsickle gradient-boosted models | Historical scikit-learn 0.23.2 artifacts require the isolated legacy runtime; the current host neural models install normally. |
+| Pepsickle | A single optional worker supports both neural families and the original scikit-learn 0.23.2 artifact. |
 | NetCleave, TULIP and other sidecars | Their pinned framework/artifact environments remain isolated as documented under backend setup. |
 | `docs`, `dev` | Documentation and development tools are not prediction dependencies. |
 
-mhctools no longer directly imports or requires Biopython. Pepsickle still
-requires it, and the isolated NetCleave runtime uses it: a normal environment
-therefore still contains Biopython. This is not a claim of removing it from
-the installed dependency graph.
+MHCTools has no direct Biopython dependency. The isolated Pepsickle and
+NetCleave runtimes use it.
 
 ## NetMHCpan 4.1 coordinates (4.5.4)
 

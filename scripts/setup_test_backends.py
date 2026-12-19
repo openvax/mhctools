@@ -303,11 +303,12 @@ def pepsickle(root, python, config):
     # Bind the launcher to the built image, not a mutable tag. Inference needs
     # no host mounts, network, or installation of mhctools inside the container.
     image_id = capture("docker", "image", "inspect", image, "--format", "{{.Id}}")
-    path = root / "bin" / "pepsickle-gb-python"
+    path = root / "bin" / "pepsickle-python"
     launcher(path, ["docker", "run", "--rm", "--platform", "linux/amd64",
                     "--network", "none", "--read-only", "--tmpfs", "/tmp",
                     "-i", image_id, "python"])
-    config["PEPSICKLE_GB_PYTHON"] = str(path)
+    config["PEPSICKLE_PYTHON"] = str(path)
+    config.setdefault("PEPSICKLE_GB_PYTHON", str(path))
 
 
 def main():

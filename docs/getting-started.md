@@ -1,10 +1,9 @@
 # Getting started
 
-A normal installation includes Biotite sequence utilities, ReportLab,
-WEIRDO, Pepsickle and PyTorch. Predictor weights and separately licensed
-executables still use their documented setup steps. See the
-[dependency migration notes](migration.md#sequence-utilities-and-normal-installation-460)
-for the remaining runtime extras.
+A normal installation includes MHCflurry, WEIRDO and PyTorch.
+[Pepsickle](predictors/processing.md#pepsickle) uses an optional, isolated
+Python environment. Predictor weights and separately licensed executables
+have their own setup steps.
 
 This guide shows how to predict peptide-MHC binding with [MHCflurry](predictors/binding.md#mhcflurry) and read
 the results. It assumes you have Python 3.11 or later and a list of peptide

@@ -1,12 +1,13 @@
 """Runtime selection/provenance without requiring host Pepsickle assets."""
 
 import json
+import shlex
 import subprocess
 import sys
 
 import pytest
 
-from mhctools import PeptideInput
+from mhctools import PeptideInput, artifact_status, pepsickle_runtime_status
 from mhctools.pepsickle import Pepsickle
 
 
@@ -31,12 +32,15 @@ def test_external_runtime_provenance_and_changed_asset_rejection(monkeypatch):
         if changed:
             identity["weights_sha256"] = "d" * 64
         response = {"identity": identity}
-        if request.get("operation") != "identity":
+        if "sequences" in request:
             response["results"] = {seq: [0.2] * (len(seq) - 1) + [0.0]
                                    for seq in request["sequences"]}
         return subprocess.CompletedProcess(args, 0, json.dumps(response), "")
 
     monkeypatch.setattr("mhctools.pepsickle.subprocess.run", run)
+    status = pepsickle_runtime_status("in-vitro", python_executable=sys.executable)
+    assert status.available and status.identity == foreign_identity()
+    assert calls.pop()["operation"] == "probe"
     predictor = Pepsickle(model_type="in-vitro", proteasome_type="I", python_executable=sys.executable)
     assert predictor.isolate_subprocess
     result = predictor.predict_cleavage(PeptideInput("SIINFEKL"))
@@ -47,6 +51,41 @@ def test_external_runtime_provenance_and_changed_asset_rejection(monkeypatch):
     changed = True
     with pytest.raises(RuntimeError, match="changed between inspection"):
         predictor.predict_cleavage("SIINFEKL")
+
+
+def test_missing_worker_and_gb_only_configuration(tmp_path, monkeypatch):
+    # Real Python with site packages disabled, even if the test host has Pepsickle.
+    empty = tmp_path / "empty-python"
+    empty.write_text('#!/bin/sh\nexec %s -I -S "$@"\n' % shlex.quote(sys.executable))
+    empty.chmod(0o755)
+    monkeypatch.setenv("PEPSICKLE_PYTHON", str(empty))
+    monkeypatch.setenv("PEPSICKLE_GB_PYTHON", str(tmp_path / "invalid-gb"))
+    for family in ("epitope", "in-vitro-2"):
+        status = pepsickle_runtime_status(family)
+        assert not status.available and status.identity is None
+        assert "pepsickle is not installed" in status.detail
+        assert "PEPSICKLE_PYTHON" in status.detail
+    assert "invalid-gb" in pepsickle_runtime_status("in-vitro").detail
+    with pytest.raises(RuntimeError, match="PEPSICKLE_PYTHON"):
+        Pepsickle().cleavage_probs("SIINFEKL")
+    monkeypatch.delenv("PEPSICKLE_PYTHON")
+    monkeypatch.setattr(sys, "executable", str(empty))
+    assert "pepsickle is not installed" in pepsickle_runtime_status().detail
+
+
+def test_runtime_status_validates_family_and_population():
+    with pytest.raises(ValueError, match="Unknown Pepsickle"):
+        pepsickle_runtime_status("other")
+    with pytest.raises(ValueError, match="human_only"):
+        pepsickle_runtime_status("in-vitro", human_only=True)
+
+
+def test_runtime_status_rejects_incomplete_worker_identity(tmp_path):
+    launcher = tmp_path / "broken-worker"
+    launcher.write_text("#!/bin/sh\necho '{\"identity\":{}}'\n")
+    launcher.chmod(0o755)
+    status = pepsickle_runtime_status(python_executable=launcher)
+    assert not status.available and "Incomplete worker identity" in status.detail
 
 
 def test_legacy_environment_selects_only_gradient_boosting(monkeypatch):
@@ -61,11 +100,15 @@ def test_legacy_environment_selects_only_gradient_boosting(monkeypatch):
 
 
 def test_catalog_does_not_start_configured_external_runtime(monkeypatch):
+    monkeypatch.setenv("PEPSICKLE_PYTHON", sys.executable)
     monkeypatch.setenv("PEPSICKLE_GB_PYTHON", sys.executable)
     monkeypatch.setattr("mhctools.pepsickle.subprocess.run",
                         lambda *a, **k: pytest.fail("Catalog must not start the legacy runtime"))
     model = Pepsickle.catalog_cleavage_model(model_type="in-vitro", proteasome_type="C")
     assert model.version.startswith("unresolved:")
+    status = artifact_status("pepsickle")
+    assert status.status == "configured" and status.path == sys.executable
+    assert not status.version
 
 
 def test_runtime_identity_inspection_error_is_explicit(monkeypatch):

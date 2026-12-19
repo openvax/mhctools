@@ -28,6 +28,15 @@ from mhctools.pred import COLUMNS, Kind, PeptideResult
 pepsickle = pytest.importorskip("pepsickle")
 
 
+@pytest.fixture(scope="module", autouse=True)
+def host_pepsickle():
+    """Test in-process compatibility even when external workers are configured."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.delenv("PEPSICKLE_PYTHON", raising=False)
+        patch.delenv("PEPSICKLE_GB_PYTHON", raising=False)
+        yield
+
+
 @pytest.fixture(scope="module")
 def predictor():
     return Pepsickle()

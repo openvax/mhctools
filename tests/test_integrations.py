@@ -270,7 +270,6 @@ def test_pepsickle_probes_the_interpreters_prediction_selects(tmp_path, monkeypa
     monkeypatch.setenv("PEPSICKLE_GB_PYTHON", str(gb))
     normal_predictor = Pepsickle()
     gb_predictor = Pepsickle(model_type="in-vitro", proteasome_type="C", human_only=False)
-    monkeypatch.setattr(integrations, "artifact_status", lambda *a, **kw: _artifact("pepsickle"))
     calls = []
 
     def run(command, **kwargs):
@@ -291,7 +290,6 @@ def test_pepsickle_probes_the_interpreters_prediction_selects(tmp_path, monkeypa
 def test_pepsickle_shared_interpreter_is_probed_once(monkeypatch):
     monkeypatch.setenv("PEPSICKLE_PYTHON", sys.executable)
     monkeypatch.setenv("PEPSICKLE_GB_PYTHON", sys.executable)
-    monkeypatch.setattr(integrations, "artifact_status", lambda *a, **kw: _artifact("pepsickle"))
     calls = []
 
     def run(command, **kwargs):

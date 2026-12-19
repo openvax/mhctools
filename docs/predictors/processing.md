@@ -56,8 +56,41 @@ and `n_flanks=` where supported, or scan a protein with `predict_proteins()`.
 ## Pepsickle
 
 [Pepsickle](#pepsickle) is the in-vivo epitope proteasome model of [Weeder et al.
-(2021)](https://doi.org/10.1093/bioinformatics/btab628). Install the package
-with a normal `pip install mhctools`; there is nothing to fetch.
+(2021)](https://doi.org/10.1093/bioinformatics/btab628). As of 4.31.0, the
+base installation omits the upstream Pepsickle package. Use a separate
+interpreter so its dependencies stay isolated from the host.
+
+With Docker running, run these commands from the
+[MHCTools source checkout](https://github.com/openvax/mhctools/tree/v4.31.0).
+The [pinned worker](../backends.md#pepsickle-gradient-boosted-digestion-models)
+supports all three families and includes the weights.
+
+```sh
+python scripts/setup_test_backends.py pepsickle
+source env/test-backends/activate.sh
+```
+
+Alternatively set `PEPSICKLE_PYTHON` to a compatible Python or launcher.
+`PEPSICKLE_GB_PYTHON` overrides it for the original `in-vitro` family only.
+An explicit `python_executable=` takes priority over both. With no applicable
+setting, MHCTools uses the current interpreter for existing installations.
+
+Check one family before running it. The check loads the requested model
+in a subprocess. Use only trusted workers and weights.
+
+```python
+from mhctools import pepsickle_runtime_status
+
+status = pepsickle_runtime_status("epitope")
+if not status.available:
+    raise RuntimeError(status.detail)
+print(status.identity["package_version"], status.identity["weights_sha256"])
+```
+
+The other family names are `in-vitro` and `in-vitro-2`. Use the same
+`human_only` and interpreter settings for the check and the prediction.
+The identity includes the worker's Python executable, model key, package
+versions and SHA-256 hashes of its weights, inference and feature code.
 
 ```python
 from mhctools import Pepsickle

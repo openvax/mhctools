@@ -79,6 +79,9 @@ def main():
                   "in-vitro": initialize_digestion_gb_model,
                   "in-vitro-2": initialize_digestion_model}[request["model_type"]]
     model = initialize(human_only=request["human_only"])
+    if request.get("operation") == "probe":
+        json.dump({"identity": identity}, sys.stdout)
+        return
     results = {}
     for sequence in request["sequences"]:
         predictions = predict_protein_cleavage_locations(

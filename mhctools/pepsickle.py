@@ -12,6 +12,7 @@
 
 """Wrapper for the Pepsickle proteasomal cleavage predictor."""
 
+from dataclasses import dataclass
 import hashlib
 import importlib.metadata
 import json
@@ -33,6 +34,10 @@ _identity_cache = {}
 logger = logging.getLogger(__name__)
 
 PEPSICKLE_SUBPROCESS_TIMEOUT_SECONDS = 300
+PEPSICKLE_SETUP = (
+    "Set PEPSICKLE_PYTHON to a compatible Python or launcher "
+    "(PEPSICKLE_GB_PYTHON overrides it for in-vitro only). "
+    "See https://openvax.github.io/mhctools/predictors/processing/#pepsickle")
 
 PEPSICKLE_MODELS: dict[str, dict[str, object]] = {
     "pepsickle-in-vivo-" + population: dict(human_only=human)
@@ -63,32 +68,100 @@ def resolve_pepsickle_python(model_type, python_executable=None):
     try:
         return resolve_sidecar_python(value)
     except FileNotFoundError as error:
-        raise RuntimeError("Pepsickle Python executable is not runnable: %s" % value) from error
+        raise RuntimeError(
+            "Pepsickle Python executable is not runnable: %s. %s" % (value, PEPSICKLE_SETUP)
+        ) from error
 
 
 def _pepsickle_identity(human_only, model_type="epitope", python_executable=None,
-                       timeout=PEPSICKLE_SUBPROCESS_TIMEOUT_SECONDS):
+                       timeout=PEPSICKLE_SUBPROCESS_TIMEOUT_SECONDS, *, probe=False):
     """Return provenance from the interpreter that will actually predict."""
     cache_key = (bool(human_only), model_type, python_executable)
-    if cache_key not in _identity_cache:
-        if python_executable is None:
+    if not probe and cache_key in _identity_cache:
+        return _identity_cache[cache_key]
+    try:
+        if python_executable is None and not probe:
             identity = runtime_identity(human_only, model_type)
         else:
-            request = dict(operation="identity", human_only=bool(human_only), model_type=model_type)
-            try:
-                completed = subprocess.run(
-                    [python_executable, "-c", _PEPSICKLE_SUBPROCESS_SCRIPT],
-                    input=json.dumps(request), text=True, capture_output=True, timeout=timeout)
-                if completed.returncode:
-                    raise RuntimeError("Pepsickle runtime inspection failed: %s" % completed.stderr.strip())
-                identity = json.loads(completed.stdout)["identity"]
-            except (OSError, subprocess.TimeoutExpired, ValueError, KeyError) as error:
-                raise RuntimeError("Could not inspect Pepsickle runtime: %s" % error) from error
+            request = dict(operation="probe" if probe else "identity",
+                           human_only=bool(human_only), model_type=model_type)
+            completed = subprocess.run(
+                [python_executable or sys.executable, "-c", _PEPSICKLE_SUBPROCESS_SCRIPT],
+                input=json.dumps(request), text=True, capture_output=True, timeout=timeout)
+            if completed.returncode:
+                raise RuntimeError(completed.stderr.strip()[-600:] or
+                                   "worker exited with code %d" % completed.returncode)
+            identity = json.loads(completed.stdout)["identity"]
+        required = ("package_version", "executable", "model_key", "weights_sha256",
+                    "features_sha256", "inference_sha256")
+        if not isinstance(identity, dict) or not all(
+                isinstance(identity.get(key), str) and identity[key] for key in required):
+            raise ValueError("Incomplete worker identity")
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(
+            "Pepsickle %s runtime inspection timed out after %s seconds. %s"
+            % (model_type, timeout, PEPSICKLE_SETUP)) from error
+    except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
+        raise RuntimeError(
+            "Could not inspect Pepsickle %s runtime: %s. %s"
+            % (model_type, error, PEPSICKLE_SETUP)) from error
+    if not probe:
         _identity_cache[cache_key] = identity
-    return _identity_cache[cache_key]
+    return identity
 
 
 _PEPSICKLE_SUBPROCESS_SCRIPT = Path(__file__).with_name("pepsickle_runtime.py").read_text(encoding="utf-8")
+
+
+@dataclass(frozen=True, slots=True)
+class PepsickleRuntimeStatus:
+    """Selected family, worker identity on successful load, and diagnostic."""
+
+    model_type: str
+    identity: dict | None
+    detail: str
+
+    @property
+    def available(self) -> bool:
+        """Whether the selected interpreter loaded the requested model."""
+        return self.identity is not None
+
+
+def pepsickle_runtime_status(model_type="epitope", *, human_only=False,
+                             python_executable=None,
+                             timeout=PEPSICKLE_SUBPROCESS_TIMEOUT_SECONDS) -> PepsickleRuntimeStatus:
+    """Try loading one Pepsickle model in a short-lived worker without scoring.
+
+    Parameters
+    ----------
+    model_type : {"epitope", "in-vitro", "in-vitro-2"}
+        Model family used for both interpreter and weight selection.
+    human_only : bool
+        Select human-only neural models. Unsupported for gradient boosting.
+    python_executable : str or None
+        Explicit interpreter or launcher. Defaults to the prediction settings.
+    timeout : float
+        Maximum worker runtime in seconds.
+
+    Returns
+    -------
+    PepsickleRuntimeStatus
+        Check ``available`` before reading ``identity``, which includes the
+        worker's package version, model key, executable, code and weight hashes.
+        A missing or incompatible runtime yields a diagnostic in ``detail``.
+    """
+    if model_type not in ("epitope", "in-vitro", "in-vitro-2"):
+        raise ValueError("Unknown Pepsickle model_type %r" % model_type)
+    if model_type == "in-vitro" and human_only:
+        raise ValueError("The gradient-boosted model does not support human_only")
+    if timeout <= 0:
+        raise ValueError("timeout must be greater than zero")
+    try:
+        python = resolve_pepsickle_python(model_type, python_executable)
+        identity = _pepsickle_identity(human_only, model_type, python, timeout, probe=True)
+    except RuntimeError as error:
+        return PepsickleRuntimeStatus(model_type, None, str(error))
+    return PepsickleRuntimeStatus(model_type, identity, "Model loaded in " + identity["executable"])
 
 
 class Pepsickle(ProteasomePredictor):
@@ -350,10 +423,14 @@ class Pepsickle(ProteasomePredictor):
             return {}
         if self.isolate_subprocess:
             return self._cleavage_probs_many_subprocess(unique_sequences)
-        return {
-            sequence: self._cleavage_probs_in_process(sequence)
-            for sequence in unique_sequences
-        }
+        try:
+            return {
+                sequence: self._cleavage_probs_in_process(sequence)
+                for sequence in unique_sequences
+            }
+        except (ImportError, OSError) as error:
+            raise RuntimeError("Pepsickle runtime unavailable: %s. %s" % (
+                error, PEPSICKLE_SETUP)) from error
 
     def _cleavage_probs_in_process(self, sequence):
         from pepsickle.model_functions import predict_protein_cleavage_locations
@@ -410,8 +487,8 @@ class Pepsickle(ProteasomePredictor):
                     "No alternative model was substituted.")
             raise RuntimeError(
                 "pepsickle subprocess exited with code %d.\nstdout: %s\n"
-                "stderr: %s"
-                % (result.returncode, result.stdout.strip(), stderr_text))
+                "stderr: %s\n%s"
+                % (result.returncode, result.stdout.strip(), stderr_text, PEPSICKLE_SETUP))
 
         try:
             parsed = json.loads(result.stdout)

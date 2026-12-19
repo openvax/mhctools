@@ -322,7 +322,7 @@ def integration_status(name, check="runnable", data_dir=None, timeout=10):
     runnable = None
     reproduced = None
     detail = status.detail
-    if not located:
+    if not located and status.status != "configured":
         if check != "located":
             runnable = False
         if check == "reproduced":
@@ -337,6 +337,7 @@ def integration_status(name, check="runnable", data_dir=None, timeout=10):
                 detail += ". " + _NO_RUNTIME_PROBE[status.name]
         else:
             runnable = result.runnable
+            located = located or runnable is True
             detail = result.detail
             if check == "reproduced" or result.reproduced is not None:
                 reproduced = result.reproduced
