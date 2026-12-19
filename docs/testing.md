@@ -8,6 +8,10 @@ models. Use the release gate to ensure every collected test actually passes:
 TEST_SH_MAX=2 ./test.sh --require-all -ra
 ```
 
+Local runs share a lock across OpenVax repositories. An interrupted or
+failed lock acquisition stops the script before pytest starts. CI, nested
+runs and explicit `TEST_SH_ALLOW_CONCURRENT=1` runs skip lock acquisition.
+
 `--require-all` fails on skips, expected failures, and unexpected passes,
 including module-level skips and parallel workers. Ordinary development runs
 can still use availability-based skips when optional predictors are absent.
@@ -17,6 +21,9 @@ including the diagnostic output, even without `--require-all`. Their probes run
 only when a test that needs the runtime is selected.
 Prediction tests do not call IEDB or other public prediction services.
 Internet access is needed only when installing model assets and runtimes.
+For pinned Git snapshots, MHCTools retries transient connection failures
+and selected HTTP errors up to twice during fetch and checkout. A missing
+revision, access denial or certificate validation failure stops the transfer.
 
 ## Recorded vaccine fixtures
 
@@ -186,6 +193,8 @@ on completion or handled interruption. The cancellation regression checks a
 real container whose command ignores `SIGTERM`; stopping the host Docker client
 alone is insufficient. CI builds this runtime without licensed model assets and
 runs the cleanup checks with `--require-all`.
+If Docker is missing or the daemon is unreachable, local runs skip only
+the tests that require a live container. The strict gate fails on those skips.
 
 ### Release ownership
 
