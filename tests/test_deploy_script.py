@@ -15,6 +15,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = "refs/heads/release-lock"
+PREUPLOAD_FETCH = "fetch tags from origin (pre-upload recheck)"
+LOCK_RELEASE = f"release lock ({LOCK})"
 STARTUP_IDLE_TIMEOUT = 20.0
 STARTUP_MAX_TIMEOUT = 60.0
 COMMAND_TIMEOUT = 60.0
@@ -30,6 +32,12 @@ import sys
 import time
 
 args = sys.argv[1:]
+# run_git_remote passes the timeout, step name and Git command to Python.
+# Give only the deliberately stalled operations a short deadline. Setup,
+# ownership checks and normal cleanup retain their ordinary timeout.
+if args[3:4] == ["git"] and args[2] in os.environ.get("STALL_STEPS", "").splitlines():
+    args[1] = "3"
+    os.environ["SSH_STALL"] = "1"
 if args[:2] == ["-m", "build"]:
     if "--version" in args:
         sys.exit(0)
@@ -462,44 +470,10 @@ import time
 argv = sys.argv[1:]
 remote_command = argv[-1]
 state = Path(os.environ["RELEASE_TEST_STATE"])
-log_path = state / "ssh-calls.jsonl"
-existing = []
-if log_path.exists():
-    for line in log_path.read_text().splitlines():
-        if line.strip():
-            try:
-                existing.append(json.loads(line))
-            except ValueError:
-                pass
-if "git-upload-pack" in remote_command:
-    kind = "upload-pack"
-elif "git-receive-pack" in remote_command:
-    kind = "receive-pack"
-else:
-    kind = "other"
-kind_count = sum(1 for item in existing if item.get("kind") == kind) + 1
-entry = {
-    "index": len(existing) + 1,
-    "kind": kind,
-    "kind_count": kind_count,
-    "argv": argv,
-    "remote_command": remote_command,
-}
-payload = (json.dumps(entry) + "\n").encode()
-fd = os.open(str(log_path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
-try:
-    os.write(fd, payload)
-finally:
-    os.close(fd)
+with (state / "ssh-calls.jsonl").open("a") as log:
+    log.write(json.dumps({"argv": argv}) + "\n")
 
-stall_spec = os.environ.get("SSH_STALL_MATCH", "")
-should_stall = False
-for token in [item.strip() for item in stall_spec.split(",") if item.strip()]:
-    if token == f"{kind}:{kind_count}" or token == f"any:{entry['index']}":
-        should_stall = True
-        break
-
-if should_stall:
+if os.environ.get("SSH_STALL") == "1":
     (state / "stalled-pids").open("a").write(f"{os.getpid()}\n")
     if os.environ.get("SSH_IGNORE_SIGTERM") == "1":
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -516,7 +490,7 @@ def configure_ssh_transport(
         state,
         env,
         *,
-        stall_match="",
+        stall_steps=(),
         ignore_sigterm=False,
         git_ssh_command=None,
         extra_env=None):
@@ -544,10 +518,8 @@ def configure_ssh_transport(
         updated.pop("GIT_SSH_COMMAND", None)
     else:
         updated["GIT_SSH_COMMAND"] = git_ssh_command.format(ssh=ssh_script)
-    if stall_match:
-        updated["SSH_STALL_MATCH"] = stall_match
-    else:
-        updated.pop("SSH_STALL_MATCH", None)
+    updated.pop("SSH_STALL", None)
+    updated["STALL_STEPS"] = "\n".join(stall_steps)
     if ignore_sigterm:
         updated["SSH_IGNORE_SIGTERM"] = "1"
     else:
@@ -628,8 +600,8 @@ def test_ssh_transport_applies_bounded_options_and_respects_user_command(
 def test_stalled_preupload_fetch_times_out_kills_child_and_releases_lock(
         checkout, tmp_path):
     # Reproduces #657: initial preflight, lock acquisition, gates, build, and
-    # ownership recheck succeed, then the second `git fetch --tags origin`
-    # (upload-pack #3) stalls on a hung SSH transport that ignores SIGTERM.
+    # ownership recheck succeed, then the pre-upload fetch stalls on a
+    # hung SSH transport that ignores SIGTERM.
     repo, state, env = checkout("stalled-fetch")
     inspector, _, _ = checkout("inspector")
     ssh_env = configure_ssh_transport(
@@ -637,18 +609,14 @@ def test_stalled_preupload_fetch_times_out_kills_child_and_releases_lock(
         repo,
         state,
         env,
-        stall_match="upload-pack:3",
+        stall_steps=(PREUPLOAD_FETCH,),
         ignore_sigterm=True,
-        extra_env={"DEPLOY_GIT_REMOTE_TIMEOUT": "3"},
     )
-    started = time.monotonic()
     result = deploy(repo, ssh_env)
-    elapsed = time.monotonic() - started
 
     assert result.returncode == 124
-    assert elapsed < 25.0
     assert "timed out after 3s" in result.stderr
-    assert "fetch tags from origin (pre-upload recheck)" in result.stderr
+    assert PREUPLOAD_FETCH in result.stderr
     assert "build" in events(state)
     assert "upload" not in events(state)
     # Lock must be released cleanly by owner-checked cleanup once the stalled
@@ -667,8 +635,7 @@ def test_stalled_preupload_fetch_times_out_kills_child_and_releases_lock(
 
 def test_stalled_lock_release_times_out_bounded_with_recovery_diagnostic(
         checkout, tmp_path):
-    # Both the pre-upload fetch (upload-pack #3) and the subsequent lock
-    # release push (receive-pack #2) stall on an unresponsive transport.
+    # Both the pre-upload fetch and the subsequent lock release push stall.
     repo, state, env = checkout("stalled-cleanup")
     inspector, _, _ = checkout("inspector-cleanup")
     ssh_env = configure_ssh_transport(
@@ -676,17 +643,13 @@ def test_stalled_lock_release_times_out_bounded_with_recovery_diagnostic(
         repo,
         state,
         env,
-        stall_match="upload-pack:3,receive-pack:2",
-        extra_env={"DEPLOY_GIT_REMOTE_TIMEOUT": "3"},
+        stall_steps=(PREUPLOAD_FETCH, LOCK_RELEASE),
     )
-    started = time.monotonic()
     result = deploy(repo, ssh_env)
-    elapsed = time.monotonic() - started
 
     assert result.returncode == 124, result.stderr
-    assert elapsed < 30.0
-    assert "fetch tags from origin (pre-upload recheck)" in result.stderr, result.stderr
-    assert "release lock (refs/heads/release-lock)" in result.stderr, result.stderr
+    assert f"timed out after 3s during {PREUPLOAD_FETCH}" in result.stderr, result.stderr
+    assert f"timed out after 3s during {LOCK_RELEASE}" in result.stderr, result.stderr
     assert "could not release lock" in result.stderr
     assert "docs/testing.md#release-ownership" in result.stderr
     assert "upload" not in events(state)

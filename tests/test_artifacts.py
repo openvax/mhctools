@@ -7,7 +7,9 @@
 import io
 import json
 from importlib.resources import files
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -258,7 +260,39 @@ def test_snapshot_rejects_untested_revision(tmp_path):
         fetch("eramer", version="main", data_dir=tmp_path)
 
 
-def test_fetches_pinned_sparse_snapshot(monkeypatch, tmp_path):
+@pytest.fixture
+def git_transfer(monkeypatch, tmp_path):
+    """Run local Git with scripted failures on fetch or partial checkout."""
+    real_git = shutil.which("git")
+    assert real_git
+    calls = tmp_path / "transfers"
+    git = tmp_path / "git"
+    git.write_text(f"#!{sys.executable}\n" + """
+import os, sys
+from pathlib import Path
+if sys.argv[3:4] == [os.environ["FAIL_STEP"]]:
+    calls = Path(__file__).with_name("transfers")
+    with calls.open("a") as log:
+        log.write(sys.argv[-1] + "\\n")
+    if len(calls.read_text().splitlines()) <= int(os.environ["FAIL_COUNT"]):
+        sys.exit(os.environ["GIT_ERROR"])
+os.execv(os.environ["REAL_GIT"], sys.argv)
+""")
+    git.chmod(0o755)
+    monkeypatch.setenv("REAL_GIT", real_git)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("FAIL_STEP", "fetch")
+    monkeypatch.setenv("FAIL_COUNT", "1")
+    monkeypatch.setenv("GIT_ERROR", "fatal: unable to access origin: SSL connection timeout")
+    delays = []
+    monkeypatch.setattr(artifacts, "time", SimpleNamespace(sleep=delays.append))
+    return calls, delays
+
+
+@pytest.mark.parametrize("step", ["fetch", "checkout"])
+def test_fetches_pinned_sparse_snapshot(monkeypatch, tmp_path, git_transfer, step, capfd):
+    calls, delays = git_transfer
+    monkeypatch.setenv("FAIL_STEP", step)
     source = tmp_path / "source"
     source.mkdir()
     subprocess.run(["git", "init", str(source)], check=True, capture_output=True)
@@ -290,6 +324,11 @@ def test_fetches_pinned_sparse_snapshot(monkeypatch, tmp_path):
     monkeypatch.setitem(artifacts._SNAPSHOTS, "fixture", snapshot)
 
     status = fetch("fixture", data_dir=tmp_path / "data")
+    assert calls.read_text().splitlines() == [revision if step == "fetch" else "FETCH_HEAD"] * 2
+    assert delays == [1]
+    out, err = capfd.readouterr()
+    assert not out
+    assert "SSL connection timeout" in err
     path = Path(status.path)
     assert (path / "models" / "model.bin").read_bytes() == b"weights"
     assert not (path / "ignored").exists()
@@ -297,6 +336,32 @@ def test_fetches_pinned_sparse_snapshot(monkeypatch, tmp_path):
     manifest = json.loads((path / ".mhctools-artifact.json").read_text())
     assert manifest["revision"] == revision
     assert artifact_status("fixture", data_dir=tmp_path / "data").status == "ready"
+
+
+@pytest.mark.parametrize("diagnostic, expected_delays", [
+    ("fatal: unable to access origin: SSL connection timeout", [1, 2]),
+    ("fatal: The requested URL returned error: 503", [1, 2]),
+    ("fatal: The requested URL returned error: 403", []),
+    ("fatal: SSL certificate problem: unable to get local issuer certificate", []),
+    ("fatal: couldn't find remote ref abc", []),
+])
+def test_snapshot_retries_only_transient_errors_and_cleans_up(
+        monkeypatch, tmp_path, git_transfer, diagnostic, expected_delays):
+    calls, delays = git_transfer
+    monkeypatch.setenv("FAIL_COUNT", "3")
+    monkeypatch.setenv("GIT_ERROR", diagnostic)
+    data = tmp_path / "data"
+    snapshot = artifacts._Snapshot(
+        repository=str(tmp_path / "missing-origin"), revision="a" * 40,
+        required_paths=("models/model.bin",))
+    monkeypatch.setitem(artifacts._SNAPSHOTS, "fixture", snapshot)
+    with pytest.raises(RuntimeError, match="Could not fetch fixture") as raised:
+        fetch("fixture", data_dir=data)
+    assert diagnostic in raised.value.__cause__.stderr
+    assert delays == expected_delays
+    assert calls.read_text().splitlines() == [snapshot.revision] * (len(delays) + 1)
+    target = artifacts.managed_path("fixture", data_dir=data)
+    assert not list(target.parent.iterdir())
 
 
 def test_git_progress_is_sent_to_stderr(monkeypatch):
@@ -623,7 +688,7 @@ def _stage_losing_fetch(monkeypatch, tmp_path, winner_contents):
     snapshot = artifacts._SNAPSHOTS["eramer"]
     target = artifacts.managed_path("eramer", data_dir=tmp_path)
 
-    def fake_run_git(arguments):
+    def fake_run_git(arguments, **kwargs):
         # The final git call is the checkout. Populate the staged directory
         # and, at the same moment, let the "winner" appear at the
         # destination: _fetch_snapshot returns early if the target already

@@ -28,17 +28,24 @@ from dataclasses import asdict, dataclass
 import errno
 from importlib import metadata, util
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 from datacache import get_data_dir, require_online, resolve_cache_dir
+from datacache.retries import (
+    DEFAULT_MAX_RETRIES, DEFAULT_RETRY_BACKOFF, RETRYABLE_HTTP_STATUSES,
+)
 from platformdirs import user_data_path
 
 from .optional_backend import common_checkout_paths
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -839,7 +846,7 @@ def _process_failure_detail(error):
         ": %s" % detail if detail else "")
 
 
-def _run_showing_progress(command, **keywords):
+def _run_showing_progress(command, *, capture_output=False, **keywords):
     """Run *command* with its stdout redirected to mhctools' stderr.
 
     ``fetch --json`` promises that stdout carries nothing but JSON, so a
@@ -849,19 +856,20 @@ def _run_showing_progress(command, **keywords):
     that replaces the stream; relaying the captured output keeps the Python
     API usable in those callers at the cost of buffering progress.
     """
-    try:
-        sys.stderr.fileno()
-    except (AttributeError, OSError, ValueError):
-        pass
-    else:
-        return subprocess.run(command, stdout=sys.stderr, **keywords)
+    if not capture_output:
+        try:
+            sys.stderr.fileno()
+        except (AttributeError, OSError, ValueError):
+            pass
+        else:
+            return subprocess.run(command, stdout=sys.stderr, **keywords)
     check = keywords.pop("check", False)
     keywords.setdefault("text", True)
     # stderr is captured too, so a failure here still carries the child's
     # explanation into CalledProcessError.stderr; relaying it keeps the
     # output the caller would have seen on a real descriptor.
     completed = subprocess.run(
-        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **keywords)
+        command, capture_output=True, errors="replace", **keywords)
     for stream, text in (
             (sys.stderr, completed.stdout), (sys.stderr, completed.stderr)):
         if text:
@@ -871,12 +879,36 @@ def _run_showing_progress(command, **keywords):
     return completed
 
 
-def _run_git(arguments):
+# Git uses the same exit status for transport, revision and permission errors.
+# Retry only recognizable network failures from the pinned snapshot transfer.
+TRANSIENT_GIT_ERRORS = (
+    "ssl connection timeout",
+    "connection timed out",
+    "operation timed out",
+    "connection reset by peer",
+    "temporary failure in name resolution",
+    "could not resolve host:",
+) + tuple(f"the requested url returned error: {code}" for code in RETRYABLE_HTTP_STATUSES)
+
+
+def _run_git(arguments, *, max_retries=0):
     executable = shutil.which("git")
     if executable is None:
         raise RuntimeError("git is required to fetch upstream model artifacts")
-    # Keep command progress visible without corrupting ``fetch --json`` stdout.
-    _run_showing_progress([executable] + list(arguments), check=True)
+    for attempt in range(max_retries + 1):
+        try:
+            _run_showing_progress(
+                [executable, *arguments], check=True, capture_output=bool(max_retries))
+            return
+        except subprocess.CalledProcessError as error:
+            diagnostic = (error.stderr or "").lower()
+            if (attempt == max_retries or error.returncode < 0
+                    or not any(message in diagnostic for message in TRANSIENT_GIT_ERRORS)):
+                raise
+            delay = DEFAULT_RETRY_BACKOFF * 2**attempt
+            logger.warning("Git snapshot transfer failed. Retrying in %gs (%d/%d)",
+                           delay, attempt + 1, max_retries)
+            time.sleep(delay)
 
 
 def _fetch_snapshot(name, version=None, data_dir=None, accept_license=False):
@@ -929,8 +961,11 @@ def _fetch_snapshot(name, version=None, data_dir=None, accept_license=False):
                 "-C", str(checkout), "sparse-checkout", "set", mode)
                 + snapshot.sparse_paths)
         _run_git(("-C", str(checkout), "fetch", "--depth", "1",
-                  "--filter=blob:none", "origin", revision))
-        _run_git(("-C", str(checkout), "checkout", "--detach", "FETCH_HEAD"))
+                  "--filter=blob:none", "origin", revision),
+                 max_retries=DEFAULT_MAX_RETRIES)
+        # With blob filtering, checkout can also need the remote.
+        _run_git(("-C", str(checkout), "checkout", "--detach", "FETCH_HEAD"),
+                 max_retries=DEFAULT_MAX_RETRIES)
         executable = shutil.which("git")
         if executable is None:
             raise RuntimeError("git executable not found on PATH")

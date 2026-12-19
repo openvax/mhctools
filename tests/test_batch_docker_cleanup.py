@@ -25,6 +25,17 @@ def _load_launcher_module():
     return module
 
 
+def check_legacy_image(probe):
+    """Skip unavailable prerequisites and surface actual container errors."""
+    if probe.returncode == 125 and any(message in probe.stderr.lower() for message in (
+            "cannot connect to the docker daemon", "failed to connect to the docker api",
+            "error during connect")):
+        pytest.skip(f"Docker daemon unavailable: {probe.stderr.strip()}")
+    if "No such image" in probe.stderr or "Unable to find image" in probe.stderr:
+        pytest.skip("Provision the legacy Docker runtime with setup_test_backends.py")
+    assert probe.returncode == 0, probe.stderr
+
+
 @pytest.fixture(scope="module")
 def legacy_image():
     if not shutil.which("docker"):
@@ -33,10 +44,17 @@ def legacy_image():
     probe = subprocess.run(
         ["docker", "run", "--rm", "--pull", "never", "--platform", "linux/amd64",
          "--network", "none", image, "true"], capture_output=True, text=True, timeout=30)
-    if "No such image" in probe.stderr or "Unable to find image" in probe.stderr:
-        pytest.skip("Provision the legacy Docker runtime with setup_test_backends.py")
-    assert probe.returncode == 0, probe.stderr
+    check_legacy_image(probe)
     return image
+
+
+def test_legacy_image_skips_unreachable_daemon_but_fails_on_container_errors():
+    with pytest.raises(pytest.skip.Exception, match="Docker daemon unavailable"):
+        check_legacy_image(subprocess.CompletedProcess(
+            ["docker"], 125, stderr="docker: Cannot connect to the Docker daemon at unix:///test"))
+    with pytest.raises(AssertionError, match="invalid mount"):
+        check_legacy_image(subprocess.CompletedProcess(
+            ["docker"], 125, stderr="docker: Error response from daemon: invalid mount"))
 
 
 def _bundle(tmp_path, source):
