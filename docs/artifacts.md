@@ -172,6 +172,11 @@ reference-backed probes. A successful help command establishes `runnable`, not
 
 The earlier `mhctools integrations` spelling still works as an alias.
 
+For [Pepsickle](predictors/processing.md#pepsickle), the artifact catalog
+reports a selected external interpreter as `configured` without starting it.
+Call `pepsickle_runtime_status(model_type)` to check that the selected
+worker actually loads that family and to retrieve its version and hashes.
+
 DeepImmuno, DeepTAP, TLimmuno2, and MixTCRpred have bounded dependency probes.
 They use the same interpreter and dependency environment as prediction,
 including each backend's `*_PYTHON` setting. Pepsickle checks both its normal

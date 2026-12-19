@@ -192,20 +192,23 @@ the other two wrappers with their respective environment variables.
 
 ## Pepsickle gradient-boosted digestion models
 
-The upstream artifact was trained with scikit-learn 0.23.2 and cannot be loaded
-by current scikit-learn. Provision its pinned Python 3.8.20/Linux x86-64 runtime
-with Docker (emulation is used on Apple Silicon):
+The same optional worker runs the epitope ensemble and both digestion
+models. The original gradient-boosted artifact requires scikit-learn 0.23.2.
+Docker keeps Pepsickle 0.1.3, Python 3.8.20, PyTorch 1.13.1 CPU and the
+legacy scikit-learn runtime together on Linux x86-64, with emulation on Apple
+Silicon. Run these commands from an MHCTools source checkout.
 
 ```sh
 python scripts/setup_test_backends.py pepsickle
 source env/test-backends/activate.sh
 ```
 
-The generated launcher binds to the built image ID, disables networking, and
-does not mount host files. CI runs both constitutive and immunoproteasome profiles against direct upstream
-inference and checks runtime provenance. Host neural [Pepsickle](predictors/processing.md#pepsickle) dependencies are
-unchanged. This is implementation conformance, not held-out biological
-validation; see [cleavage validation](cleavage/validation.md).
+The generated launcher binds to the image ID and runs offline without host
+mounts. Activation sets `PEPSICKLE_PYTHON` for all families. Override
+`PEPSICKLE_GB_PYTHON` after activation to use a different gradient-boosted
+runtime. CI compares all eight model configurations with upstream inference
+and checks [runtime identity](predictors/processing.md#pepsickle).
+See [cleavage validation](cleavage/validation.md) for evaluation limits.
 
 ## Legacy NetMHC on Apple Silicon
 

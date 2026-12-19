@@ -200,11 +200,11 @@ source env/test-backends/activate.sh
 ```
 
 This pins Python 3.8.20, scikit-learn 0.23.2 and its companion packages in a
-separate container. Its generated `PEPSICKLE_GB_PYTHON` launcher selects that
-runtime only for gradient boosting and runs inference with networking
-disabled. Neural models keep their existing runtime. A separately managed
-interpreter can be selected with `Pepsickle(python_executable=...)` or
-`PEPSICKLE_PYTHON` for every model family.
+separate container. The generated `PEPSICKLE_PYTHON` launcher supports all
+three families and runs inference with networking disabled.
+`PEPSICKLE_GB_PYTHON` overrides the launcher only for gradient boosting.
+See [Pepsickle setup](../predictors/processing.md#pepsickle) for interpreter
+selection and availability checks.
 
 Prediction provenance comes from the selected interpreter, including package
 versions and actual code/weight hashes. A changed identity between inspection

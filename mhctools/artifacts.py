@@ -458,6 +458,20 @@ def _calis_status():
 
 
 def _pepsickle_status():
+    from .pepsickle import PEPSICKLE_SETUP, resolve_pepsickle_python
+
+    # Inventory must neither launch an external worker nor report a host
+    # installation's version for an externally configured epitope model.
+    try:
+        worker = resolve_pepsickle_python("epitope")
+    except RuntimeError as error:
+        return ArtifactStatus("pepsickle", "missing", "pepsickle package",
+                              "", "", False, str(error))
+    if worker:
+        return ArtifactStatus(
+            "pepsickle", "configured", "pepsickle package", "", worker, False,
+            "External interpreter configured. Use pepsickle_runtime_status() "
+            "to load the selected model and inspect its assets.")
     spec = util.find_spec("pepsickle")
     if spec is None or spec.origin is None:
         return ArtifactStatus(
@@ -467,15 +481,11 @@ def _pepsickle_status():
             version="",
             path="",
             fetchable=False,
-            detail="Install pepsickle to obtain the packaged weights",
+            detail=PEPSICKLE_SETUP,
         )
 
     package_dir = Path(spec.origin).resolve().parent
-    required = (
-        package_dir / "model.joblib",
-        package_dir / "trained_model_dict.pickle",
-    )
-    ready = all(path.is_file() for path in required)
+    ready = (package_dir / "trained_model_dict.pickle").is_file()
     try:
         version = metadata.version("pepsickle")
     except metadata.PackageNotFoundError:
@@ -488,9 +498,9 @@ def _pepsickle_status():
         path=str(package_dir),
         fetchable=False,
         detail=(
-            "Model weights are installed with the pepsickle package"
+            "Default epitope weights are installed with the pepsickle package"
             if ready else
-            "The pepsickle package is present but its model weights are missing"
+            "The pepsickle package is missing epitope weights. " + PEPSICKLE_SETUP
         ),
     )
 

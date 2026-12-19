@@ -8,7 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from mhctools import load_cleavage_batch, predict_cleavage_batch, write_cleavage_batch
+from mhctools import (
+    load_cleavage_batch, pepsickle_runtime_status, predict_cleavage_batch,
+    write_cleavage_batch,
+)
 from mhctools.pepsickle import Pepsickle
 
 
@@ -19,6 +22,39 @@ pytestmark = [
         reason="Configure PEPSICKLE_GB_PYTHON for legacy-artifact inference"),
 ]
 SEQUENCE = "LSRKVAELVHFLLLKYRAR"
+
+
+@pytest.mark.parametrize("family,human_only", [
+    ("epitope", False), ("epitope", True),
+    ("in-vitro-2", False), ("in-vitro-2", True),
+])
+def test_isolated_neural_models_match_upstream(family, human_only, monkeypatch):
+    worker = os.environ.get("PEPSICKLE_PYTHON") or os.environ["PEPSICKLE_GB_PYTHON"]
+    monkeypatch.setenv("PEPSICKLE_PYTHON", worker)
+    monkeypatch.setenv("PEPSICKLE_GB_PYTHON", "/missing/gb")
+    status = pepsickle_runtime_status(family, human_only=human_only)
+    assert status.available, status.detail
+    assert status.identity["package_version"] == "0.1.3"
+    script = """
+import json, sys
+from pepsickle import model_functions as mf
+family, human_only, sequence = sys.argv[1:]
+init = mf.initialize_epitope_model if family == "epitope" else mf.initialize_digestion_model
+model = init(human_only=human_only == "True")
+profiles = {kind: [float(r[2]) for r in mf.predict_protein_cleavage_locations(
+    sequence, model, mod_type=family, proteasome_type=kind)]
+    for kind in (["C"] if family == "epitope" else ["C", "I"])}
+print(json.dumps(profiles))
+"""
+    completed = subprocess.run([worker, "-c", script, family, str(human_only), SEQUENCE],
+                               text=True, capture_output=True, check=True, timeout=120)
+    for kind, profile in json.loads(completed.stdout).items():
+        model = Pepsickle(model_type=family, human_only=human_only,
+                          proteasome_type=None if family == "epitope" else kind)
+        result = model.predict_cleavage(SEQUENCE)
+        assert [s.score for s in result.sites] == pytest.approx(profile[:-1])
+        assert json.loads(dict(result.conditions)["runtime"]) == status.identity
+        assert status.identity["weights_sha256"] in result.model.version
 
 
 def test_legacy_ci_profiles_match_direct_upstream_and_round_trip(tmp_path):
@@ -57,9 +93,13 @@ print(json.dumps(profiles))
 
 
 def test_legacy_runtime_needs_no_host_pepsickle_install(monkeypatch):
+    monkeypatch.delenv("PEPSICKLE_PYTHON", raising=False)
     monkeypatch.setattr("mhctools.pepsickle.runtime_identity",
                         lambda *a: pytest.fail("Host Pepsickle must not be inspected"))
     result = Pepsickle(model_type="in-vitro", proteasome_type="C").predict_cleavage(SEQUENCE)
+    status = pepsickle_runtime_status("in-vitro")
+    assert status.available, status.detail
+    assert status.identity == json.loads(dict(result.conditions)["runtime"])
     assert len(result.sites) == len(SEQUENCE) - 1
     assert all(0 <= site.score <= 1 for site in result.sites)
 

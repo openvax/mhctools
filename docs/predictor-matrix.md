@@ -214,7 +214,7 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 - CLI names: `pepsickle`
 - Prediction kinds: `proteasome_cleavage`
 - Default scanning lengths: 8-12
-- Installation: installed with mhctools
+- Installation: isolated worker via `PEPSICKLE_PYTHON`
 - License: open
 
 ### NetChop

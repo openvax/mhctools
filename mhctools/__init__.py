@@ -320,6 +320,8 @@ if TYPE_CHECKING:
     from .pepsickle import (
         Pepsickle as Pepsickle,
         PepsickleCleavage as PepsickleCleavage,
+        PepsickleRuntimeStatus as PepsickleRuntimeStatus,
+        pepsickle_runtime_status as pepsickle_runtime_status,
     )
     from .vaccine_report import (
         CleavageTrack as CleavageTrack,
@@ -623,6 +625,8 @@ _LAZY_IMPORTS = {
     "NetCleave_II": (".netcleave", "NetCleave_II"),
     "Pepsickle": (".pepsickle", "Pepsickle"),
     "PepsickleCleavage": (".pepsickle", "PepsickleCleavage"),
+    "PepsickleRuntimeStatus": (".pepsickle", "PepsickleRuntimeStatus"),
+    "pepsickle_runtime_status": (".pepsickle", "pepsickle_runtime_status"),
     "CleavageTrack": (".vaccine_report", "CleavageTrack"),
     "EpitopeWindow": (".vaccine_report", "EpitopeWindow"),
     "MHCWindow": (".vaccine_report", "MHCWindow"),
@@ -699,7 +703,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.30.3"
+__version__ = "4.31.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

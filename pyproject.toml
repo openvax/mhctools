@@ -34,7 +34,6 @@ dependencies = [
   "numpy>=2.0.0,<3.0.0",
   "pandas>=3,<4",
   "weirdo>=2.2.0,<3",
-  "pepsickle",
   "torch>=2",
   "serializable>=1.0.0,<2.0.0",
   "mhcflurry>=2.0.0",
