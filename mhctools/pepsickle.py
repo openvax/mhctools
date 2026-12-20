@@ -99,7 +99,8 @@ def _pepsickle_identity(human_only, model_type="epitope", python_executable=None
             raise ValueError("Incomplete worker identity")
     except subprocess.TimeoutExpired as error:
         raise RuntimeError(
-            "Pepsickle %s runtime inspection timed out after %s seconds. %s"
+            "Pepsickle %s runtime inspection timed out after %.3g seconds. "
+            "Retry `mhctools predictors pepsickle` with a longer --timeout. %s"
             % (model_type, timeout, PEPSICKLE_SETUP)) from error
     except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
         raise RuntimeError(

@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import tarfile
 
@@ -133,6 +134,7 @@ def test_install_checks_the_actual_model_files(store, tmp_path, damage):
         receipt = directory / "installation.json"
         record = json.loads(receipt.read_text())
         del record["layout_sha256"]
+        del record["files"]
         receipt.write_text(json.dumps(record))
         assert artifact_status("netmhcpan") == installed
     if damage in ("missing", "legacy"):
@@ -145,12 +147,52 @@ def test_install_checks_the_actual_model_files(store, tmp_path, damage):
         assert not integration_status("netmhcpan").runnable
         with pytest.raises(RuntimeError, match="uninstall"):
             fetch("netmhcpan")
-    with pytest.raises(ValueError, match="mhctools uninstall netmhcpan --version 4.2c"):
+    with pytest.raises(ValueError, match="mhctools uninstall netmhcpan --version 4.2c") as exc:
         install("netmhcpan", archive)
+    assert "data/matrices/sample" in str(exc.value)
+    if damage == "truncated":
+        assert "0 bytes, expected 7" in str(exc.value)
     assert directory.is_dir()
     uninstall("netmhcpan", "4.2c")
     assert install("netmhcpan", archive) == installed
     assert sample.read_bytes() == b"fixture"
+
+
+def test_recovery_commands_only_touch_the_selected_store(store, tmp_path, capsys):
+    other = tmp_path / "user's custom store"
+    archive = write_tar(tmp_path / "tool.tar", tool_files())
+    default = install("netmhcpan", archive)
+    selected = install("netmhcpan", archive, data_dir=other)
+    sample = Path(selected.install_path) / "netMHCpan-4.2/data/matrices/sample"
+    sample.unlink()
+    assert main(["predictors", "netmhcpan", "--data-dir", str(other), "--strict", "--json"]) == 1
+    row, = json.loads(capsys.readouterr().out)
+    detail = row["detail"]
+    assert "Missing DTU file data/matrices/sample" in detail
+    assert detail == artifact_status("netmhcpan", data_dir=other).detail
+    remove, reinstall = [shlex.split(command) for command in detail.split("`")[1::2]]
+    assert remove[:2] == ["mhctools", "uninstall"] and reinstall[:2] == ["mhctools", "install"]
+    main(remove[1:])
+    assert not Path(selected.install_path).exists()
+    assert artifact_status("netmhcpan") == default
+    main([str(archive) if arg == "ARCHIVE" else arg for arg in reinstall[1:]])
+    assert sample.read_bytes() == b"fixture"
+    assert artifact_status("netmhcpan", data_dir=other) == selected
+
+
+def test_older_layout_digest_receipt_can_be_diagnosed_with_the_original_archive(store, tmp_path):
+    archive = write_tar(tmp_path / "tool.tar", tool_files())
+    installed = install("netmhcpan", archive)
+    directory = Path(installed.install_path)
+    path = directory / "installation.json"
+    receipt = json.loads(path.read_text())
+    del receipt["files"]
+    path.write_text(json.dumps(receipt))
+    assert artifact_status("netmhcpan") == installed
+    (directory / "netMHCpan-4.2/data/matrices/sample").unlink()
+    assert "differ from installation.json" in artifact_status("netmhcpan").detail
+    with pytest.raises(ValueError, match="Missing DTU file data/matrices/sample"):
+        install("netmhcpan", archive)
 
 
 @pytest.mark.parametrize("damage", ["launcher", "receipt", "malformed"])
@@ -183,6 +225,8 @@ def test_invalid_dtu_release_is_isolated_without_downgrading(
     invalid = versions[0 if newest else 1]
     assert invalid["status"] == "invalid" and broken.version in invalid["detail"]
     assert not invalid["path"] and not invalid["archive_sha256"]
+    assert str(broken.path if damage == "launcher" else receipt) in invalid["detail"]
+    assert "backup" in invalid["detail"] and "mhctools uninstall" not in invalid["detail"]
     main(["ls", "netmhcpan", "calis", "--json"])
     selected, other = json.loads(capsys.readouterr().out)
     assert selected == versions[0] and other["status"] == "ready"
@@ -206,6 +250,8 @@ def test_split_package_and_explicit_data_directory(store, tmp_path):
     assert not dtu_installations("netmhcstabpan")
     assert installed == artifact_status("netmhcstabpan", data_dir=other)
     assert integration_status("netmhcstabpan", data_dir=other).runnable
+    (Path(installed.install_path) / "netMHCstabpan-1.0/data/matrices/sample").unlink()
+    assert "--data-archive DATA_ARCHIVE" in artifact_status("netmhcstabpan", data_dir=other).detail
 
 
 @pytest.mark.parametrize("invalid", [

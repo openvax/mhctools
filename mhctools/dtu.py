@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
 import tarfile
 import tempfile
@@ -35,6 +36,19 @@ class DTUInstallation(ArtifactStatus):
     source_url: str
     install_path: str
     platform: str
+
+    def recovery_instructions(self):
+        """Keep both recovery commands scoped to this verified release and store."""
+        if self.status != "ready":
+            return self.detail
+        # The store is <data-dir>/artifacts/dtu/<tool>/<version>.
+        options = ["--version", self.version, "--data-dir", str(Path(self.install_path).parents[3])]
+        remove = shlex.join(["mhctools", "uninstall", self.name, *options])
+        data = ["--data-archive", "DATA_ARCHIVE"] if self.data_archive_sha256 else []
+        install = shlex.join(["mhctools", "install", self.name, "ARCHIVE", *data, *options])
+        return (f"Inspect {self.install_path} and restore the original files if possible. "
+                f"To replace this release, back it up, stop processes using it, then run "
+                f"`{remove}` followed by `{install}` with your licensed archive paths.")
 
 
 def installation_directory(name, data_dir):
@@ -253,8 +267,8 @@ def configure_launcher(name, root, launcher):
     return path
 
 
-def distribution_fingerprint(root, system, *, hash_contents=False):
-    """Check the vendor tree without following links or reading weights during discovery."""
+def distribution_inventory(root, system):
+    """Record relative file metadata and the layout digest used since 4.33.1."""
     links = {}
     if (root / system).is_dir() and (root / "data").is_dir():
         links[system + "/data"] = "../data"
@@ -264,24 +278,47 @@ def distribution_fingerprint(root, system, *, hash_contents=False):
     for path, destination in links.items():
         if not (root / path).is_symlink() or os.readlink(root / path) != destination:
             raise ValueError("Missing or modified DTU link: %s" % (root / path))
-    files = []
+    files = {}
     for name, path in listing.files.items():
         info = path.stat(follow_symlinks=False)
-        digest = hash_file(path).sha256 if hash_contents else None
-        files.append((name, info.st_size, bool(info.st_mode & 0o111), digest))
-    return hashlib.sha256(json.dumps([links, files]).encode()).hexdigest()
+        files[name] = [info.st_size, bool(info.st_mode & 0o111)]
+    layout = [(name, *metadata, None) for name, metadata in files.items()]
+    return hashlib.sha256(json.dumps([links, layout]).encode()).hexdigest(), files
+
+
+def layout_difference(expected, actual):
+    """Report one concrete mismatch without dumping an entire model directory."""
+    if isinstance(expected, dict):
+        for name, metadata in expected.items():
+            if name not in actual:
+                return f"Missing DTU file {name}"
+            if metadata != actual[name] and isinstance(metadata, list) and len(metadata) == 2:
+                size, executable = actual[name]
+                if metadata[0] != size:
+                    return f"DTU file {name} has {size} bytes, expected {metadata[0]}"
+                return f"DTU file {name} changed executable permission (executable={executable})"
+        for name in actual:
+            if name not in expected:
+                return f"Unexpected DTU file {name}"
+    return "DTU file names, sizes, executable permissions or links differ from installation.json"
 
 
 def installation_receipt(name, directory):
     """Verify ownership and executable identities, including before removal."""
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError("Expected a managed DTU directory: %s" % directory)
-    with os.fdopen(open_regular(directory / RECEIPT), "r") as handle:
-        receipt = json.load(handle)
+    path = directory / RECEIPT
+    try:
+        with os.fdopen(open_regular(path), "r") as handle:
+            receipt = json.load(handle)
+    except (OSError, ValueError) as error:
+        raise ValueError(
+            f"Cannot verify the DTU receipt {path} ({error}). Restore the original receipt "
+            "from backup or install the licensed archive in a separate --data-dir.") from error
     if not isinstance(receipt, dict) or receipt.get("name") != name or (
             receipt.get("manager") != "mhctools" or receipt.get("version") != directory.name or
             receipt.get("install_path") != str(directory) or not receipt.get("source_url")):
-        raise ValueError("Invalid DTU installation receipt: %s" % directory)
+        raise ValueError(f"Invalid DTU installation receipt {path}. Restore the original receipt from backup.")
     for field in ("archive_sha256", "launcher_sha256", "binary_sha256", "data_archive_sha256"):
         if field == "data_archive_sha256" and receipt.get(field) == "":
             continue
@@ -301,7 +338,8 @@ def installation_receipt(name, directory):
         path = directory / relative
         if path.resolve() != path or not path.is_file() or not os.access(path, os.X_OK) or (
                 sha256_file(path) != receipt[key + "_sha256"]):
-            raise ValueError("Missing or modified DTU executable: %s" % path)
+            raise ValueError(f"Missing or modified DTU executable: {path}. Restore the original "
+                             "executable and permissions from backup or install in a separate --data-dir.")
     installation = DTUInstallation(
         name=name, manager="mhctools", status="ready", version=directory.name,
         software_version=directory.name, model_name=name,
@@ -312,21 +350,26 @@ def installation_receipt(name, directory):
     return installation, receipt
 
 
-def read_installation(name, directory):
+def read_installation(name, directory, *, staged_receipt=None):
     """Validate the installed layout without reading model weights."""
     installation, receipt = installation_receipt(name, directory)
+    if staged_receipt is not None and any(
+            staged_receipt[key] != receipt[key] for key in ("archive_sha256", "data_archive_sha256")):
+        raise FileExistsError(
+            f"Different archive already installed for {name} {directory.name}. "
+            f"Check the selected tool and data archives. {installation.recovery_instructions()}")
     root = directory / Path(receipt["data"]).parts[0]
     try:
-        fingerprint = distribution_fingerprint(root, installation.platform)
+        fingerprint, files = distribution_inventory(root, installation.platform)
+        if staged_receipt is not None and fingerprint != staged_receipt["layout_sha256"]:
+            raise ValueError(layout_difference(staged_receipt["files"], files))
         if "layout_sha256" not in receipt:
             # Releases installed before 4.33.1 only recorded the data directory.
             distribution_layout(name, root)
         elif fingerprint != receipt["layout_sha256"]:
-            raise ValueError("Missing or modified DTU files")
+            raise ValueError(layout_difference(receipt.get("files"), files))
     except (OSError, ValueError) as error:
-        raise ValueError(
-            f"{error}. Inspect {directory}, then run mhctools uninstall {name} "
-            f"--version {directory.name} before reinstalling.") from error
+        raise ValueError(f"{error}. {installation.recovery_instructions()}") from error
     return installation
 
 
@@ -439,25 +482,24 @@ def install(name, archive, *, version=None, data_archive=None, data_dir=None):
         launcher = configure_launcher(name, root, launcher)
         service = PROGRAMS[name][0].upper() + PROGRAMS[name][1:]
         major, minor, _ = version_key(release)
+        fingerprint, files = distribution_inventory(root, system)
         receipt = dict(
             name=name, version=release, manager="mhctools", platform=system,
             data=str(data.relative_to(tree)),
-            layout_sha256=distribution_fingerprint(root, system),
+            layout_sha256=fingerprint, files=files,
             archive_sha256=digest, data_archive_sha256=data_digest, install_path=str(target),
             source_url=f"https://services.healthtech.dtu.dk/services/{service}-{major}.{minor}/",
             launcher=str(launcher.relative_to(tree)), launcher_sha256=sha256_file(launcher),
             binary=str(binary.relative_to(tree)), binary_sha256=sha256_file(binary))
-        (tree / RECEIPT).write_text(json.dumps(receipt, indent=2) + "\n")
+        (tree / RECEIPT).write_text(json.dumps(receipt, separators=(",", ":")) + "\n")
         with file_lock(store / ".lock", private=True):
             if target.exists() or target.is_symlink():
-                current = read_installation(name, target)
-                if current.archive_sha256 != digest or current.data_archive_sha256 != data_digest:
-                    raise FileExistsError("Different archive already installed for %s %s" % (name, release))
-                expected = distribution_fingerprint(root, system, hash_contents=True)
-                if distribution_fingerprint(target / root.name, system, hash_contents=True) != expected:
-                    raise ValueError(
-                        f"Installed DTU files differ from the supplied archive. Inspect {target}, "
-                        f"then run mhctools uninstall {name} --version {release} before reinstalling.")
+                current = read_installation(name, target, staged_receipt=receipt)
+                for relative in files:
+                    installed = target / root.name / relative
+                    if hash_file(installed).sha256 != hash_file(root / relative).sha256:
+                        raise ValueError(f"DTU file {installed} differs from the supplied archive. "
+                                         f"{current.recovery_instructions()}")
                 return current
             tree.rename(target)
             return read_installation(name, target)

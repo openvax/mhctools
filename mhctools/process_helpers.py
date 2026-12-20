@@ -249,7 +249,12 @@ def legacy_keras_runtime_available(python_executable, timeout=120):
     -------
     bool
     """
-    return _probe_interpreter(
+    return legacy_keras_runtime_error(python_executable, timeout=timeout) is None
+
+
+def legacy_keras_runtime_error(python_executable, timeout=120):
+    """Return the Keras 2 compatibility error, or None for a successful probe."""
+    return interpreter_error(
         python_executable, _LEGACY_KERAS_PROBE, timeout=timeout,
         env=legacy_keras_environment())
 
@@ -286,23 +291,36 @@ def python_imports_available(
     -------
     bool
     """
+    return python_import_error(python_executable, module_names, timeout=timeout, env=env) is None
+
+
+def python_import_error(python_executable, module_names, timeout=120, env=None):
+    """Return the interpreter's import failure, or None if all modules imported."""
     if isinstance(module_names, str):
         raise TypeError(
             "module_names must be a sequence of module names, not a string; "
             "got %r" % (module_names,))
     source = "".join("import %s\n" % name for name in module_names)
-    return _probe_interpreter(
+    return interpreter_error(
         python_executable, source, timeout=timeout, env=env)
 
-def _probe_interpreter(python_executable, source, timeout, env=None):
-    """Run `source` under `python_executable`; True when it exits cleanly."""
+
+def interpreter_error(python_executable, source, timeout, env=None):
+    """Run one bounded interpreter probe and retain its last error line."""
     try:
-        return subprocess.run(
+        result = subprocess.run(
             [python_executable, "-c", source],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            env=env, timeout=timeout).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace",
+            env=env, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return f"Probe timed out after {timeout:g} seconds. Retry with a longer --timeout."
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"Cannot launch {python_executable}. {error}. Check the interpreter path and permissions."
+    if result.returncode == 0:
+        return None
+    lines = (result.stderr or "").strip().splitlines()
+    reason = lines[-1][-500:] if lines else "No diagnostic output"
+    return f"Interpreter exited with code {result.returncode}. {reason}"
 
 def run_command(args, timeout=None, terminate_grace_seconds=5, **kwargs):
     """

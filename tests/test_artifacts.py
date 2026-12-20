@@ -191,6 +191,21 @@ def test_managed_status_rejects_missing_provenance(no_user_installs, tmp_path):
     status = artifact_status("eramer", data_dir=tmp_path)
     assert status.status == "missing"
     assert "invalid provenance" in status.detail
+    assert ".mhctools-artifact.json" in status.detail
+    assert "mhctools fetch eramer" in status.detail
+    assert "--data-dir" in status.detail
+    (target / "PWM.xlsx").unlink()
+    with pytest.raises(RuntimeError, match="missing PWM.xlsx"):
+        fetch("eramer", data_dir=tmp_path)
+    assert target.is_dir()
+
+
+def test_missing_snapshot_advice_preserves_licensing_and_directory(no_user_installs, tmp_path):
+    store = tmp_path / "custom directory"
+    status = artifact_status("bigmhc", data_dir=store)
+    assert "BIGMHC_DIR" in status.detail
+    assert "If authorized" in status.detail
+    assert f"mhctools fetch bigmhc --accept-license --data-dir '{store}'" in status.detail
 
 
 def test_managed_status_finds_user_install(monkeypatch, tmp_path):
@@ -454,6 +469,10 @@ def test_fetch_validates_incomplete_mhcflurry_downloads(
     assert calls == [["fetch", download], ["path", download]]
     write_mhcflurry_models(models, presentation=name == "mhcflurry")
     assert fetch(name).status == "ready" and len(calls) == 2
+    (models / ("weights.csv" if name == "mhcflurry" else "manifest.csv")).unlink()
+    with pytest.raises(RuntimeError) as exc:
+        fetch(name, version="2.2.0")
+    assert f"mhctools fetch {name} --version 2.2.0" in str(exc.value)
 
 
 def test_mhcflurry_import_failure_is_not_reported_as_missing_models(monkeypatch):

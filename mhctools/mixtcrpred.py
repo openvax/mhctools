@@ -37,7 +37,7 @@ import pandas as pd
 
 from .artifacts import managed_snapshot_is_valid, resolve_artifact_path
 from .optional_backend import ModelIdentity, run_python_sidecar, sha256_file
-from .process_helpers import python_imports_available, resolve_sidecar_python
+from .process_helpers import python_import_error, resolve_sidecar_python
 from .allele_normalization import (
     AlleleIdentityError,
     PARSER_OPTIONS,
@@ -677,9 +677,14 @@ def mixtcrpred_runtime_available(mixtcrpred_python=None, timeout=120):
     unavailable runtime: that is a misconfiguration to fix, not a backend to
     skip over.
     """
+    return mixtcrpred_runtime_error(mixtcrpred_python, timeout) is None
+
+
+def mixtcrpred_runtime_error(mixtcrpred_python=None, timeout=120):
+    """Explain a failed MixTCRpred dependency check, or return None on success."""
     environment = os.environ.copy()
     environment["PYTHONNOUSERSITE"] = "1"
-    return python_imports_available(
+    return python_import_error(
         resolve_sidecar_python(mixtcrpred_python, "MIXTCRPRED_PYTHON"), MIXTCRPRED_SIDECAR_MODULES,
         timeout=timeout, env=environment)
 

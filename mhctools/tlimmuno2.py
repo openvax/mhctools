@@ -53,7 +53,7 @@ from .artifacts import resolve_artifact_path
 from .cleanup_context import CleanupFiles
 from .pred import Kind, PeptideResult, Prediction
 from .process_helpers import (
-    legacy_keras_environment, legacy_keras_runtime_available, resolve_sidecar_python, run_command,
+    legacy_keras_environment, legacy_keras_runtime_error, resolve_sidecar_python, run_command,
 )
 from .wrapper_base import NewModelPredictorMixin
 from .allele_normalization import normalize_allele_name
@@ -104,7 +104,12 @@ def tlimmuno2_runtime_available(tlimmuno2_python=None, timeout=120):
     default interpreter is whichever one is running mhctools, and its
     TensorFlow may be too new for the committed weights.
     """
-    return legacy_keras_runtime_available(
+    return tlimmuno2_runtime_error(tlimmuno2_python, timeout) is None
+
+
+def tlimmuno2_runtime_error(tlimmuno2_python=None, timeout=120):
+    """Explain a failed TLimmuno2 dependency check, or return None on success."""
+    return legacy_keras_runtime_error(
         resolve_sidecar_python(tlimmuno2_python, "TLIMMUNO2_PYTHON"), timeout=timeout)
 
 
