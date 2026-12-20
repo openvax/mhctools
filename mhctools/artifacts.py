@@ -23,7 +23,7 @@ explicit acknowledgement instead, since refusing to fetch grants no rights
 either way.
 """
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import errno
 from importlib import metadata, util
 import json
@@ -37,6 +37,7 @@ import tempfile
 import time
 
 from datacache import get_data_dir, require_online, resolve_cache_dir
+from datacache.bundle_store import validate_relative_name
 from datacache.retries import (
     DEFAULT_MAX_RETRIES, DEFAULT_RETRY_BACKOFF, RETRYABLE_HTTP_STATUSES,
 )
@@ -429,11 +430,65 @@ def _mhcflurry_status(name, download_name, relative_path):
     return mhcflurry_artifact_status(name, path, str(version))
 
 
+def validate_mhcflurry_models(name, path):
+    """Check the files selected by MHCflurry's manifests without loading models."""
+    import pandas as pd
+
+    root = Path(path)
+    affinity = root if name == "mhcflurry-affinity" else root / "affinity_predictor"
+    directories = [affinity]
+    if name == "mhcflurry":
+        coefficients = pd.read_csv(root / "weights.csv", index_col=0)
+        modes = set(coefficients.index)
+        if (not modes or not modes <= {"with_flanks", "without_flanks"} or
+                not {"intercept", "affinity_score", "processing_score"} <= set(coefficients)):
+            raise ValueError(f"Invalid processing models in {root / 'weights.csv'}")
+        for mode in ("with_flanks", "without_flanks"):
+            processing = root / ("processing_predictor_" + mode)
+            if mode in modes or processing.exists():
+                directories.append(processing)
+    for directory in directories:
+        # Config JSON fields can exceed the standard csv reader's size limit.
+        manifest = directory / "manifest.csv"
+        models = pd.read_csv(
+            manifest, dtype=str, keep_default_na=False,
+            usecols=lambda col: col in ("model_name", "allele", "config_json") or
+            (isinstance(col, str) and col.startswith("checkpoint_") and col.endswith("_weights")))
+        if models.empty or "model_name" not in models:
+            raise ValueError(f"No models in {manifest}")
+        if "config_json" not in models or (models["config_json"] == "").any():
+            raise ValueError(f"Missing model configuration in {manifest}")
+        required = []
+        for model in models["model_name"]:
+            if not model or Path(model).name != model:
+                raise ValueError(f"Invalid model name in {manifest}")
+            required.append(directory / f"weights_{model}.npz")
+        for column in models.filter(regex="^checkpoint_"):
+            for filename in models[column]:
+                if filename:
+                    required.append(directory / validate_relative_name(filename, portable_names=False))
+        if directory == affinity:
+            if "allele" not in models:
+                raise ValueError(f"Missing allele column in {manifest}")
+            if "pan-class1" in models["allele"].values:
+                required.append(next(directory.glob("pseudosequences.*.csv"), directory / "allele_sequences.csv"))
+        for file in required:
+            if not file.is_file() or not file.stat().st_size:
+                raise ValueError(f"Missing or empty MHCflurry file: {file}")
+
+
 def mhcflurry_artifact_status(name, path, version):
     """Describe a selected or freshly downloaded model directory."""
     import mhcflurry
     from .mhcflurry import mhcflurry_weights_sha256
-    ready = os.path.isdir(path)
+    try:
+        validate_mhcflurry_models(name, path)
+        digest = mhcflurry_weights_sha256(path)
+        detail = "Managed by MHCflurry"
+    except (OSError, ValueError) as error:
+        digest = ""
+        detail = f"Incomplete MHCflurry models at {path}: {error}"
+    ready = bool(digest)
     return ArtifactStatus(
         name=name,
         status="ready" if ready else "missing",
@@ -442,10 +497,10 @@ def mhcflurry_artifact_status(name, path, version):
         model_name="mhcflurry-presentation" if name == "mhcflurry" else name,
         software_version=getattr(mhcflurry, "__version__", "") or "",
         weights_version=version if ready and version != "custom" else "",
-        weights_sha256=mhcflurry_weights_sha256(path) if ready else "",
+        weights_sha256=digest,
         path=os.path.abspath(path),
         fetchable=True,
-        detail="Managed by MHCflurry",
+        detail=detail,
     )
 
 
@@ -801,13 +856,11 @@ def artifact_status(name, data_dir=None):
         manual = _manual_executable_status(canonical)
         if manual.status == "ready":
             return manual
-        from .dtu import PROGRAMS, dtu_installations
+        from .dtu import PROGRAMS, iter_dtu_installations
         if canonical in PROGRAMS and not (
                 (canonical == "netmhcpan" and os.getenv("NETMHCPAN_EXECUTABLE")) or
                 (canonical == "netchop" and os.getenv("NETCHOP_HOME"))):
-            installed = dtu_installations(canonical, data_dir)
-            if installed:
-                return installed[0]
+            return next(iter_dtu_installations(canonical, data_dir), manual)
         return manual
     try:
         status_function = _STATUS_FUNCTIONS[canonical]
@@ -885,7 +938,10 @@ def _fetch_mhcflurry(name, download_name, relative_path, version=None):
     if not resolved_version:
         resolved_version = str(
             _mhcflurry_downloads().get_current_release() or "custom")
-    return mhcflurry_artifact_status(name, path, resolved_version)
+    status = mhcflurry_artifact_status(name, path, resolved_version)
+    if status.status != "ready":
+        raise RuntimeError(status.detail)
+    return status
 
 
 def _resolve_revision(name, snapshot, version):
@@ -1166,6 +1222,10 @@ def fetch(
             current = artifact_status(canonical)
             if current.status == "ready":
                 return current
+            override = ("MHCFLURRY_DEFAULT_CLASS1_PRESENTATION_MODELS_DIR"
+                        if canonical == "mhcflurry" else "MHCFLURRY_DEFAULT_CLASS1_MODELS")
+            if os.environ.get(override):
+                raise RuntimeError(f"{current.detail}. Correct or unset {override} before fetching.")
         download_name, relative_path = {
             "mhcflurry": ("models_class1_presentation", "models"),
             "mhcflurry-affinity": ("models_class1_pan", "models.combined"),
@@ -1202,6 +1262,16 @@ def fetch(
         return status
 
     status = artifact_status(canonical, data_dir=data_dir)
+    if status.status == "invalid":
+        raise RuntimeError(status.detail)
+    if canonical == "pepsickle" and status.status == "configured":
+        from .integrations import integration_status
+        from .pepsickle import PEPSICKLE_SUBPROCESS_TIMEOUT_SECONDS
+        probe = integration_status(status, timeout=PEPSICKLE_SUBPROCESS_TIMEOUT_SECONDS)
+        if not probe.runnable:
+            raise RuntimeError(f"Pepsickle worker check failed: {probe.detail}")
+        status = replace(status, status="ready", version=probe.software_version,
+                         detail=probe.detail, **probe.identity_fields())
     if status.status == "ready":
         if version is not None and version != status.version:
             raise ValueError(

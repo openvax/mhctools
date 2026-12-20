@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mhctools.artifacts import ArtifactStatus
+from mhctools.artifacts import ArtifactStatus, artifact_status, fetch
 from mhctools.cli.script import main
 from mhctools.integrations import IntegrationStatus, integration_status
 from mhctools import integrations
@@ -358,6 +358,18 @@ def test_pepsickle_probes_the_interpreters_prediction_selects(tmp_path, monkeypa
     assert str(gb) in status.detail
     assert status.software_version == "external-1"
     assert status.weights_sha256 == "a" * 64
+    calls.clear()
+    assert artifact_status("pepsickle").status == "configured" and not calls
+    if broken:
+        with pytest.raises(RuntimeError, match="gb-python.*missing package"):
+            fetch("pepsickle")
+    else:
+        available = fetch("pepsickle", version="external-1")
+        assert available.status == "ready" and available.version == "external-1"
+        assert available.path == str(normal) and not available.fetchable
+        assert available.identity_fields() == status.identity_fields()
+        with pytest.raises(ValueError, match="external-1"):
+            fetch("pepsickle", version="different")
 
 
 def test_pepsickle_shared_interpreter_is_probed_once(monkeypatch):

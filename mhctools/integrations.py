@@ -13,7 +13,7 @@ separate claims. In particular, a checkout or executable being present never
 implies that its dependencies work or that it can reproduce a prediction.
 """
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from importlib import import_module
 import json
 import math
@@ -342,6 +342,21 @@ def integration_status(name, check="runnable", data_dir=None, timeout=10):
     if timeout <= 0:
         raise ValueError("timeout must be greater than zero")
     status = name if isinstance(name, ArtifactStatus) else artifact_status(name, data_dir=data_dir)
+    fallback = ""
+    if status.name == "mhcflurry-affinity" and status.status == "missing":
+        from mhcflurry import downloads
+        # Match the wrapper's fallback only when the native default resolver
+        # signals absence. Existing but incomplete bundles still fail.
+        try:
+            downloads.get_default_class1_models_dir()
+        except OSError:
+            pass  # Missing explicit override, which the wrapper will reject.
+        except RuntimeError:
+            if not os.environ.get("MHCFLURRY_DEFAULT_CLASS1_MODELS"):
+                presentation = artifact_status("mhcflurry")
+                if presentation.status == "ready":
+                    status = replace(presentation, name=status.name)
+                    fallback = "Using the affinity model from the MHCflurry presentation bundle. "
     identity = status
     located = status.status == "ready"
     runnable = None
@@ -375,7 +390,7 @@ def integration_status(name, check="runnable", data_dir=None, timeout=10):
         reproduced=reproduced,
         capability=_capability(located, runnable, reproduced),
         path=status.path if located else "",
-        detail=detail,
+        detail=fallback + detail,
         **identity.identity_fields(),
     )
 

@@ -18,6 +18,24 @@ import pytest
 from mhctools.optional_backend import probe_executable
 
 
+def write_mhcflurry_models(root, *, presentation=True):
+    """Write a minimal on-disk model inventory and return the affinity weights."""
+    affinity = root / "affinity_predictor" if presentation else root
+    affinity.mkdir(parents=True, exist_ok=True)
+    (affinity / "manifest.csv").write_text("model_name,allele,config_json\ntest,pan-class1,{}\n")
+    (affinity / "allele_sequences.csv").write_text("allele,sequence\nHLA-A*02:01,ABC\n")
+    weights = affinity / "weights_test.npz"
+    weights.write_bytes(b"first")
+    if presentation:
+        (root / "weights.csv").write_text(
+            ",intercept,affinity_score,processing_score\nwithout_flanks,-7,11,3\n")
+        processing = root / "processing_predictor_without_flanks"
+        processing.mkdir()
+        (processing / "manifest.csv").write_text("model_name,config_json\ntest,{}\n")
+        (processing / "weights_test.npz").write_bytes(b"processing")
+    return weights
+
+
 def process_is_running(pid):
     """Whether an owned POSIX test child is executing, rather than a zombie."""
     result = subprocess.run(

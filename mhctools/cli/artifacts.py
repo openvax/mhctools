@@ -72,7 +72,8 @@ def _print_table(statuses):
     notes = [status for status in statuses
              if status.status != "ready" and status.detail]
     if notes:
-        print("\nMissing artifacts")
+        print("\nArtifact diagnostics" if any(s.status == "invalid" for s in notes)
+              else "\nMissing artifacts")
         for status in notes:
             print("%s: %s" % (status.name, status.detail))
 
