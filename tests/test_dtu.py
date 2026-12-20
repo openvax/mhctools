@@ -250,3 +250,24 @@ def test_installation_rejects_conflicting_data_or_package_label(store, tmp_path)
     with pytest.raises(ValueError, match="Conflicting"):
         install("netmhcpan", write_tar(tmp_path / "program.tar", files), data_archive=extra)
     assert not dtu_installations("netmhcpan")
+
+
+def test_linux_aarch64_launcher_selects_dtu_arm64_directory(store, tmp_path, monkeypatch):
+    monkeypatch.setattr("mhctools.dtu.platform.system", lambda: "Linux")
+    monkeypatch.setattr("mhctools.dtu.platform.machine", lambda: "aarch64")
+    files = tool_files()
+    files["netMHCpan-4.2/netMHCpan"] = (
+        b"#! /bin/tcsh -f\nsetenv NMHOME /tools/src/netMHCpan-4.2\n"
+        b"setenv\tAR\t`uname -m`\nsetenv NETMHCpan $NMHOME/Linux_$AR\n")
+    alias = tarfile.TarInfo("netMHCpan-4.2/Linux_aarch64")
+    alias.type = tarfile.SYMTYPE
+    alias.linkname = "Linux_arm64"
+    files[alias.name] = alias
+    installed = install("netmhcpan", write_tar(tmp_path / "netMHCpan-4.2c.Linux_arm64.tar.gz", files))
+    assert installed.platform == "Linux_arm64"
+    root = Path(installed.install_path) / "netMHCpan-4.2"
+    assert (root / "Linux_aarch64").resolve() == root / "Linux_arm64"
+    assert (root / "Linux_aarch64/data/version").is_file()
+    alias.linkname = "../outside"
+    with pytest.raises(ValueError, match="Unexpected DTU archive link"):
+        install("netmhcpan", write_tar(tmp_path / "invalid.tar", files))

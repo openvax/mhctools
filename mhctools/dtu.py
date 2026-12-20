@@ -68,9 +68,9 @@ def host_platform(name):
 def extract_distribution(archive, destination, name, *, data_only=False):
     """Stream one bounded tar into private staging, never following archive links.
 
-    DTU ships executable files and one platform/data -> ../data link, which
-    datacache.install_archive deliberately does not preserve. Recreate only
-    that layout link after all writes and checks are complete.
+    DTU ships executables and internal data and architecture links, which
+    datacache.install_archive deliberately does not preserve. Reconstruct
+    only those two known links after all archive writes are complete.
     """
     seen = set()
     root = None
@@ -112,9 +112,14 @@ def extract_distribution(archive, destination, name, *, data_only=False):
                         with content, target.open("xb") as output:
                             shutil.copyfileobj(content, output, length=1024 * 1024)
                         target.chmod(0o700 if member.mode & 0o111 else 0o600)
-                    elif (not data_only and member.issym() and member.linkname == "../data"
-                          and path == "%s/%s/data" % (root, host_platform(name))):
-                        continue
+                    elif not data_only and member.issym():
+                        system = host_platform(name)
+                        if path == f"{root}/{system}/data" and member.linkname == "../data":
+                            continue
+                        if (system == "Linux_arm64" and path == f"{root}/Linux_aarch64"
+                                and member.linkname == "Linux_arm64"):
+                            continue
+                        raise ValueError("Unexpected DTU archive link: %s" % path)
                     else:
                         raise ValueError("Unsupported archive link or special file: %s" % path)
         except (tarfile.TarError, EOFError) as error:
@@ -371,6 +376,9 @@ def install(name, archive, *, version=None, data_archive=None, data_dir=None):
         platform_dir = root / system
         if platform_dir.is_dir() and data == root / "data":
             (platform_dir / "data").symlink_to("../data", target_is_directory=True)
+        if platform_dir.is_dir() and system == "Linux_arm64":
+            # DTU names the directory arm64 but the launcher uses uname -m.
+            (root / "Linux_aarch64").symlink_to("Linux_arm64", target_is_directory=True)
         launcher = configure_launcher(name, root, launcher)
         service = PROGRAMS[name][0].upper() + PROGRAMS[name][1:]
         major, minor, _ = version_key(release)
