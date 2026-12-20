@@ -2,11 +2,12 @@
 
 import sys
 import types
+from pathlib import Path
 
 import pandas as pd
 import pytest
 
-from mhctools import MHCflurry, MHCflurry_Affinity
+from mhctools import MHCflurry, MHCflurry_Affinity, Panel, artifact_status
 from mhctools import mhcflurry as wrapper
 
 
@@ -49,7 +50,7 @@ def installed_models(monkeypatch, tmp_path):
     downloads = types.ModuleType("mhcflurry.downloads")
     state = {"release": "2.2.0", "loads": []}
     downloads.get_current_release = lambda: state["release"]
-    downloads.get_path = lambda name, subdir, test_exists=True: str(
+    downloads.get_path = lambda name, subdir="", test_exists=True: str(
         tmp_path / str(state["release"]) / name / subdir)
     downloads.get_default_class1_presentation_models_dir = lambda test_exists=True: downloads.get_path(
         "models_class1_presentation", "models")
@@ -70,6 +71,34 @@ def installed_models(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "mhcflurry.downloads", downloads)
     monkeypatch.setattr(wrapper, "_model_cache", {})
     return package, downloads, state
+
+
+@pytest.mark.parametrize("cls", MHCFLURRY_TWINS)
+def test_loaded_weight_identity_follows_the_batch_and_survives_relocation(cls, installed_models):
+    _, downloads, state = installed_models
+    if cls is MHCflurry:
+        root = Path(downloads.get_default_class1_presentation_models_dir())
+        name = "mhcflurry-presentation"
+    else:
+        root = Path(downloads.get_default_class1_models_dir())
+        name = "mhcflurry-affinity"
+    root.mkdir(parents=True)
+    weights = root / "weights_test.npz"
+    weights.write_bytes(b"first")
+    model = cls(alleles=["HLA-A*02:01"], default_peptide_lengths=[9])
+    inventory = artifact_status(name)
+    assert inventory.software_version == "2.2.1"
+    assert inventory.weights_version == "2.2.0"
+    assert len(inventory.weights_sha256) == 64
+    weights.write_bytes(b"second")
+    assert artifact_status(name).weights_sha256 != inventory.weights_sha256
+    for wrapped in (model, Panel([model])):
+        frame = wrapped.predict_proteins_dataframe({"source": "SIINFEKLA"})
+        assert set(frame.software_version) == {"2.2.1"}
+        assert set(frame.model_name) == {name}
+        assert set(frame.weights_version) == {"2.2.0"}
+        assert set(frame.weights_sha256) == {inventory.weights_sha256}
+    assert len(state["loads"]) == 1
 
 
 @pytest.mark.parametrize("cls", MHCFLURRY_TWINS)
@@ -112,6 +141,8 @@ def test_custom_models_are_never_labeled_as_default_release(
     model = cls(alleles=["HLA-A*02:01"], **options)
     assert model.predictor_version == version
     frame = model.predict_dataframe(["SIINFEKLA"])
+    assert not frame.weights_version.any()
+    assert not frame.weights_sha256.any()
     if version is None:
         assert frame.predictor_version.isna().all()
     else:
@@ -143,8 +174,9 @@ def test_explicit_version_must_be_a_nonempty_string(cls, version, installed_mode
 
 
 def test_public_composite_version_checks_actual_model_path(installed_models, tmp_path):
-    from mhctools import mhcflurry_composite_version
+    from mhctools import mhcflurry_composite_version, mhcflurry_model_versions
 
+    assert mhcflurry_model_versions() == ("2.2.1", "2.2.0")
     assert mhcflurry_composite_version() == "2.2.1+release-2.2.0"
     with pytest.raises(RuntimeError, match="custom"):
         mhcflurry_composite_version(str(tmp_path / "custom"))

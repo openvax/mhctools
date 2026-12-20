@@ -23,6 +23,34 @@ ARTIFACT_STATUS_VALUES = ("missing", "mismatch", "unverified", "verified")
 INFERENCE_STATUS_VALUES = ("not_run", "reproduced")
 
 
+@dataclass(frozen=True, kw_only=True)
+class ModelIdentity:
+    """Software and weight provenance shared by inventory and prediction rows.
+
+    Parameters
+    ----------
+    software_version : str
+        Installed predictor package, executable version or source revision.
+    model_name : str
+        Selected model or bundle within that predictor.
+    weights_version : str
+        Independently published model release, when known.
+    weights_sha256 : str
+        Measured SHA-256 of the file or model bundle. Empty fields mean
+        unknown or inapplicable. A software version never implies a digest.
+    """
+
+    software_version: str = ""
+    model_name: str = ""
+    weights_version: str = ""
+    weights_sha256: str = ""
+
+    def identity_fields(self):
+        """Return only the model identity, suitable for a prediction or status."""
+        return dict(software_version=self.software_version, model_name=self.model_name,
+                    weights_version=self.weights_version, weights_sha256=self.weights_sha256)
+
+
 def is_apple_silicon(system=None, machine=None):
     """Return True on macOS Apple Silicon (Darwin arm64/aarch64)."""
     sys_name = platform.system() if system is None else system

@@ -43,13 +43,13 @@ from datacache.retries import (
 )
 from platformdirs import user_data_path
 
-from .optional_backend import common_checkout_paths
+from .optional_backend import ModelIdentity, common_checkout_paths, sha256_file
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
-class ArtifactStatus:
+class ArtifactStatus(ModelIdentity):
     """Status of the artifacts required by one predictor wrapper."""
 
     name: str
@@ -416,11 +416,34 @@ def _mhcflurry_status(name, download_name, relative_path):
     root = downloads.get_path(download_name, test_exists=False)
     path = os.path.join(root, relative_path)
     version = downloads.get_current_release() or "custom"
+    default_dir = (downloads.get_default_class1_presentation_models_dir
+                   if name == "mhcflurry" else downloads.get_default_class1_models_dir)
+    selected = default_dir(test_exists=False)
+    if os.path.realpath(path) != os.path.realpath(selected):
+        # A configured override may point at entirely different weights.
+        from .mhcflurry import mhcflurry_model_versions
+        try:
+            _, version = mhcflurry_model_versions(selected)
+        except RuntimeError:
+            version = "custom"
+        path = selected
+    return mhcflurry_artifact_status(name, path, str(version))
+
+
+def mhcflurry_artifact_status(name, path, version):
+    """Describe a selected or freshly downloaded model directory."""
+    import mhcflurry
+    from .mhcflurry import mhcflurry_weights_sha256
+    ready = os.path.isdir(path)
     return ArtifactStatus(
         name=name,
-        status="ready" if os.path.exists(path) else "missing",
+        status="ready" if ready else "missing",
         manager="mhcflurry",
-        version=str(version),
+        version=version,
+        model_name="mhcflurry-presentation" if name == "mhcflurry" else name,
+        software_version=getattr(mhcflurry, "__version__", "") or "",
+        weights_version=version if ready and version != "custom" else "",
+        weights_sha256=mhcflurry_weights_sha256(path) if ready else "",
         path=os.path.abspath(path),
         fetchable=True,
         detail="Managed by MHCflurry",
@@ -451,6 +474,8 @@ def _calis_status():
         status="ready",
         manager="mhctools package",
         version=__version__,
+        software_version=__version__,
+        model_name="calis",
         path=os.path.abspath(calis.__file__),
         fetchable=False,
         detail="Published model parameters are embedded in mhctools",
@@ -470,8 +495,8 @@ def _pepsickle_status():
     if worker:
         return ArtifactStatus(
             "pepsickle", "configured", "pepsickle package", "", worker, False,
-            "External interpreter configured. Use pepsickle_runtime_status() "
-            "to load the selected model and inspect its assets.")
+            "External interpreter configured. Run mhctools predictors pepsickle "
+            "to inspect the selected worker.", model_name="pepsickle-in-vivo-all-mammal")
     spec = util.find_spec("pepsickle")
     if spec is None or spec.origin is None:
         return ArtifactStatus(
@@ -485,7 +510,8 @@ def _pepsickle_status():
         )
 
     package_dir = Path(spec.origin).resolve().parent
-    ready = (package_dir / "trained_model_dict.pickle").is_file()
+    weights = package_dir / "trained_model_dict.pickle"
+    ready = weights.is_file()
     try:
         version = metadata.version("pepsickle")
     except metadata.PackageNotFoundError:
@@ -495,6 +521,9 @@ def _pepsickle_status():
         status="ready" if ready else "missing",
         manager="pepsickle package",
         version=version,
+        software_version=version,
+        model_name="pepsickle-in-vivo-all-mammal",
+        weights_sha256=sha256_file(weights) if ready else "",
         path=str(package_dir),
         fetchable=False,
         detail=(
@@ -506,12 +535,19 @@ def _pepsickle_status():
 
 
 def _weirdo_status():
+    identity = ModelIdentity()
     try:
+        import weirdo
         from weirdo import get_model_manifest
         manifest = get_model_manifest()
         path = Path(manifest["path"])
         ready = all((path / name).is_file() for name in manifest["files"])
         version = manifest["model_id"] + ":" + manifest["artifact_id"]
+        if ready:
+            identity = ModelIdentity(
+                software_version=getattr(weirdo, "__version__", ""),
+                model_name=manifest["model_id"], weights_version=manifest["artifact_id"],
+                weights_sha256=sha256_file(path / "model.pt") if "model.pt" in manifest["files"] else "")
         detail = (
             "Bundled WEIRDO artifact located; use the reproduced capability check to verify weights and inference"
             if ready else "WEIRDO weights are missing; reinstall weirdo"
@@ -522,6 +558,7 @@ def _weirdo_status():
     return ArtifactStatus(
         name="weirdo", status="ready" if ready else "missing",
         manager="weirdo package", version=version, path=str(path),
+        **identity.identity_fields(),
         fetchable=False, detail=detail,
     )
 
@@ -576,7 +613,9 @@ def _missing_snapshot_paths(path, snapshot):
         if not any(candidate.is_file() for candidate in path.glob(pattern))]
 
 
-def _managed_snapshot_is_valid(name, path, snapshot):
+def managed_snapshot_is_valid(name, path):
+    """Check required files and the upstream revision of a managed snapshot."""
+    snapshot = _SNAPSHOTS[name]
     if not _snapshot_is_valid(path, snapshot):
         return False
     try:
@@ -585,7 +624,8 @@ def _managed_snapshot_is_valid(name, path, snapshot):
     except (OSError, ValueError):
         return False
     return (
-        manifest.get("name") == name
+        isinstance(manifest, dict)
+        and manifest.get("name") == name
         and manifest.get("repository") == snapshot.repository
         and manifest.get("revision") == snapshot.revision
     )
@@ -625,7 +665,7 @@ def _snapshot_status(name, data_dir=None, explicit=None):
             )
 
     path = managed_path(name, data_dir=data_dir)
-    ready = _managed_snapshot_is_valid(name, path, snapshot)
+    ready = managed_snapshot_is_valid(name, path)
     detail = "Pinned upstream snapshot managed by mhctools"
     if path.exists() and not ready:
         detail = "Managed destination is incomplete or has invalid provenance"
@@ -656,6 +696,7 @@ def _snapshot_status(name, data_dir=None, explicit=None):
         status="ready" if ready else "missing",
         manager="mhctools",
         version=snapshot.revision,
+        software_version=snapshot.revision if ready else "",
         path=str(path),
         fetchable=True,
         detail=detail,
@@ -702,6 +743,16 @@ def resolve_artifact_path(name, explicit=None, data_dir=None):
 def _manual_executable_status(name):
     definition = _MANUAL_EXECUTABLES[name]
     path = ""
+    if name == "netmhcpan":
+        from .netmhc_pan import installed_netmhcpan_version, resolve_netmhcpan
+        path = resolve_netmhcpan()
+        version = installed_netmhcpan_version(path) if path else ""
+        return ArtifactStatus(
+            name=name, status="ready" if path else "missing", manager="manual",
+            version=version or ("unknown" if path else ""), software_version=version,
+            model_name=name, path=os.path.abspath(path) if path else "", fetchable=False,
+            detail=("%s. Check NETMHCPAN_EXECUTABLE or NETMHC_BUNDLE_HOME/bin"
+                    % definition["detail"]))
     if name == "netchop":
         from .netchop import resolve_netchop_dir
         root = resolve_netchop_dir()
@@ -825,15 +876,7 @@ def _fetch_mhcflurry(name, download_name, relative_path, version=None):
     if not resolved_version:
         resolved_version = str(
             _mhcflurry_downloads().get_current_release() or "custom")
-    return ArtifactStatus(
-        name=name,
-        status="ready",
-        manager="mhcflurry",
-        version=resolved_version,
-        path=path,
-        fetchable=True,
-        detail="Managed by MHCflurry",
-    )
+    return mhcflurry_artifact_status(name, path, resolved_version)
 
 
 def _resolve_revision(name, snapshot, version):
@@ -926,12 +969,13 @@ def _fetch_snapshot(name, version=None, data_dir=None, accept_license=False):
     revision = _resolve_revision(name, snapshot, version)
     target = managed_path(name, data_dir=data_dir)
     if target.exists():
-        if _managed_snapshot_is_valid(name, target, snapshot):
+        if managed_snapshot_is_valid(name, target):
             return ArtifactStatus(
                 name=name,
                 status="ready",
                 manager="mhctools",
                 version=revision,
+                software_version=revision,
                 path=str(target),
                 fetchable=True,
                 detail="Pinned upstream snapshot managed by mhctools",
@@ -1027,7 +1071,7 @@ def _fetch_snapshot(name, version=None, data_dir=None, accept_license=False):
             # lost the race got a traceback instead of the winner's snapshot.
             if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
                 raise
-            if not _managed_snapshot_is_valid(name, target, snapshot):
+            if not managed_snapshot_is_valid(name, target):
                 raise
     except subprocess.CalledProcessError as error:
         raise RuntimeError(
@@ -1040,6 +1084,7 @@ def _fetch_snapshot(name, version=None, data_dir=None, accept_license=False):
         status="ready",
         manager="mhctools",
         version=revision,
+        software_version=revision,
         path=str(target),
         fetchable=True,
         detail="Pinned upstream snapshot managed by mhctools",

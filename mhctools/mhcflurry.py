@@ -15,9 +15,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+import hashlib
+import json
 import logging
 import math
 import os
+from pathlib import Path
 
 from mhcgnomes import Allele, ParseError
 
@@ -30,6 +33,7 @@ from .base_predictor import BasePredictor, DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 from .base_predictor import _check_flank_inputs
 from .binding_prediction import BindingPrediction
 from .binding_prediction_collection import BindingPredictionCollection
+from .optional_backend import ModelIdentity, sha256_file
 from .peptide_input import CANONICAL_AMINO_ACIDS
 from .pred import Kind, Prediction
 from .unsupported_allele import UnsupportedAllele
@@ -142,6 +146,28 @@ def mhcflurry_composite_version(models_path=None):
         Custom and injected models need caller-supplied provenance; labeling
         them with the active default release would describe different weights.
     """
+    software, release = mhcflurry_model_versions(models_path)
+    return "%s+release-%s" % (software, release)
+
+
+def mhcflurry_model_versions(models_path=None):
+    """Identify an official MHCflurry bundle and its installed package.
+
+    Parameters
+    ----------
+    models_path : str or path-like, optional
+        Selected model directory. Defaults to the configured presentation bundle.
+
+    Returns
+    -------
+    tuple of str
+        Software version and model release, in that order.
+
+    Raises
+    ------
+    RuntimeError
+        If the version is unknown or the selected path is custom.
+    """
     try:
         import mhcflurry
         from mhcflurry import downloads
@@ -178,7 +204,32 @@ def mhcflurry_composite_version(models_path=None):
         raise RuntimeError(
             "Cannot infer provenance for custom MHCflurry models at %r; "
             "supply predictor_version explicitly." % str(selected_path))
-    return "%s+release-%s" % (package_version, release)
+    return str(package_version), str(release)
+
+
+def mhcflurry_weights_sha256(models_path):
+    """Fingerprint a local MHCflurry weight bundle independently of its location.
+
+    Parameters
+    ----------
+    models_path : str or path-like
+        Loaded affinity or presentation directory.
+
+    Returns
+    -------
+    str
+        SHA-256 of a compact JSON list of sorted relative file names and
+        SHA-256 pairs for weight archives and regression coefficients.
+        Empty if no recognized weights are present.
+    """
+    root = Path(models_path)
+    files = sorted(
+        (path.relative_to(root).as_posix(), sha256_file(path))
+        for path in root.rglob("weights*")
+        if path.is_file() and (path.suffix == ".npz" or path.name == "weights.csv"))
+    if not files:
+        return ""
+    return hashlib.sha256(json.dumps(files, separators=(",", ":")).encode()).hexdigest()
 
 
 def _load_predictor(model_kind, predictor, models_path, predictor_version):
@@ -186,9 +237,11 @@ def _load_predictor(model_kind, predictor, models_path, predictor_version):
     if predictor_version is not None and (
             not isinstance(predictor_version, str) or not predictor_version.strip()):
         raise ValueError("predictor_version must be a non-empty string or None")
+    name = "mhcflurry-" + model_kind
     if predictor is not None:
-        return predictor, predictor_version
+        return predictor, predictor_version, ModelIdentity(model_name=name)
 
+    import mhcflurry
     from mhcflurry import Class1AffinityPredictor, Class1PresentationPredictor, downloads
     if model_kind == "presentation":
         loader = Class1PresentationPredictor.load
@@ -206,24 +259,32 @@ def _load_predictor(model_kind, predictor, models_path, predictor_version):
             # is absent, use the presentation bundle's actual affinity model.
             # Its captured provenance follows that object, including overrides.
             try:
-                presentation, version = _load_predictor(
+                presentation, version, identity = _load_predictor(
                     "presentation", None, None, predictor_version)
             except RuntimeError:
                 raise missing_affinity
-            return presentation.affinity_predictor, version
+            return presentation.affinity_predictor, version, identity
     path = _normalize_models_path(models_path)
     cache_key = (model_kind, path)
     if cache_key not in _model_cache:
         try:
-            inferred_version = mhcflurry_composite_version(path)
+            software, release = mhcflurry_model_versions(path)
+            inferred_version = "%s+release-%s" % (software, release)
         except RuntimeError:
             # Custom/default-overridden weights remain usable but unversioned.
             # A cache consumer must require the caller to identify those weights.
             inferred_version = None
+            software = getattr(mhcflurry, "__version__", "") or ""
+            release = ""
         logger.info("Loading MHCflurry %s models from %s", model_kind, path)
-        _model_cache[cache_key] = (loader(path), inferred_version)
-    loaded, inferred_version = _model_cache[cache_key]
-    return loaded, predictor_version if predictor_version is not None else inferred_version
+        identity = ModelIdentity(
+            software_version=software,
+            model_name=name,
+            weights_version=release,
+            weights_sha256=mhcflurry_weights_sha256(path))
+        _model_cache[cache_key] = (loader(path), inferred_version, identity)
+    loaded, inferred_version, identity = _model_cache[cache_key]
+    return loaded, predictor_version if predictor_version is not None else inferred_version, identity
 
 
 def _affinity_percent_rank_calibrated_allele(affinity_predictor, allele):
@@ -407,7 +468,7 @@ class MHCflurry(BasePredictor):
             ``"auto"`` uses haplotype mode for up to six alleles and
             per-allele mode for larger allele panels.
         """
-        self.predictor, self.predictor_version = _load_predictor(
+        self.predictor, self.predictor_version, self.model_identity = _load_predictor(
             "presentation", predictor, models_path, predictor_version)
         BasePredictor.__init__(
             self,
@@ -640,6 +701,7 @@ class MHCflurry(BasePredictor):
             processing_by_peptide_index.setdefault(
                 row_index, getattr(row, "processing_score", None))
 
+        identity = self.model_identity.identity_fields()
         groups = [list() for _ in peptide_list]
         # Singleton samples and the legacy affinity call are allele-major.
         pairs = ((i, a) for a in allele_list for i in range(len(peptide_list)))
@@ -679,6 +741,7 @@ class MHCflurry(BasePredictor):
                 percentile_rank=affinity_pct,
                 predictor_name="mhcflurry",
                 predictor_version=self.predictor_version,
+                **identity,
             ))
 
         for row_index, pep in enumerate(peptide_list):
@@ -702,6 +765,7 @@ class MHCflurry(BasePredictor):
                     percentile_rank=pres_pct,
                     predictor_name="mhcflurry",
                     predictor_version=self.predictor_version,
+                    **identity,
                 ))
 
             # Surface MHCflurry's antigen-processing (cleavage) score, which
@@ -718,6 +782,7 @@ class MHCflurry(BasePredictor):
                     c_flank=c_flank,
                     predictor_name="mhcflurry",
                     predictor_version=self.predictor_version,
+                    **identity,
                 ))
 
         return [PeptideResult(preds=tuple(preds)) for preds in groups]
@@ -803,7 +868,7 @@ class MHCflurry_Affinity(BasePredictor):
             percentile-rank calibration, either directly or through an allele
             with the same pseudosequence.
         """
-        self.predictor, self.predictor_version = _load_predictor(
+        self.predictor, self.predictor_version, self.model_identity = _load_predictor(
             "affinity", predictor, models_path, predictor_version)
         BasePredictor.__init__(
             self,

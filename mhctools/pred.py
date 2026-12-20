@@ -24,6 +24,7 @@ from numbers import Real
 from typing import Optional
 
 
+from .optional_backend import ModelIdentity
 from .peptide_input import PeptideInput
 
 
@@ -442,11 +443,15 @@ COLUMNS = (
     "measurement_context",
     "peptide_input",
     "cache_key",
+    "software_version",
+    "model_name",
+    "weights_version",
+    "weights_sha256",
 )
 
 
 @dataclass(frozen=True, repr=False)
-class Prediction:
+class Prediction(ModelIdentity):
     """Single prediction from one model on one peptide."""
     kind: str
     score: float | None
@@ -602,6 +607,7 @@ class Prediction:
                 self.peptide_input.to_dict()
                 if self.peptide_input is not None else None),
             "cache_key": self.cache_key,
+            **self.identity_fields(),
         }
 
     def to_dict(self):
@@ -609,6 +615,7 @@ class Prediction:
         mc = self.measurement_context
         pi = self.peptide_input
         return {
+            **self.identity_fields(),
             "kind": self.kind,
             "score": self.score,
             "peptide": self.peptide,

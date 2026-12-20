@@ -285,6 +285,7 @@ def aggregate_bond_cleavage(
             offset=offset,
             predictor_name=result.model.name,
             predictor_version=predictor_version,
+            **result.model.model_identity().identity_fields(),
             measurement_context=MeasurementContext(
                 estimate_type=estimate_type,
                 status=status,
@@ -397,6 +398,7 @@ def aggregate_bond_cleavage(
         offset=offset,
         predictor_name=result.model.name,
         predictor_version=predictor_version,
+        **result.model.model_identity().identity_fields(),
         measurement_context=MeasurementContext(
             estimate_type=estimate_type,
             status="available",

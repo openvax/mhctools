@@ -18,6 +18,7 @@ import logging
 import warnings
 from collections import defaultdict, namedtuple
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 
 from ._validation import require_items, require_type
 from .allele_normalization import (
@@ -34,7 +35,6 @@ from .binding_prediction_collection import BindingPredictionCollection
 from .pred import (
     Kind,
     PeptideResult,
-    Prediction,
     peptide_results_dataframe,
 )
 
@@ -249,7 +249,8 @@ class BasePredictor:
             raise
         predictions = collection.to_preds(
             kind=self._default_pred_kind(),
-            predictor_version=getattr(self, "predictor_version", ""))
+            predictor_version=getattr(self, "predictor_version", ""),
+            model_identity=getattr(self, "model_identity", None))
         return self._peptide_results_in_input_order(
             predictions, peptide_list, self.alleles)
 
@@ -319,22 +320,12 @@ class BasePredictor:
 
     @staticmethod
     def _with_protein_location(pred, context):
-        return Prediction(
-            kind=pred.kind,
-            score=pred.score,
-            peptide=pred.peptide,
-            allele=pred.allele,
+        return replace(
+            pred,
             n_flank=context.n_flank,
             c_flank=context.c_flank,
-            value=pred.value,
-            percentile_rank=pred.percentile_rank,
             source_sequence_name=context.source_sequence_name,
             offset=context.offset,
-            predictor_name=pred.predictor_name,
-            predictor_version=pred.predictor_version,
-            measurement_context=pred.measurement_context,
-            peptide_input=pred.peptide_input,
-            cache_key=pred.cache_key,
         )
 
     def predict_proteins(self, sequence_dict, peptide_lengths=None):

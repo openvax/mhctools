@@ -512,15 +512,21 @@ def _find_header_fields(stdout):
     return None
 
 
+def netmhcpan_version_from_banner(text):
+    """Read an explicit software version from a DTU version file or banner."""
+    match = re.search(r"^\s*#?\s*NetMHCpan\s+version\s+(\d+\.\d+[\w.-]*)", text, re.I | re.M)
+    return match.group(1) if match else ""
+
+
 def _detect_netmhcpan_version_label(stdout, header_fields):
     """
     Best-effort detection of NetMHCpan version for logging.
     Checks for an explicit version string first, then infers from header
     column names.
     """
-    match = re.search(r'# NetMHCpan version (\S+)', stdout)
-    if match:
-        return "NetMHCpan %s" % match.group(1)
+    version = netmhcpan_version_from_banner(stdout)
+    if version:
+        return "NetMHCpan %s" % version
 
     field_set = set(header_fields)
     if 'Score_EL' in field_set:
@@ -606,9 +612,9 @@ def parse_netmhcpan_to_preds(
     version_label = _detect_netmhcpan_version_label(stdout, header_fields)
     logger.info("Detected %s output format", version_label)
 
+    software_version = netmhcpan_version_from_banner(stdout)
     if not predictor_version:
-        match = re.search(r'# NetMHCpan version (\S+)', stdout)
-        predictor_version = match.group(1) if match else ""
+        predictor_version = software_version
 
     # --- locate columns from header ---
 
@@ -668,6 +674,8 @@ def parse_netmhcpan_to_preds(
                 offset=offset,
                 predictor_name=predictor_name,
                 predictor_version=predictor_version,
+                software_version=software_version,
+                model_name="netmhcpan",
             )
 
         if has_el and has_ba_separate:

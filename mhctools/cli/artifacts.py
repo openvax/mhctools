@@ -17,11 +17,10 @@
 import contextlib
 import json
 import logging
-import string
 import sys
 
 from .errors import CLI_ERROR_TYPES, cli_error_message
-from .formatting import format_table
+from .formatting import display_version, format_table, print_model_identities
 from .help import HelpArgumentParser as ArgumentParser
 
 
@@ -51,18 +50,19 @@ def _configure_fetch_logging():
 
 
 def _print_table(statuses):
-    headers = ("NAME", "STATUS", "MANAGER", "VERSION", "FETCHABLE")
+    headers = ("NAME", "STATUS", "MANAGER", "ARTIFACT", "FETCHABLE")
     rows = [
         (
             status.name,
             status.status,
             status.manager,
-            _display_version(status.version),
+            display_version(status.version),
             "yes" if status.fetchable else "no",
         )
         for status in statuses
     ]
     print(format_table(headers, rows, stream=sys.stdout))
+    print_model_identities(statuses)
     installed = [status for status in statuses
                  if status.status == "ready" and status.path]
     if installed:
@@ -77,19 +77,12 @@ def _print_table(statuses):
             print("%s: %s" % (status.name, status.detail))
 
 
-def _display_version(version):
-    if not version:
-        return "-"
-    if len(version) == 40 and all(c in string.hexdigits for c in version):
-        return version[:12]
-    return version
-
-
 def make_ls_parser():
     """Build the command parser without running predictions or probing assets."""
     parser = ArgumentParser(
         prog="mhctools ls",
-        description="List model weights and other predictor artifacts.",
+        description="Locate predictor artifacts without launching workers. Show software "
+                    "and weight versions separately. Use --json for full SHA-256 digests.",
     )
     parser.add_argument("name", nargs="*", help="Optional artifact names")
     parser.add_argument(

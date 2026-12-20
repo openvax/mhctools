@@ -76,6 +76,7 @@ if TYPE_CHECKING:
         ArtifactIdentity as ArtifactIdentity,
         BackendInventory as BackendInventory,
         BackendSpec as BackendSpec,
+        ModelIdentity as ModelIdentity,
         backend_inventory as backend_inventory,
         inspect_artifact as inspect_artifact,
         prediction_cache_key as prediction_cache_key,
@@ -350,6 +351,7 @@ if TYPE_CHECKING:
     )
     from .netmhc_pan import (
         NetMHCpan as NetMHCpan,
+        resolve_netmhcpan as resolve_netmhcpan,
     )
     from .netmhc_pan28 import (
         NetMHCpan28 as NetMHCpan28,
@@ -413,6 +415,8 @@ if TYPE_CHECKING:
         MHCflurry as MHCflurry,
         MHCflurry_Affinity as MHCflurry_Affinity,
         mhcflurry_composite_version as mhcflurry_composite_version,
+        mhcflurry_model_versions as mhcflurry_model_versions,
+        mhcflurry_weights_sha256 as mhcflurry_weights_sha256,
     )
     from .mixtcrpred import (
         MixTCRpred as MixTCRpred,
@@ -477,6 +481,7 @@ _LAZY_IMPORTS = {
     "ArtifactIdentity": (".optional_backend", "ArtifactIdentity"),
     "BackendInventory": (".optional_backend", "BackendInventory"),
     "BackendSpec": (".optional_backend", "BackendSpec"),
+    "ModelIdentity": (".optional_backend", "ModelIdentity"),
     "backend_inventory": (".optional_backend", "backend_inventory"),
     "inspect_artifact": (".optional_backend", "inspect_artifact"),
     "prediction_cache_key": (".optional_backend", "prediction_cache_key"),
@@ -643,6 +648,7 @@ _LAZY_IMPORTS = {
     "NetMHC4": (".netmhc4", "NetMHC4"),
     "NetMHCcons": (".netmhc_cons", "NetMHCcons"),
     "NetMHCpan": (".netmhc_pan", "NetMHCpan"),
+    "resolve_netmhcpan": (".netmhc_pan", "resolve_netmhcpan"),
     "NetMHCpan28": (".netmhc_pan28", "NetMHCpan28"),
     "NetMHCpan3": (".netmhc_pan3", "NetMHCpan3"),
     "NetMHCpan4": (".netmhc_pan4", "NetMHCpan4"),
@@ -678,6 +684,8 @@ _LAZY_IMPORTS = {
     "MHCflurry": (".mhcflurry", "MHCflurry"),
     "MHCflurry_Affinity": (".mhcflurry", "MHCflurry_Affinity"),
     "mhcflurry_composite_version": (".mhcflurry", "mhcflurry_composite_version"),
+    "mhcflurry_model_versions": (".mhcflurry", "mhcflurry_model_versions"),
+    "mhcflurry_weights_sha256": (".mhcflurry", "mhcflurry_weights_sha256"),
     "MixTCRpred": (".mixtcrpred", "MixTCRpred"),
     "MixTCRpredModel": (".mixtcrpred", "MixTCRpredModel"),
     "MixTCRpredNonSpecificModel": (".mixtcrpred", "MixTCRpredNonSpecificModel"),
@@ -703,7 +711,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.31.1"
+__version__ = "4.32.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

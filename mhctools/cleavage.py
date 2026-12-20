@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass, fields
 import math
 from typing import Optional, Tuple
 
+from .optional_backend import ModelIdentity
 from .peptide_input import PeptideInput
 
 # The single source of truth for which CleavageModel.evidence values exist
@@ -135,6 +136,15 @@ class CleavageModel:
     motif_strictness: Optional[str] = None
     strictness_basis: Optional[str] = None
     rule: Optional[str] = None
+    software_version: Optional[str] = None
+    weights_version: Optional[str] = None
+    weights_sha256: Optional[str] = None
+
+    def model_identity(self):
+        """Return the software and weight identifiers attached to this model."""
+        return ModelIdentity(
+            model_name=self.name, software_version=self.software_version or "",
+            weights_version=self.weights_version or "", weights_sha256=self.weights_sha256 or "")
 
     def __repr__(self):
         """Keep provenance prose out of interactive displays."""

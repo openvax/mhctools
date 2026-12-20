@@ -436,6 +436,8 @@ def test_to_preds_auto_detects_version():
 """
     preds = parse_netmhcpan_to_preds(output)
     assert preds[0].predictor_version == "4.1b"
+    assert {p.software_version for p in preds} == {"4.1b"}
+    assert all(p.model_name == "netmhcpan" and not p.weights_version for p in preds)
 
 
 def test_to_preds_self_contained():
