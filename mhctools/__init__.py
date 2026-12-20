@@ -72,6 +72,12 @@ if TYPE_CHECKING:
         list_artifacts as list_artifacts,
         managed_path as managed_path,
     )
+    from .dtu import (
+        DTUInstallation as DTUInstallation,
+        dtu_installations as dtu_installations,
+        install as install,
+        uninstall as uninstall,
+    )
     from .optional_backend import (
         ArtifactIdentity as ArtifactIdentity,
         BackendInventory as BackendInventory,
@@ -478,6 +484,10 @@ _LAZY_IMPORTS = {
     "fetch": (".artifacts", "fetch"),
     "list_artifacts": (".artifacts", "list_artifacts"),
     "managed_path": (".artifacts", "managed_path"),
+    "DTUInstallation": (".dtu", "DTUInstallation"),
+    "dtu_installations": (".dtu", "dtu_installations"),
+    "install": (".dtu", "install"),
+    "uninstall": (".dtu", "uninstall"),
     "ArtifactIdentity": (".optional_backend", "ArtifactIdentity"),
     "BackendInventory": (".optional_backend", "BackendInventory"),
     "BackendSpec": (".optional_backend", "BackendSpec"),
@@ -711,7 +721,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.32.0"
+__version__ = "4.33.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

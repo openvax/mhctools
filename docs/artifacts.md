@@ -1,4 +1,4 @@
-# Getting models: `fetch`, `ls`, and `predictors`
+# Getting models and installing predictors
 
 Most predictors need model weights, reference files or a snapshot of the
 upstream tool. For entries marked `FETCHABLE yes`, use
@@ -60,10 +60,70 @@ fields above for installed versions and [prediction rows](results.md).
 - NetMHCpan requires a licensed installation. Set `NETMHCPAN_EXECUTABLE` to
   select a specific executable. Otherwise MHCTools looks for `netMHCpan`,
   then supported versioned launchers such as `netMHCpan-4.2`, newest first.
-  For each name it checks `PATH` then `$NETMHC_BUNDLE_HOME/bin`. An invalid
+  For each name it checks `PATH` then `$NETMHC_BUNDLE_HOME/bin`. If neither
+  has a launcher it uses the newest managed release. An invalid
   explicit override fails discovery. Inventory reads the adjacent
   `data/version` when available. A runnable check also probes the banner.
   The executable version alone establishes no independent weight release.
+
+## Install a licensed DTU archive
+
+Start with a local tar archive you obtained from the Technical University of
+Denmark (DTU). Choose the package for your operating system and CPU.
+Only install software you trust. The installer makes no network requests,
+submits no registration forms and runs no code from the archive. The
+`predictors` command runs the selected tool.
+
+~~~sh
+mhctools install netmhcpan ~/Downloads/netMHCpan-4.2c.Darwin_arm64.tar.gz
+mhctools ls netmhcpan
+mhctools predictors netmhcpan --strict
+mhctools ls netmhcpan --versions --json
+~~~
+
+Supported names are `netmhc`, `netmhcpan`, `netmhciipan`, `netmhccons`,
+`netmhcstabpan` and `netchop`. Some releases ship their `data/` directory
+separately. Supply both local archives in the same command.
+
+~~~sh
+mhctools install netmhcstabpan netMHCstabpan-1.0b.Linux.tar.gz \
+  --data-archive netMHCstabpan-1.0-data.tar.gz --version 1.0b
+~~~
+
+The equivalent Python API is `mhctools.install(name, archive, version=None,
+data_archive=None, data_dir=None)`. It returns the installed path, version,
+platform, public DTU service URL and archive SHA-256 digests. These digests
+identify the files you supplied. They do not authenticate DTU as the publisher
+or assert an independent model release. The installation record omits the
+original archive path and private download link.
+
+MHCTools stages and validates the files before publishing the release under
+`$MHCTOOLS_DATA_DIR/artifacts/dtu/<name>/<version>/`. The usual
+[data directory](#where-snapshots-live) rules apply. Set `MHCTOOLS_DATA_DIR` in
+the prediction process too if you used a custom `--data-dir`. The original
+launcher stays intact. MHCTools configures a local copy when needed. Runtime
+dependencies such as tcsh, Perl, Python 2 for legacy NetMHC, and the separate
+tools required by NetMHCcons and NetMHCstabpan must already be available.
+NetChop uses the [existing native or container runtime](predictors/processing.md#netchop).
+
+Manual installations retain precedence. `ls` reports the selected launcher
+and its manager. `ls NAME --versions` and `mhctools.dtu_installations(name)`
+list all managed releases, including any hidden by a manual launcher.
+To update, install a newer archive. The newest managed version takes
+precedence over older ones. A version-specific wrapper selects a matching
+major and minor release. Reinstalling identical archives is safe. Different
+bytes for the same release require explicit removal first.
+
+Stop processes using that version before removal. For example, to roll
+back from 4.2c to a previously installed release, run
+
+~~~sh
+mhctools uninstall netmhcpan --version 4.2c
+mhctools ls netmhcpan
+~~~
+
+`mhctools.uninstall("netmhcpan", "4.2c")` removes the same managed
+directory. Manual installations and the downloaded archive remain untouched.
 
 ## Download an artifact
 
@@ -189,7 +249,7 @@ download errors stop immediately, leaving no partial installation.
 |---|---|
 | `mhctools package` / `<package> package` | Weights shipped inside an installed Python package |
 | `mhcflurry` | [MHCflurry](predictors/binding.md#mhcflurry)'s own native download cache |
-| `mhctools` | A pinned snapshot fetched into the data directory above |
+| `mhctools` | A managed snapshot or locally installed DTU archive |
 | `user` / `manual` | An existing checkout or licensed executable you own |
 
 Manual artifacts are listed but `fetch` will not redistribute them.
@@ -239,8 +299,9 @@ license at all. `--accept-license` records that you reviewed the terms and
 confirmed your own use is authorized. It does not grant rights mhctools does
 not have, and it cannot stand in for a license you must request yourself.
 
-The DTU [NetMHC](predictors/binding.md#netmhc)-family downloads are the clearest example: they are
-identity-bound licenses. DTU requires a name, position, academic email,
-affiliation, and acceptance, then sends a private download link. So
-`--accept-license` cannot substitute for the official DTU request form, and
-those installations stay `manual` in the inventory.
+For DTU tools, complete the provider's registration yourself. The
+[DTU academic request form and license](https://services.healthtech.dtu.dk/cgi-bin/sw_request?software=netMHCpan&version=4.2&packageversion=4.2e&platform=Linux)
+describe the academic terms and the private link sent by email. Commercial
+users must obtain the corresponding commercial license from DTU.
+`--accept-license` cannot replace registration. Keep the licensed software
+private. MHCTools does not redistribute DTU binaries.

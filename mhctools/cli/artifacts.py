@@ -86,6 +86,9 @@ def make_ls_parser():
     )
     parser.add_argument("name", nargs="*", help="Optional artifact names")
     parser.add_argument(
+        "--versions", action="store_true",
+        help="List all managed versions of one DTU tool, including those shadowed by PATH")
+    parser.add_argument(
         "--data-dir",
         "--cache-root",
         dest="data_dir",
@@ -176,6 +179,20 @@ def ls_main(args_list=None):
     args = parser.parse_args(args_list)
 
     from ..artifacts import list_artifacts
+    if args.versions:
+        if len(args.name) != 1 or any((
+                args.models, args.downloaded, args.high_confidence, args.non_specific)):
+            parser.error("--versions requires one DTU tool name and no model filters")
+        from ..dtu import dtu_installations
+        try:
+            statuses = dtu_installations(args.name[0], args.data_dir)
+        except CLI_ERROR_TYPES as error:
+            parser.error(cli_error_message(error))
+        if args.json:
+            print(json.dumps([status.to_dict() for status in statuses], indent=2))
+        else:
+            _print_table(statuses)
+        return
     if args.models:
         if args.name != ["mixtcrpred"]:
             parser.error("--models requires exactly: mhctools ls mixtcrpred")
@@ -202,6 +219,58 @@ def ls_main(args_list=None):
         print(json.dumps([status.to_dict() for status in statuses], indent=2))
     else:
         _print_table(statuses)
+
+
+def make_install_parser():
+    """Build the local archive installation parser."""
+    parser = ArgumentParser(
+        prog="mhctools install",
+        description="Install a licensed DTU tar archive you have already downloaded. "
+                    "No registration, network access or program execution occurs.")
+    parser.add_argument("name", help="netmhc, netmhcpan, netmhciipan, netmhccons, netmhcstabpan or netchop")
+    parser.add_argument("archive", help="Local DTU software tar archive")
+    parser.add_argument("--data-archive", help="Matching tar archive for a separate data/ directory")
+    parser.add_argument("--version", help="Require this exact release, including its letter suffix")
+    parser.add_argument("--data-dir", help="Override the MHCTools data directory")
+    parser.add_argument("--json", action="store_true", help="Emit a JSON installation record")
+    return parser
+
+
+def install_main(args_list=None):
+    parser = make_install_parser()
+    args = parser.parse_args(args_list)
+    from ..dtu import install
+    try:
+        status = install(args.name, args.archive, version=args.version,
+                         data_archive=args.data_archive, data_dir=args.data_dir)
+    except CLI_ERROR_TYPES as error:
+        parser.error(cli_error_message(error))
+    if args.json:
+        print(json.dumps(status.to_dict(), indent=2))
+    else:
+        _print_table([status])
+
+
+def make_uninstall_parser():
+    """Build the managed release removal parser."""
+    parser = ArgumentParser(
+        prog="mhctools uninstall",
+        description="Remove one managed DTU release. Manual installations are left alone.")
+    parser.add_argument("name", help="DTU tool name")
+    parser.add_argument("--version", required=True, help="Exact installed release shown by ls --versions")
+    parser.add_argument("--data-dir", help="Override the MHCTools data directory")
+    return parser
+
+
+def uninstall_main(args_list=None):
+    parser = make_uninstall_parser()
+    args = parser.parse_args(args_list)
+    from ..dtu import uninstall
+    try:
+        removed = uninstall(args.name, args.version, data_dir=args.data_dir)
+    except CLI_ERROR_TYPES as error:
+        parser.error(cli_error_message(error))
+    print("Removed %s %s from %s" % (removed.name, removed.version, removed.install_path))
 
 
 def make_fetch_parser():

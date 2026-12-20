@@ -197,6 +197,8 @@ def NetMHCIIpan(
     This function wraps NetMHCIIpan4 and NetMHCIIpan3 to automatically detect which class to use.
     """
     # convert to str since Python3 returns a "bytes" object.
+    from .dtu import predictor_command
+    program_name = predictor_command(program_name)
     with open(os.devnull, 'w') as devnull:
         output = check_output([program_name, "-h"], stderr=devnull)
     output_str = output.decode("ascii", "ignore")

@@ -16,9 +16,8 @@
 
 Predictors that already manage their own downloads retain ownership of their
 cache. For upstream repositories that have no download manager, mhctools can
-install a pinned, minimal git snapshot in its data directory. Other tools are
-inventory-only because their distribution mechanism cannot be automated at
-all: an identity-bound request form, or a build step. A repository that
+install a pinned, minimal git snapshot in its data directory. Licensed DTU
+archives are installed locally through mhctools.dtu. A repository that
 merely publishes no license is not one of those -- mhctools fetches it on an
 explicit acknowledgement instead, since refusing to fetch grants no rights
 either way.
@@ -744,8 +743,8 @@ def _manual_executable_status(name):
     definition = _MANUAL_EXECUTABLES[name]
     path = ""
     if name == "netmhcpan":
-        from .netmhc_pan import installed_netmhcpan_version, resolve_netmhcpan
-        path = resolve_netmhcpan()
+        from .netmhc_pan import installed_netmhcpan_version, manual_netmhcpan
+        path = manual_netmhcpan()
         version = installed_netmhcpan_version(path) if path else ""
         return ArtifactStatus(
             name=name, status="ready" if path else "missing", manager="manual",
@@ -754,8 +753,8 @@ def _manual_executable_status(name):
             detail=("%s. Check NETMHCPAN_EXECUTABLE or NETMHC_BUNDLE_HOME/bin"
                     % definition["detail"]))
     if name == "netchop":
-        from .netchop import resolve_netchop_dir
-        root = resolve_netchop_dir()
+        from .netchop import manual_netchop_dir
+        root = manual_netchop_dir()
         if root is not None:
             path = str(root / "bin" / "netChop")
     for variable in definition.get("environment_variables", ()):
@@ -799,7 +798,17 @@ def artifact_status(name, data_dir=None):
     if canonical in _SNAPSHOTS:
         return _snapshot_status(canonical, data_dir=data_dir)
     if canonical in _MANUAL_EXECUTABLES:
-        return _manual_executable_status(canonical)
+        manual = _manual_executable_status(canonical)
+        if manual.status == "ready":
+            return manual
+        from .dtu import PROGRAMS, dtu_installations
+        if canonical in PROGRAMS and not (
+                (canonical == "netmhcpan" and os.getenv("NETMHCPAN_EXECUTABLE")) or
+                (canonical == "netchop" and os.getenv("NETCHOP_HOME"))):
+            installed = dtu_installations(canonical, data_dir)
+            if installed:
+                return installed[0]
+        return manual
     try:
         status_function = _STATUS_FUNCTIONS[canonical]
     except KeyError:
@@ -1108,6 +1117,9 @@ def _unfetchable_message(name, status):
         hints.append("put %s on PATH" % " or ".join(executables))
     message = "%s is not installed and mhctools cannot fetch it: %s." % (
         name, status.detail.rstrip("."))
+    from .dtu import PROGRAMS
+    if name in PROGRAMS:
+        message += " For a local licensed archive, run mhctools install %s ARCHIVE." % name
     if hints:
         # A separate sentence: several details already contain their own
         # clauses, and appending to them produced garbled instructions.

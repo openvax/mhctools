@@ -28,6 +28,8 @@ def NetMHC(alleles=None,
     """
     # run NetMHC's help command and parse discriminating substrings out of
     # the resulting str output
+    from .dtu import predictor_command
+    program_name = predictor_command(program_name)
     with open(os.devnull, 'w') as devnull:
         help_output = check_output([program_name, "-h"], stderr=devnull)
     help_output_str = help_output.decode("ascii", "ignore")

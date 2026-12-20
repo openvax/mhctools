@@ -61,6 +61,8 @@ def test_completes_commands_aliases_and_prediction_flags(tmp_path):
 @pytest.mark.parametrize("command,option,module", [
     ("ls", "--json", ".artifacts"),
     ("fetch", "--accept-license", ".artifacts"),
+    ("install", "--data-archive", ".artifacts"),
+    ("uninstall", "--version", ".artifacts"),
     ("predictors", "--check", ".integrations"),
     ("integrations", "--check", ".integrations"),
     ("predict-table", "--predictor-info", ".annotate_table"),
