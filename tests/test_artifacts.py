@@ -231,7 +231,7 @@ def test_netchop_status_uses_wrapper_installation_resolution(
         monkeypatch, tmp_path):
     executable = tmp_path / "bin" / "netChop"
     executable.parent.mkdir()
-    executable.touch()
+    executable.touch(mode=0o755)
     monkeypatch.setenv("NETCHOP_HOME", str(tmp_path))
     monkeypatch.delenv("NETMHC_BUNDLE_HOME", raising=False)
     monkeypatch.setattr(artifacts.shutil, "which", lambda name: None)

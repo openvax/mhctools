@@ -67,6 +67,7 @@ if TYPE_CHECKING:
         ArtifactStatus as ArtifactStatus,
         artifact_status as artifact_status,
         resolve_artifact_path as resolve_artifact_path,
+        resolve_manual_executable as resolve_manual_executable,
         data_path as data_path,
         fetch as fetch,
         list_artifacts as list_artifacts,
@@ -480,6 +481,7 @@ _LAZY_IMPORTS = {
     "ArtifactStatus": (".artifacts", "ArtifactStatus"),
     "artifact_status": (".artifacts", "artifact_status"),
     "resolve_artifact_path": (".artifacts", "resolve_artifact_path"),
+    "resolve_manual_executable": (".artifacts", "resolve_manual_executable"),
     "data_path": (".artifacts", "data_path"),
     "fetch": (".artifacts", "fetch"),
     "list_artifacts": (".artifacts", "list_artifacts"),
@@ -721,7 +723,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.33.2"
+__version__ = "4.33.3"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

@@ -14,11 +14,12 @@ mhctools runs in.
 | `MHCTOOLS_DATA_DIR` | `fetch`, `ls`, every fetched snapshot | Package-specific root for mhctools-managed snapshots (takes precedence over `OPENVAX_DATA_CACHE`). |
 | `OPENVAX_DATA_CACHE` | `fetch`, `ls`, every fetched snapshot | Shared OpenVax cache root; mhctools stores artifacts under `<OPENVAX_DATA_CACHE>/mhctools` unless `MHCTOOLS_DATA_DIR` or `--data-dir` / `--cache-root` is set. |
 | `OPENVAX_OFFLINE`, `DATACACHE_OFFLINE` | `fetch`, PhageScout, MixTCRpred | Set to `1` / `true` to forbid remote artifact downloads while still allowing verified cache hits. |
-| `NETMHC_BUNDLE_HOME` | [NetChop](predictors/processing.md#netchop) | A bundle directory that contains your licensed DTU tools. |
-| `NETCHOP_HOME` | NetChop | The directory containing `bin/netChop`. |
+| `NETMHC_BUNDLE_HOME` | [NetChop](predictors/processing.md#netchop), NetMHCpan | Shared DTU bundle directory. NetChop looks for `netchop-3.1/bin/netChop` here. NetMHCpan checks `bin/`. |
+| `NETCHOP_HOME` | NetChop | Installation directory containing an executable `bin/netChop`. |
 | `IEDB_MHCI_EXECUTABLE` | [SMM](predictors/binding.md#smm-and-smm-pmbec), [SMM-PMBEC](predictors/binding.md#smm-and-smm-pmbec) | Launcher that runs IEDB's `predict_binding.py`. |
-| `MIXMHCPRED_PATH` | [MixMHCpred](predictors/binding.md#mixmhcpred) | Your MixMHCpred release. |
-| `PRIME_EXECUTABLE` | [PRIME](predictors/immunogenicity.md#prime) | The PRIME executable. |
+| `MIXMHCPRED_PATH` | [MixMHCpred](predictors/binding.md#mixmhcpred), PRIME | Checkout directory, executable path or command on `PATH`. MixMHCpred 3.0 requires an installation path without spaces. |
+| `MIXMHC2PRED_EXECUTABLE` | [MixMHC2pred](predictors/binding.md#mixmhc2pred) | Executable path or command on `PATH`. Defaults to `MixMHC2pred`, then `MixMHC2pred_unix`. |
+| `PRIME_EXECUTABLE` | [PRIME](predictors/immunogenicity.md#prime) | Executable path or command on `PATH`. |
 | `BIGMHC_DIR` | [BigMHC](predictors/binding.md#bigmhc) | A BigMHC clone. |
 | `CAPHLA_HOME` | [CapHLA](predictors/binding.md#caphla) | A CapHLA snapshot. |
 | `DEEPIMMUNO_HOME` | [DeepImmuno](predictors/immunogenicity.md#deepimmuno) | A DeepImmuno checkout. |

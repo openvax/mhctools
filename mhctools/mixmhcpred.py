@@ -158,7 +158,8 @@ def resolve_mixmhcpred_path(program_name=None):
     then ``MixMHCpred`` on ``PATH``. A path may name either the executable or
     the root of an official checkout.
     """
-    candidate = program_name or os.environ.get("MIXMHCPRED_PATH")
+    override = os.getenv("MIXMHCPRED_PATH") if not program_name else None
+    candidate = program_name or override
     if not candidate:
         candidate = shutil.which("MixMHCpred")
     if not candidate:
@@ -171,17 +172,22 @@ def resolve_mixmhcpred_path(program_name=None):
     path = Path(candidate).expanduser()
     if path.is_dir():
         path = path / "MixMHCpred"
-    if not path.exists() and os.sep not in str(candidate):
+    elif not path.exists() and os.sep not in str(candidate):
         resolved = shutil.which(str(candidate))
         if resolved:
             path = Path(resolved)
+    hint = (" Correct the program_name argument." if program_name else
+            f" Correct or unset MIXMHCPRED_PATH={override!r}." if override else
+            " Select an executable with MIXMHCPRED_PATH.")
     if not path.is_file():
         raise FileNotFoundError(
-            f"MixMHCpred executable does not exist: {path}")
+            f"MixMHCpred executable does not exist: {path}.{hint}")
     if " " in str(path.resolve()):
         raise ValueError(
             "MixMHCpred 3.0 does not support spaces in its installation path: "
-            f"{path}")
+            f"{path}.{hint}")
+    if not os.access(path, os.X_OK):
+        raise PermissionError(f"MixMHCpred file is not executable: {path}.{hint}")
     return str(path.resolve())
 
 

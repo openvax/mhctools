@@ -27,6 +27,17 @@ mhctools ls --json                        # full structured records
 mhctools ls --data-dir /shared/models     # inventory rooted somewhere else
 ```
 
+For manual tools, `ls`, `fetch` and `predictors` follow the wrapper's default
+selection. A broken [dedicated setting](env-vars.md) such as `PRIME_EXECUTABLE`,
+`MIXMHC2PRED_EXECUTABLE` or `MIXMHCPRED_PATH` blocks fallback to another copy.
+Correct the setting or unset it to resume discovery. An explicit Python
+constructor argument takes priority over the corresponding setting.
+
+The catalog covers a subset of the [predictor matrix](predictor-matrix.md).
+PeptiVerse, PeptiVerse CPP and PlifePred2 check their own
+[artifact inventories](optional-backends.md). Repitope checks the selected
+score table or runtime and data separately.
+
 ### Software and weights
 
 ```sh
@@ -115,6 +126,11 @@ launcher stays intact. MHCTools configures a local copy when needed. Runtime
 dependencies such as tcsh, Perl, Python 2 for legacy NetMHC, and the separate
 tools required by NetMHCcons and NetMHCstabpan must already be available.
 NetChop uses the [existing native or container runtime](predictors/processing.md#netchop).
+Set `NETCHOP_HOME` to the installation directory containing an executable
+`bin/netChop`. A shared `NETMHC_BUNDLE_HOME` is a hint for
+`netchop-3.1/bin/netChop`. If the bundle lacks NetChop, discovery continues
+with installation trees on `PATH`, then managed releases. Only the native
+runtime can use a standalone `netChop` command as a last resort.
 
 Manual installations retain precedence. `ls` reports the selected launcher
 and its manager. `ls NAME --versions` and `mhctools.dtu_installations(name)`
@@ -187,6 +203,11 @@ dependency failures, look for the selected interpreter and the last line of
 its import error in `detail`. Check that environment before changing packages
 in the one running MHCTools. A timeout is reported separately.
 
+For PRIME, a launch check covers the PRIME command. Prediction also requires
+MixMHCpred 3.0 or newer. Check both with `mhctools predictors prime mixmhcpred`.
+MixMHC2pred has no help switch. Its launch check recognizes the expected
+argument parser response when invoked without inputs.
+
 Some backends have no reference test. For those backends, a successful
 launch still fails `--check reproduced --strict`. Use `--check runnable` if
 launching the backend is sufficient for your check.
@@ -222,6 +243,11 @@ With `--json`, only JSON goes to stdout. Downloader and git progress go to
 stderr, so `mhctools fetch <name> --json | jq` is always safe.
 
 ## The same thing from Python
+
+Use `mhctools.artifact_status(name)` for the selected installation.
+`mhctools.resolve_manual_executable(name)` returns the launcher that would
+take precedence over managed releases, or `None` if there is none. It raises
+an error for an invalid dedicated setting.
 
 ```python
 from mhctools import ERAMER, MHCflurry, fetch, list_artifacts

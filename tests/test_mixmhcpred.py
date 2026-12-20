@@ -121,6 +121,9 @@ def test_parser_rejects_missing_per_allele_rank(tmp_path):
 def test_resolve_path_from_environment_or_checkout(tmp_path, monkeypatch):
     executable = _write(tmp_path / "MixMHCpred", "#!/bin/sh\n")
     monkeypatch.setenv("MIXMHCPRED_PATH", str(tmp_path))
+    with pytest.raises(PermissionError, match="not executable.*MIXMHCPRED_PATH"):
+        resolve_mixmhcpred_path()
+    Path(executable).chmod(0o755)
     assert resolve_mixmhcpred_path() == str(Path(executable).resolve())
     assert resolve_mixmhcpred_path(tmp_path) == str(Path(executable).resolve())
 

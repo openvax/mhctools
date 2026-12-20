@@ -828,48 +828,87 @@ def resolve_artifact_path(name, explicit=None, data_dir=None):
     return path / "PWM.xlsx" if canonical == "eramer" and path.is_dir() else path
 
 
-def _manual_executable_status(name):
-    definition = _MANUAL_EXECUTABLES[name]
-    path = ""
-    if name == "netmhcpan":
-        from .netmhc_pan import installed_netmhcpan_version, manual_netmhcpan
-        path = manual_netmhcpan()
-        version = installed_netmhcpan_version(path) if path else ""
-        return ArtifactStatus(
-            name=name, status="ready" if path else "missing", manager="manual",
-            version=version or ("unknown" if path else ""), software_version=version,
-            model_name=name, path=os.path.abspath(path) if path else "", fetchable=False,
-            detail=("%s. Check NETMHCPAN_EXECUTABLE or NETMHC_BUNDLE_HOME/bin"
-                    % definition["detail"]))
+def resolve_manual_executable(name):
+    """Find the manually selected launcher before checking managed releases.
+
+    Parameters
+    ----------
+    name : str
+        Name of a manually installable command-line predictor.
+
+    Returns
+    -------
+    str or None
+        Launcher path or None if no manual installation takes precedence.
+        A standalone native netChop on PATH is a fallback after managed
+        releases. Use :func:`artifact_status` for the final selection.
+
+    Raises
+    ------
+    ValueError
+        If the predictor is unsupported or the installation path is invalid.
+    OSError
+        If a dedicated launcher setting is unusable.
+    """
+    name = _canonical_name(name)
+    if name not in _MANUAL_EXECUTABLES:
+        raise ValueError(f"{name!r} is not a manually installed command-line predictor")
     if name == "netchop":
-        from .netchop import manual_netchop_dir
+        from .netchop import manual_netchop_dir, netchop_setup_message
         root = manual_netchop_dir()
-        if root is not None:
-            path = str(root / "bin" / "netChop")
+        if root is None and os.getenv("NETCHOP_HOME"):
+            raise FileNotFoundError(netchop_setup_message())
+        return str(root / "bin" / "netChop") if root else None
+    if name == "netmhcpan":
+        from .netmhc_pan import manual_netmhcpan
+        path = manual_netmhcpan()
+        if path is None and os.getenv("NETMHCPAN_EXECUTABLE"):
+            raise FileNotFoundError(
+                f"NETMHCPAN_EXECUTABLE={os.environ['NETMHCPAN_EXECUTABLE']!r} does not resolve "
+                "to an executable netMHCpan launcher. Correct or unset NETMHCPAN_EXECUTABLE "
+                "to allow managed discovery.")
+        return path
+    if name == "mixmhcpred":
+        if not os.getenv("MIXMHCPRED_PATH") and not shutil.which("MixMHCpred"):
+            return None
+        from .mixmhcpred import resolve_mixmhcpred_path
+        return resolve_mixmhcpred_path()
+
+    definition = _MANUAL_EXECUTABLES[name]
     for variable in definition.get("environment_variables", ()):
-        if path:
-            break
-        configured = os.environ.get(variable)
+        configured = os.getenv(variable)
         if configured:
-            candidate = Path(configured).expanduser()
-            if candidate.is_dir() and name == "mixmhcpred":
-                candidate = candidate / "MixMHCpred"
-            if candidate.is_file():
-                path = str(candidate)
-                break
-    if not path:
-        for executable in definition["executables"]:
-            path = shutil.which(executable) or ""
-            if path:
-                break
+            path = shutil.which(os.path.expanduser(configured))
+            if path is None:
+                raise FileNotFoundError(
+                    f"{variable}={configured!r} does not resolve to an executable. "
+                    f"Correct or unset {variable} to allow PATH discovery.")
+            return os.path.abspath(path)
+    for executable in definition["executables"]:
+        path = shutil.which(executable)
+        if path:
+            return os.path.abspath(path)
+    return None
+
+
+def _manual_executable_status(name):
+    detail = str(_MANUAL_EXECUTABLES[name]["detail"])
+    path = resolve_manual_executable(name)
+    version = ""
+    if name == "netmhcpan":
+        from .netmhc_pan import installed_netmhcpan_version
+        version = installed_netmhcpan_version(path) if path else ""
+        detail += ". Check NETMHCPAN_EXECUTABLE or NETMHC_BUNDLE_HOME/bin"
     return ArtifactStatus(
         name=name,
         status="ready" if path else "missing",
         manager="manual",
-        version="unknown" if path else "",
+        version=version or ("unknown" if path else ""),
+        software_version=version,
+        model_name=name if name == "netmhcpan" else "",
         path=os.path.abspath(path) if path else "",
         fetchable=False,
-        detail=str(definition["detail"]),
+        detail=detail,
     )
 
 
@@ -887,21 +926,27 @@ def artifact_status(name, data_dir=None):
     if canonical in _SNAPSHOTS:
         return _snapshot_status(canonical, data_dir=data_dir)
     if canonical in _MANUAL_EXECUTABLES:
-        manual = _manual_executable_status(canonical)
+        try:
+            manual = _manual_executable_status(canonical)
+        except (OSError, ValueError) as error:
+            return ArtifactStatus(
+                name=canonical, status="missing", manager="manual", version="",
+                path="", fetchable=False, detail=str(error))
         if manual.status == "ready":
             return manual
         from .dtu import PROGRAMS, iter_dtu_installations
-        variable = {"netmhcpan": "NETMHCPAN_EXECUTABLE", "netchop": "NETCHOP_HOME"}.get(canonical)
-        if variable and os.getenv(variable):
-            expected = ("an executable netMHCpan launcher" if canonical == "netmhcpan"
-                        else "a directory containing bin/netChop")
-            return replace(manual, detail=(
-                f"{variable}={os.environ[variable]!r} does not resolve to {expected}. "
-                f"Correct or unset {variable} to allow managed discovery."))
         if canonical in PROGRAMS:
             installed = next(iter_dtu_installations(canonical, data_dir), None)
             if installed is not None:
                 return installed
+        if canonical == "netchop":
+            from .netchop import default_netchop_execution, netchop_setup_message
+            # A standalone PATH launcher is the native wrapper's last resort.
+            path = shutil.which("netChop")
+            if path and default_netchop_execution() == "native":
+                return replace(manual, status="ready", path=os.path.abspath(path), version="unknown")
+            if path or os.getenv("NETMHC_BUNDLE_HOME"):
+                return replace(manual, detail=netchop_setup_message())
         return replace(manual, detail=_unfetchable_message(canonical, manual, data_dir=data_dir))
     try:
         status_function = _STATUS_FUNCTIONS[canonical]

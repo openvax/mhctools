@@ -32,7 +32,6 @@ generalizes to novel neoepitopes (independent benchmarks put the field near
 AUC 0.5-0.65) — a prioritization aid, not ground truth.
 """
 
-import os
 from os.path import exists, join
 from subprocess import TimeoutExpired
 from tempfile import mkdtemp
@@ -40,6 +39,7 @@ from tempfile import mkdtemp
 import pandas as pd
 
 from .allele_normalization import normalize_allele_name
+from .artifacts import resolve_manual_executable
 from .base_predictor import (
     BasePredictor,
     DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
@@ -66,8 +66,8 @@ class PRIME(BasePredictor):
         the resolution ``mhctools ls prime`` reports.
     mixmhcpred_path : str, optional
         Absolute path to the MixMHCpred executable PRIME should use, forwarded
-        as PRIME's ``-mix`` option. If omitted, PRIME finds MixMHCpred on
-        ``PATH``.
+        as PRIME's ``-mix`` option. If omitted, resolve ``MIXMHCPRED_PATH``
+        or the MixMHCpred executable on ``PATH``.
     timeout : float
         Maximum seconds for one PRIME inference (default 300).
     mixmhcpred_python : str, optional
@@ -91,11 +91,8 @@ class PRIME(BasePredictor):
             max_peptide_length=14,
             allow_X_in_peptides=False,
             allow_lowercase_in_peptides=False)
-        # mhctools ls/fetch report PRIME as ready when PRIME_EXECUTABLE is
-        # set, so the wrapper has to honor the same variable or the reported
-        # status would not describe the executable actually run.
         self.program_name = (
-            program_name or os.environ.get("PRIME_EXECUTABLE") or "PRIME")
+            program_name or resolve_manual_executable("prime") or "PRIME")
         self.mixmhcpred_path = mixmhcpred_path
         if timeout <= 0:
             raise ValueError("timeout must be greater than zero")

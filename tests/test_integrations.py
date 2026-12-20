@@ -93,6 +93,30 @@ def test_executable_probe_rejects_false_zero_nested_launcher(monkeypatch):
     assert "CPU" in status.detail
 
 
+@pytest.mark.parametrize("code,usage,extra,expected", [
+    (251, True, "", True),
+    (1, True, "", False),
+    (251, False, "", False),
+    (251, True, "no binaries found", False),
+])
+def test_mixmhc2pred_parser_launch(tmp_path, monkeypatch, code, usage, extra, expected):
+    launcher = tmp_path / "MixMHC2pred"
+    signature = "--input INPUT --output OUTPUT --alleles ALLELES [ALLELES...] [--no_context]"
+    launcher.write_text(
+        '#!/bin/sh\n[ "$#" -eq 0 ] || exit 1\n'
+        'echo "ArgumentParser error: too few required arguments passed to $0" >&2\n'
+        f'echo "Usage: $0 {signature if usage else "--help"}" >&2\n'
+        f'echo "{extra}" >&2\nexit {code}\n')
+    launcher.chmod(0o755)
+    monkeypatch.setenv("MIXMHC2PRED_EXECUTABLE", str(launcher))
+    status = integration_status("mixmhc2pred")
+    assert status.runnable is expected and status.reproduced is None
+    if expected:
+        assert "usage" in status.detail
+        monkeypatch.setenv("PRIME_EXECUTABLE", str(launcher))
+        assert not integration_status("prime").runnable
+
+
 def test_netmhcpan_versioned_path_and_bundle_discovery(tmp_path, monkeypatch, capsys):
     from mhctools import NetMHCpan, NetMHCpan42, artifact_status
     from mhctools.base_commandline_predictor import BaseCommandlinePredictor
