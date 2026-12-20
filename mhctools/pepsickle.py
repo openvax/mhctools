@@ -74,16 +74,16 @@ def resolve_pepsickle_python(model_type, python_executable=None):
 
 
 def _pepsickle_identity(human_only, model_type="epitope", python_executable=None,
-                       timeout=PEPSICKLE_SUBPROCESS_TIMEOUT_SECONDS, *, probe=False):
+                       timeout=PEPSICKLE_SUBPROCESS_TIMEOUT_SECONDS, *, operation="identity"):
     """Return provenance from the interpreter that will actually predict."""
     cache_key = (bool(human_only), model_type, python_executable)
-    if not probe and cache_key in _identity_cache:
+    if operation == "identity" and cache_key in _identity_cache:
         return _identity_cache[cache_key]
     try:
-        if python_executable is None and not probe:
+        if python_executable is None and operation == "identity":
             identity = runtime_identity(human_only, model_type)
         else:
-            request = dict(operation="probe" if probe else "identity",
+            request = dict(operation=operation,
                            human_only=bool(human_only), model_type=model_type)
             completed = subprocess.run(
                 [python_executable or sys.executable, "-c", _PEPSICKLE_SUBPROCESS_SCRIPT],
@@ -105,7 +105,7 @@ def _pepsickle_identity(human_only, model_type="epitope", python_executable=None
         raise RuntimeError(
             "Could not inspect Pepsickle %s runtime: %s. %s"
             % (model_type, error, PEPSICKLE_SETUP)) from error
-    if not probe:
+    if operation == "identity":
         _identity_cache[cache_key] = identity
     return identity
 
@@ -158,7 +158,7 @@ def pepsickle_runtime_status(model_type="epitope", *, human_only=False,
         raise ValueError("timeout must be greater than zero")
     try:
         python = resolve_pepsickle_python(model_type, python_executable)
-        identity = _pepsickle_identity(human_only, model_type, python, timeout, probe=True)
+        identity = _pepsickle_identity(human_only, model_type, python, timeout, operation="probe")
     except RuntimeError as error:
         return PepsickleRuntimeStatus(model_type, None, str(error))
     return PepsickleRuntimeStatus(model_type, identity, "Model loaded in " + identity["executable"])
@@ -291,6 +291,8 @@ class Pepsickle(ProteasomePredictor):
         return CleavageModel(
             name=name,
             version=version,
+            software_version=identity["package_version"] if identity else None,
+            weights_sha256=identity["weights_sha256"] if identity else None,
             enzyme="proteasome epitope proxy" if model_type == "epitope" else "20S proteasome",
             uniprot="",
             species="Homo sapiens" if human_only else "Mammalia",
@@ -411,16 +413,24 @@ class Pepsickle(ProteasomePredictor):
         return self.cleavage_probs_many([sequence])[sequence]
 
     def cleavage_probs_many(self, sequences):
+        return self.cleavage_batch(sequences)[0]
+
+    def cleavage_batch(self, sequences):
+        """Score unique sequences and report the identity checked for this batch."""
         unique_sequences = list(dict.fromkeys(sequences))
         if not unique_sequences:
-            return {}
+            return {}, {}
+        identity = self._identity()
+        model = self._cleavage_model_from_identity(
+            self.human_only, identity, self.model_type, self.proteasome_type)
+        metadata = dict(predictor_version=model.version, **model.model_identity().identity_fields())
         if self.isolate_subprocess:
-            return self._cleavage_probs_many_subprocess(unique_sequences)
+            return self._cleavage_probs_many_subprocess(unique_sequences, identity), metadata
         try:
             return {
                 sequence: self._cleavage_probs_in_process(sequence)
                 for sequence in unique_sequences
-            }
+            }, metadata
         except (ImportError, OSError) as error:
             raise RuntimeError("Pepsickle runtime unavailable: %s. %s" % (
                 error, PEPSICKLE_SETUP)) from error
@@ -436,8 +446,7 @@ class Pepsickle(ProteasomePredictor):
         )
         return [entry[2] for entry in preds_raw]
 
-    def _cleavage_probs_many_subprocess(self, sequences):
-        expected_identity = self._identity()
+    def _cleavage_probs_many_subprocess(self, sequences, expected_identity):
         payload = json.dumps({
             "model_type": self.model_type,
             "proteasome_type": self.proteasome_type,

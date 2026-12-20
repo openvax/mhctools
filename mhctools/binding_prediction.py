@@ -170,7 +170,7 @@ class BindingPrediction(Serializable):
     def __lt__(self, other):
         return self.value < other.value
 
-    def to_pred(self, kind=Kind.pMHC_affinity, predictor_version=""):
+    def to_pred(self, kind=Kind.pMHC_affinity, predictor_version="", *, model_identity=None):
         """Convert to a Prediction object.
 
         Parameters
@@ -181,6 +181,8 @@ class BindingPrediction(Serializable):
         predictor_version : str, optional
             Provenance supplied by the owning predictor. Legacy binding
             predictions have no version field; omission leaves it unknown.
+        model_identity : ModelIdentity, optional
+            Software and weights captured by the owning predictor.
 
         Notes
         -----
@@ -207,6 +209,7 @@ class BindingPrediction(Serializable):
             offset=self.offset,
             predictor_name=self.prediction_method_name,
             predictor_version=predictor_version,
+            **(model_identity.identity_fields() if model_identity is not None else {}),
         )
 
     @classmethod

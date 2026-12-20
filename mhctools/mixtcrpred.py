@@ -35,8 +35,8 @@ from datacache import OfflineError, fetch_bytes, fetch_file, require_online
 from mhcgnomes import Allele, Pair, ParseError, parse
 import pandas as pd
 
-from .artifacts import resolve_artifact_path
-from .optional_backend import run_python_sidecar
+from .artifacts import managed_snapshot_is_valid, resolve_artifact_path
+from .optional_backend import ModelIdentity, run_python_sidecar, sha256_file
 from .process_helpers import python_imports_available, resolve_sidecar_python
 from .allele_normalization import (
     AlleleIdentityError,
@@ -266,14 +266,6 @@ def resolve_non_specific_mhc_target(raw_mhc):
     return classified
 
 
-def _manager_for_home(home):
-    return (
-        "mhctools"
-        if (Path(home) / ".mhctools-artifact.json").is_file()
-        else "user"
-    )
-
-
 def partition_model_catalog(mixtcrpred_path=None, data_dir=None):
     """Partition the MixTCRpred catalog into specific and non-specific models.
 
@@ -283,7 +275,7 @@ def partition_model_catalog(mixtcrpred_path=None, data_dir=None):
     serotype catalog entries with structured classification and provenance.
     """
     home = resolve_artifact_path("mixtcrpred", mixtcrpred_path, data_dir=data_dir)
-    manager = _manager_for_home(home)
+    manager = "mhctools" if managed_snapshot_is_valid("mixtcrpred", home) else "user"
     catalog_path = home / "pretrained_models" / "info_models.csv"
     specific = []
     non_specific = []
@@ -889,6 +881,22 @@ class MixTCRpred:
         return "%s+zenodo.%s:%s" % (
             UPSTREAM_REVISION, ZENODO_RECORD, self.model_info.name)
 
+    def model_identity(self):
+        """Identify the checkpoint without assigning a release to custom weights."""
+        path = Path(self.checkpoint_path)
+        digest = sha256_file(path)
+        version = ""
+        if path.resolve() == Path(self.model_info.path).resolve():
+            manifest = _read_model_manifest(path.parent)
+            entry = manifest["models"].get(self.model_info.name)
+            if entry is not None:
+                if entry.get("filename") != path.name or entry.get("sha256") != digest:
+                    raise RuntimeError("MixTCRpred checkpoint differs from its manifest: %s" % path)
+                version = "zenodo.%s" % manifest["record"]
+        return ModelIdentity(
+            software_version=UPSTREAM_REVISION if self.model_info.manager == "mhctools" else "",
+            model_name=self.model_info.name, weights_version=version, weights_sha256=digest)
+
     def kind_support(self):
         if self.is_non_specific_target:
             return {
@@ -970,6 +978,7 @@ class MixTCRpred:
         if isinstance(tcrs, TCR):
             tcrs = [tcrs]
         tcrs = list(tcrs)
+        identity = self.model_identity().identity_fields() if tcrs else {}
         output = self._run_sidecar(tcrs)
         if self.is_non_specific_target:
             allele = ""
@@ -996,6 +1005,7 @@ class MixTCRpred:
                 percentile_rank=float(row.percentile_rank),
                 predictor_name=self._predictor_name(),
                 predictor_version=self.predictor_version,
+                **identity,
                 measurement_context=measurement_context,
             )
             for tcr, row in zip(tcrs, output.itertuples(index=False))

@@ -144,6 +144,8 @@ class MixMHCpredResult:
                     percentile_rank=float(row[rank_index]),
                     predictor_name="mixmhcpred",
                     predictor_version=self.version,
+                    software_version=self.version,
+                    model_name="mixmhcpred",
                 ))
             results.append(PeptideResult(preds=tuple(preds)))
         return results

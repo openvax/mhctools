@@ -14,7 +14,9 @@
 
 import logging
 import os
+from pathlib import Path
 import re
+import shutil
 import subprocess
 
 from .base_predictor import DEFAULT_CLASS_I_PEPTIDE_LENGTHS
@@ -23,6 +25,7 @@ from .netmhc_pan3 import NetMHCpan3
 from .netmhc_pan4 import NetMHCpan4
 from .netmhc_pan41 import NetMHCpan41
 from .netmhc_pan42 import NetMHCpan42
+from .parsing import netmhcpan_version_from_banner
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +39,49 @@ _VERSION_MAP = [
     ((4, 1), NetMHCpan41),
     ((4, 2), NetMHCpan42),
 ]
+
+
+def resolve_netmhcpan():
+    """Locate the automatic wrapper's executable without launching it.
+
+    Returns
+    -------
+    str or None
+        Explicit NETMHCPAN_EXECUTABLE, otherwise a generic or versioned
+        launcher on PATH or under NETMHC_BUNDLE_HOME/bin.
+    """
+    explicit = os.getenv("NETMHCPAN_EXECUTABLE")
+    if explicit:
+        return shutil.which(os.path.expanduser(explicit))
+    bundle = os.getenv("NETMHC_BUNDLE_HOME")
+    names = ["netMHCpan"] + ["netMHCpan-%d.%d" % v for v, _ in reversed(_VERSION_MAP)]
+    for name in names:
+        path = shutil.which(name)
+        if not path and bundle:
+            path = shutil.which(str(Path(bundle).expanduser() / "bin" / name))
+        if path:
+            return path
+    return None
+
+
+def installed_netmhcpan_version(path):
+    """Read the version file alongside a resolved launcher without executing it."""
+    directory = Path(path).resolve().parent
+    if directory.name == "bin":
+        directory = directory.parent
+    version_file = directory / "data" / "version"
+    if not version_file.is_file():
+        return ""
+    with version_file.open(encoding="ascii", errors="replace") as handle:
+        return netmhcpan_version_from_banner(handle.read(4096))
+
+
+def probe_netmhcpan_version(program_name, timeout=10):
+    """Parse a bounded version probe, including banners from nonzero exits."""
+    result = subprocess.run(
+        [program_name, "--version", os.devnull], capture_output=True, timeout=timeout)
+    output = result.stdout + b"\n" + (getattr(result, "stderr", None) or b"")
+    return netmhcpan_version_from_banner(output.decode("ascii", "ignore"))
 
 
 def _parse_version(version_str):
@@ -65,17 +111,14 @@ def NetMHCpan(
     falls back to the latest known class (which uses the header-driven
     auto-detecting parser).
     """
-    # Pass /dev/null as the input file so netMHCpan doesn't try to
-    # open a nonexistent file (it hangs without any argument).
-    # Use run() instead of check_output() because netMHCpan may exit
-    # non-zero even though the version string is still in stdout.
-    result = subprocess.run(
-        [program_name, "--version", os.devnull],
-        capture_output=True)
-    output_str = result.stdout.decode("ascii", "ignore")
-
-    match = re.search(r'# NetMHCpan version (\S+)', output_str)
-    version_str = match.group(1) if match else ""
+    if program_name == "netMHCpan":
+        resolved = resolve_netmhcpan()
+        if not resolved:
+            raise FileNotFoundError("NetMHCpan not found. Check NETMHCPAN_EXECUTABLE, "
+                                    "PATH and NETMHC_BUNDLE_HOME/bin.")
+        if resolved != shutil.which("netMHCpan"):
+            program_name = resolved
+    version_str = probe_netmhcpan_version(program_name)
     version_tuple = _parse_version(version_str) if version_str else None
 
     common_kwargs = {
@@ -88,18 +131,15 @@ def NetMHCpan(
         "max_alleles_per_command": max_alleles_per_command,
     }
 
-    # Exact match
-    if version_tuple:
-        for (major_minor, cls) in _VERSION_MAP:
-            if version_tuple == major_minor:
-                logger.info("Detected NetMHCpan %s, using %s", version_str, cls.__name__)
-                return cls(**common_kwargs)
-
-    # Fallback: use the latest known class (header-driven parser handles
-    # any output format with Score_EL / Score_BA columns)
-    fallback_cls = _VERSION_MAP[-1][1]
-    logger.warning(
-        "NetMHCpan version %s not explicitly supported, falling back to %s "
-        "(header-driven auto-detecting parser)",
-        version_str or "unknown", fallback_cls.__name__)
-    return fallback_cls(**common_kwargs)
+    cls = dict(_VERSION_MAP).get(version_tuple) if version_tuple else None
+    if cls is None:
+        cls = _VERSION_MAP[-1][1]
+        logger.warning(
+            "NetMHCpan version %s not explicitly supported, falling back to %s "
+            "(header-driven auto-detecting parser)",
+            version_str or "unknown", cls.__name__)
+    else:
+        logger.info("Detected NetMHCpan %s, using %s", version_str, cls.__name__)
+    predictor = cls(**common_kwargs)
+    predictor.predictor_version = version_str
+    return predictor

@@ -155,6 +155,8 @@ class BaseCommandlinePredictor(BasePredictor):
     Base class for MHC binding predictors that run a local external
     program and write their output to a local file.
     """
+    predictor_version: str = ""
+
     def __init__(
             self,
             program_name: str,

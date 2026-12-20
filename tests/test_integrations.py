@@ -90,6 +90,71 @@ def test_executable_probe_rejects_false_zero_nested_launcher(monkeypatch):
     assert "no binaries found" in status.detail
 
 
+def test_netmhcpan_versioned_path_and_bundle_discovery(tmp_path, monkeypatch, capsys):
+    from mhctools import NetMHCpan, NetMHCpan42, artifact_status
+    from mhctools.base_commandline_predictor import BaseCommandlinePredictor
+
+    monkeypatch.delenv("NETMHCPAN_EXECUTABLE", raising=False)
+    monkeypatch.delenv("NETMHC_BUNDLE_HOME", raising=False)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    monkeypatch.setenv("PATH", str(bin_dir))
+    assert not integration_status("netmhcpan").located
+    launcher = bin_dir / "netMHCpan-4.2"
+    marker = tmp_path / "launched"
+    launcher.write_text(
+        "#!/bin/sh\n"
+        f'echo "$1" >> "{marker}"\n'
+        'if [ "$1" = "-h" ]; then exit 0; fi\n'
+        'echo "# NetMHCpan version 4.2c" >&2\nexit 1\n')
+    assert not integration_status("netmhcpan").located
+    launcher.chmod(0o755)
+    status = artifact_status("NetMHCpan")
+    assert status.path == str(launcher)
+    assert not status.software_version
+    assert not marker.exists()
+    assert main(["predictors", "netmhcpan", "--strict", "--json"]) == 0
+    row, = json.loads(capsys.readouterr().out)
+    assert row["located"] and row["runnable"]
+    assert row["software_version"] == "4.2c"
+    assert not row["weights_version"] and not row["weights_sha256"]
+    assert marker.read_text().splitlines() == ["-h", "--version"]
+
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setenv("NETMHC_BUNDLE_HOME", str(tmp_path))
+    monkeypatch.setattr(BaseCommandlinePredictor, "_determine_supported_alleles",
+                        staticmethod(lambda *args: ["HLA-A*02:01"]))
+    predictor = NetMHCpan(alleles=["HLA-A*02:01"])
+    assert isinstance(predictor, NetMHCpan42)
+    assert predictor.program_name == str(launcher)
+    assert predictor.predictor_version == "4.2c"
+    monkeypatch.setenv("NETMHCPAN_EXECUTABLE", str(tmp_path / "missing"))
+    assert not integration_status("netmhcpan").located
+    with pytest.raises(FileNotFoundError, match="NETMHCPAN_EXECUTABLE"):
+        NetMHCpan(alleles=["HLA-A*02:01"])
+
+
+def test_netmhcpan_inventory_reads_version_file_without_launch(tmp_path, monkeypatch, capsys):
+    from mhctools import artifact_status
+    home = tmp_path / "netMHCpan-4.2"
+    (home / "data").mkdir(parents=True)
+    (home / "data" / "version").write_text("NetMHCpan version 4.2c\n")
+    launcher = home / "netMHCpan"
+    launcher.write_text("#!/bin/sh\nexit 1\n")
+    launcher.chmod(0o755)
+    link = tmp_path / "netMHCpan"
+    link.symlink_to(launcher)
+    monkeypatch.setenv("NETMHCPAN_EXECUTABLE", str(link))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("passive discovery"))
+    assert artifact_status("netmhcpan").software_version == "4.2c"
+    assert integration_status("netmhcpan", check="located").runnable is None
+    main(["ls", "netmhcpan", "--json"])
+    row, = json.loads(capsys.readouterr().out)
+    assert row["software_version"] == "4.2c"
+    assert row["path"] == str(link)
+    assert not row["fetchable"]
+
+
 def test_calis_reference_probe_is_reproduced():
     status = integration_status("calis", check="reproduced")
 
@@ -274,8 +339,14 @@ def test_pepsickle_probes_the_interpreters_prediction_selects(tmp_path, monkeypa
 
     def run(command, **kwargs):
         calls.append((command[0], kwargs["timeout"]))
+        request = json.loads(kwargs["input"])
+        assert request["operation"] == "inventory"
+        response = {"identity": dict(
+            executable=command[0], package_version="external-1", model_key=request["model_type"],
+            weights_sha256=("a" if command[0] == str(normal) else "b") * 64,
+            inference_sha256="c" * 64, features_sha256="d" * 64)}
         return subprocess.CompletedProcess(
-            command, int(broken and command[0] == str(gb)), "", "missing package")
+            command, int(broken and command[0] == str(gb)), json.dumps(response), "missing package")
 
     monkeypatch.setattr(subprocess, "run", run)
     status = integration_status("pepsickle", timeout=3)
@@ -285,6 +356,8 @@ def test_pepsickle_probes_the_interpreters_prediction_selects(tmp_path, monkeypa
     assert status.runnable is (not broken)
     assert status.reproduced is None
     assert str(gb) in status.detail
+    assert status.software_version == "external-1"
+    assert status.weights_sha256 == "a" * 64
 
 
 def test_pepsickle_shared_interpreter_is_probed_once(monkeypatch):
@@ -294,7 +367,10 @@ def test_pepsickle_shared_interpreter_is_probed_once(monkeypatch):
 
     def run(command, **kwargs):
         calls.append(command)
-        return subprocess.CompletedProcess(command, 0, "", "")
+        response = {"identity": dict(
+            executable=command[0], package_version="external-1", model_key="epitope",
+            weights_sha256="a" * 64, inference_sha256="b" * 64, features_sha256="c" * 64)}
+        return subprocess.CompletedProcess(command, 0, json.dumps(response), "")
 
     monkeypatch.setattr(subprocess, "run", run)
     assert integration_status("pepsickle").runnable is True

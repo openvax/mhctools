@@ -108,6 +108,7 @@ def test_neoag_gbm_predictor_api_and_dataframe():
         assert pred.peptide == mut
         assert pred.predictor_name == "neoag_gbm"
         assert pred.predictor_version == predictor.predictor_version
+        assert pred.weights_sha256 == MODEL_SHA256
         assert pred.measurement_context.score_semantics == "smith2019-gbm-raw-immunogenicity"
         assert pred.score == pytest.approx(exp, abs=1e-10)
 

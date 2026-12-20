@@ -35,6 +35,7 @@ class WEIRDO(AlleleFreePredictor):
                  host_taxon_id=None, batch_size=1024,
                  default_peptide_lengths=None):
         try:
+            import weirdo
             from weirdo import load_pretrained_model
         except ImportError as error:
             raise ImportError(
@@ -46,6 +47,7 @@ class WEIRDO(AlleleFreePredictor):
             if value is not None:
                 options[name] = value
         self._model = load_pretrained_model(**options)
+        self.software_version = getattr(weirdo, "__version__", "")
         self._model.predict_dataframe([], batch_size=batch_size)
         self.batch_size = batch_size
         contract = self._model.manifest["input"]
@@ -102,5 +104,9 @@ class WEIRDO(AlleleFreePredictor):
             kind=Kind.foreignness, score=float(row.foreignness), peptide=row.peptide,
             predictor_name=self.prediction_method_name,
             predictor_version=self.predictor_version,
+            software_version=self.software_version,
+            model_name=self._model.manifest["model_id"],
+            weights_version=self._model.manifest["artifact_id"],
+            weights_sha256=self._model.manifest["files"].get("model.pt", ""),
             measurement_context=context,
         ),)) for row in frame.itertuples(index=False)]

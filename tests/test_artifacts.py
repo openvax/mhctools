@@ -411,6 +411,7 @@ def test_mhcflurry_status_uses_native_manager(monkeypatch, tmp_path, models_pres
         models.mkdir(parents=True)
     fake_downloads = SimpleNamespace(
         get_path=lambda name, test_exists=False: str(tmp_path / name),
+        get_default_class1_presentation_models_dir=lambda test_exists=False: str(models),
         get_current_release=lambda: "test-release",
     )
     monkeypatch.setattr(

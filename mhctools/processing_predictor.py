@@ -311,6 +311,10 @@ class ProcessingPredictor:
     # Public API
     # ------------------------------------------------------------------
 
+    def cleavage_batch(self, sequences):
+        """Return per-sequence probabilities and metadata for this prediction batch."""
+        return self.cleavage_probs_many(sequences), {}
+
     def predict(self, peptides, n_flanks=None, c_flanks=None):
         """
         Predict processing scores for peptides.
@@ -341,7 +345,7 @@ class ProcessingPredictor:
             full_seq = n_flank + peptide + c_flank
             prediction_inputs.append((peptide, n_flank, c_flank, full_seq))
         full_sequences = [item[3] for item in prediction_inputs]
-        probs_by_sequence = self.cleavage_probs_many(full_sequences)
+        probs_by_sequence, metadata = self.cleavage_batch(full_sequences)
 
         results = []
         for peptide, n_flank, c_flank, full_seq in prediction_inputs:
@@ -356,6 +360,7 @@ class ProcessingPredictor:
                 n_flank=n_flank,
                 c_flank=c_flank,
                 predictor_name=self._predictor_name(),
+                **metadata,
             )
             results.append(PeptideResult(preds=(pred,)))
         return results
@@ -394,7 +399,7 @@ class ProcessingPredictor:
         sequence_dict = _normalize_sequence_dict(sequence_dict)
 
         peptide_lengths = self._resolve_peptide_lengths(peptide_lengths)
-        probs_by_sequence = self.cleavage_probs_many(sequence_dict.values())
+        probs_by_sequence, metadata = self.cleavage_batch(sequence_dict.values())
 
         results = defaultdict(list)
         for context in _peptide_contexts(
@@ -412,6 +417,7 @@ class ProcessingPredictor:
                 source_sequence_name=context.source_sequence_name,
                 offset=context.offset,
                 predictor_name=self._predictor_name(),
+                **metadata,
             )
             results[context.source_sequence_name].append(
                 PeptideResult(preds=(pred,)))

@@ -157,9 +157,16 @@ MHCflurry predictions carry both the Python package and the official
 model-release identity in `predictor_version`, for example
 `2.2.1+release-2.2.0`. The version is captured when weights are loaded and
 retained with the cached model object. `mhcflurry_composite_version()` exposes
-the same rule publicly; it checks the selected directory, including environment
-overrides, against the official bundle path. This is release provenance, not a
-checksum of the weights.
+the same rule publicly. It checks the selected directory, including environment
+overrides, against the official bundle path.
+
+The separate `software_version` and `weights_version` fields carry the
+package and release. `mhcflurry_weights_sha256(path)` computes the
+`weights_sha256` digest from a compact JSON list of pairs sorted by
+relative path. Each pair holds the path and file SHA-256 for a
+`weights*.npz` archive or `weights.csv` file. The digest is independent
+of the installation directory. Loaded predictors keep their original
+identity if the files on disk subsequently change.
 
 For custom paths or injected predictors, pass `predictor_version="my-model-id"`
 to `MHCflurry` or `MHCflurry_Affinity` if the predictions need a cacheable

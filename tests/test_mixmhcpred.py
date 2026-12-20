@@ -92,6 +92,7 @@ def test_parse_v3_preserves_all_outputs(tmp_path):
     assert predictions[0].presentation.allele == "HLA-A*02:01"
     assert all(p.kind == Kind.pMHC_presentation for p in predictions[0].preds)
     assert all(p.predictor_version == "3.0" for p in predictions[0].preds)
+    assert all(p.software_version == "3.0" and not p.weights_version for p in predictions[0].preds)
     assert predictions[0].filter(allele="HLA-A*01:02")[0].score == pytest.approx(
         -3.902923)
 

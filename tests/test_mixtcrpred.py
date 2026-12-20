@@ -202,6 +202,9 @@ def test_predict_maps_score_rank_target_and_version(monkeypatch, tmp_path):
     assert result.score == pytest.approx(3.076019)
     assert result.percentile_rank == pytest.approx(0.001)
     assert MODEL in result.predictor_version
+    assert result.model_name == MODEL
+    assert result.weights_sha256 == hashlib.sha256(Path(predictor.checkpoint_path).read_bytes()).hexdigest()
+    assert not result.weights_version
     assert predictor.kind_support()[Kind.pMHC_TCR_binding] == {
         "mhc_dependence": "single_allele",
         "mhc_class": "I",
@@ -276,6 +279,11 @@ def test_fetch_models_downloads_atomically_and_records_hashes(
     assert manifest["record"] == mixtcrpred.ZENODO_RECORD
     assert manifest["models"][model]["md5"] == md5
     assert len(manifest["models"][model]["sha256"]) == 64
+    (home / ".mhctools-artifact.json").write_text('{"revision": "custom"}')
+    identity = MixTCRpred(model, mixtcrpred_path=home).model_identity()
+    assert not identity.software_version
+    assert identity.weights_version == "zenodo." + mixtcrpred.ZENODO_RECORD
+    assert identity.weights_sha256 == hashlib.sha256(content).hexdigest()
 
     def unavailable(url, **kwargs):
         raise OSError("fixture offline")

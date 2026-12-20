@@ -22,8 +22,8 @@ import sys
 import time
 from typing import Optional
 
-from .artifacts import artifact_status, list_artifacts
-from .optional_backend import probe_executable
+from .artifacts import ArtifactStatus, artifact_status, list_artifacts
+from .optional_backend import ModelIdentity, probe_executable
 from .process_helpers import resolve_sidecar_python
 
 
@@ -31,7 +31,7 @@ from .capabilities import CAPABILITY_LEVELS as CAPABILITY_LEVELS
 
 
 @dataclass(frozen=True)
-class IntegrationStatus:
+class IntegrationStatus(ModelIdentity):
     """Observed capability of one predictor integration.
 
     ``None`` means a capability was not established; it is distinct from a
@@ -62,6 +62,7 @@ class _ProbeResult:
     runnable: bool
     reproduced: Optional[bool]
     detail: str
+    identity: ModelIdentity | None = None
 
 
 _EXECUTABLE_ARGS = {
@@ -165,26 +166,33 @@ def _probe_sidecar(name, timeout):
 
 
 def _probe_pepsickle(timeout):
-    from .pepsickle import resolve_pepsickle_python
+    from .pepsickle import _pepsickle_identity, resolve_pepsickle_python
     try:
         # In-vitro-2 shares the epitope interpreter. The original GB model may
         # use a different environment; neither check may silently use the host.
-        runtimes = dict.fromkeys(
-            resolve_pepsickle_python(family) or sys.executable
-            for family in ("epitope", "in-vitro"))
+        runtimes = {}
+        for family in ("epitope", "in-vitro"):
+            runtimes.setdefault(resolve_pepsickle_python(family) or sys.executable, family)
     except (OSError, RuntimeError) as error:
         return _ProbeResult(False, None, str(error))
     deadline = time.monotonic() + timeout
-    for python in runtimes:
+    identity = None
+    for python, family in runtimes.items():
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return _ProbeResult(False, None, "Pepsickle runtime checks timed out")
-        result = _probe_python_import("pepsickle", remaining, python)
-        if not result.runnable:
-            return _ProbeResult(False, None, "%s: %s" % (python, result.detail))
+        try:
+            assets = _pepsickle_identity(False, family, python, remaining, operation="inventory")
+        except RuntimeError as error:
+            return _ProbeResult(False, None, "%s: %s" % (python, error), identity)
+        if family == "epitope":
+            identity = ModelIdentity(
+                software_version=assets["package_version"],
+                model_name="pepsickle-in-vivo-all-mammal",
+                weights_sha256=assets["weights_sha256"])
     return _ProbeResult(
         True, None, "Pepsickle package imports succeeded in %s; inference not tested"
-        % ", ".join(runtimes))
+        % ", ".join(runtimes), identity)
 
 
 def _probe_calis():
@@ -288,8 +296,20 @@ def _run_probe(status, timeout):
     if status.name == "netchop":
         return _probe_netchop()
     if status.name in _EXECUTABLE_ARGS:
-        return _probe_command(
+        deadline = time.monotonic() + timeout
+        result = _probe_command(
             status.path, _EXECUTABLE_ARGS[status.name], timeout)
+        remaining = deadline - time.monotonic()
+        if status.name == "netmhcpan" and result.runnable and remaining > 0:
+            from .netmhc_pan import probe_netmhcpan_version
+            try:
+                version = probe_netmhcpan_version(status.path, remaining)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                return _ProbeResult(True, None, "Launch succeeded, version probe failed: %s" % error)
+            if version:
+                return _ProbeResult(True, None, result.detail, ModelIdentity(
+                    software_version=version, model_name=status.name))
+        return result
     if status.name in ("mhcflurry", "mhcflurry-affinity"):
         return _probe_python_import("mhcflurry", timeout)
     if status.name == "pepsickle":
@@ -302,8 +322,8 @@ def integration_status(name, check="runnable", data_dir=None, timeout=10):
 
     Parameters
     ----------
-    name : str
-        Artifact/integration name accepted by :func:`artifact_status`.
+    name : str or ArtifactStatus
+        Artifact name or the result of file discovery.
     check : {"located", "runnable", "reproduced"}
         Highest capability to attempt. Reproduction probes are intentionally
         sparse and reference-backed; unsupported checks remain ``None``.
@@ -317,7 +337,8 @@ def integration_status(name, check="runnable", data_dir=None, timeout=10):
             "check must be one of %s, got %r" % (CAPABILITY_LEVELS, check))
     if timeout <= 0:
         raise ValueError("timeout must be greater than zero")
-    status = artifact_status(name, data_dir=data_dir)
+    status = name if isinstance(name, ArtifactStatus) else artifact_status(name, data_dir=data_dir)
+    identity = status
     located = status.status == "ready"
     runnable = None
     reproduced = None
@@ -337,6 +358,8 @@ def integration_status(name, check="runnable", data_dir=None, timeout=10):
                 detail += ". " + _NO_RUNTIME_PROBE[status.name]
         else:
             runnable = result.runnable
+            if result.identity is not None:
+                identity = result.identity
             located = located or runnable is True
             detail = result.detail
             if check == "reproduced" or result.reproduced is not None:
@@ -349,6 +372,7 @@ def integration_status(name, check="runnable", data_dir=None, timeout=10):
         capability=_capability(located, runnable, reproduced),
         path=status.path if located else "",
         detail=detail,
+        **identity.identity_fields(),
     )
 
 
@@ -358,6 +382,6 @@ def list_integrations(
     statuses = list_artifacts(names, data_dir=data_dir)
     return [
         integration_status(
-            status.name, check=check, data_dir=data_dir, timeout=timeout)
+            status, check=check, timeout=timeout)
         for status in statuses
     ]

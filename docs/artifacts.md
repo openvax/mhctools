@@ -1,7 +1,7 @@
 # Getting models: `fetch`, `ls`, and `predictors`
 
-Most predictors need something downloaded before they will run: model weights,
-reference files, or a snapshot of the upstream tool. One command covers all of it:
+Most predictors need model weights, reference files or a snapshot of the
+upstream tool. For entries marked `FETCHABLE yes`, use
 
 ```sh
 mhctools fetch <name>
@@ -24,6 +24,46 @@ mhctools ls mixtcrpred --models --downloaded
 mhctools ls --json                        # full structured records
 mhctools ls --data-dir /shared/models     # inventory rooted somewhere else
 ```
+
+### Software and weights
+
+```sh
+mhctools ls pepsickle mhcflurry netmhcpan
+mhctools predictors pepsickle mhcflurry netmhcpan --check runnable --strict --timeout 60
+mhctools predictors pepsickle mhcflurry netmhcpan --json
+```
+
+The first command locates files without starting external workers. The second
+checks that each selected program launches or imports. The JSON output
+includes full hashes. Tables show the first twelve characters. A dash or
+empty string means the field is unknown or inapplicable.
+
+| Field | Meaning |
+|---|---|
+| `software_version` | Installed package, executable version or managed source revision |
+| `model_name` | Selected model or bundle |
+| `weights_version` | Independently published weight release, when available |
+| `weights_sha256` | SHA-256 of the selected file or [MHCflurry bundle](predictors/binding.md#mhcflurry) |
+
+The artifact manager's `version` field remains available for `fetch --version`.
+It can identify a target revision even before installation. Use the separate
+fields above for installed versions and [prediction rows](results.md).
+
+- [Pepsickle](predictors/processing.md#pepsickle) ships weights with the package.
+  Inventory describes the default epitope model. With `PEPSICKLE_PYTHON` set,
+  `ls` reports the launcher as configured. Run `predictors` to read the
+  package version and weights hash from that interpreter. For another family,
+  use `pepsickle_runtime_status(model_type=...)`.
+- MHCflurry has independent package and model releases. For example, software
+  2.5.45 can run release 2.3.0. The affinity and presentation bundles can
+  have different hashes within the same release.
+- NetMHCpan requires a licensed installation. Set `NETMHCPAN_EXECUTABLE` to
+  select a specific executable. Otherwise MHCTools looks for `netMHCpan`,
+  then supported versioned launchers such as `netMHCpan-4.2`, newest first.
+  For each name it checks `PATH` then `$NETMHC_BUNDLE_HOME/bin`. An invalid
+  explicit override fails discovery. Inventory reads the adjacent
+  `data/version` when available. A runnable check also probes the banner.
+  The executable version alone establishes no independent weight release.
 
 ## Download an artifact
 

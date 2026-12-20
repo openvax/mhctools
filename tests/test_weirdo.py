@@ -110,6 +110,8 @@ def test_artifact_and_reproduced_capability(owner):
     assert status.manager == "weirdo package"
     assert status.fetchable is False
     assert owner.manifest["artifact_id"] in status.version
+    assert status.weights_sha256 == owner.manifest["files"]["model.pt"]
+    assert WEIRDO().predict(["ACDEFGHI"])[0].foreignness.identity_fields() == status.identity_fields()
     assert integration_status("weirdo", check="reproduced", timeout=30).reproduced is True
 
 

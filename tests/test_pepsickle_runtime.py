@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from mhctools import PeptideInput, artifact_status, pepsickle_runtime_status
+from mhctools import Panel, PeptideInput, Prediction, artifact_status, pepsickle_runtime_status
 from mhctools.pepsickle import Pepsickle
 
 
@@ -48,9 +48,26 @@ def test_external_runtime_provenance_and_changed_asset_rejection(monkeypatch):
     assert json.loads(dict(result.conditions)["runtime"]) == foreign_identity()
     assert len(result.sites) == 7
     assert len(calls) == 2  # inspect once, infer once
+    for wrapped in (predictor, Panel([predictor])):
+        calls.clear()
+        pred = wrapped.predict(["SIINFEKL"])[0].preds[0]
+        assert pred.predictor_version == result.model.version
+        assert pred.software_version == "foreign-package"
+        assert pred.weights_sha256 == "a" * 64
+        assert pred.model_name == result.model.name
+        assert not pred.weights_version
+        assert Prediction.from_dict(pred.to_dict()) == pred
+        frame = wrapped.predict_proteins_dataframe(
+            {"a": "SIINFEKL", "b": "SIINFEKL"}, peptide_lengths=8)
+        assert frame.software_version.tolist() == ["foreign-package"] * 2
+        assert frame.weights_sha256.tolist() == ["a" * 64] * 2
+        assert frame.predictor_version.tolist() == [pred.predictor_version] * 2
+        assert [request["sequences"] for request in calls] == [["SIINFEKL"], ["SIINFEKL"]]
     changed = True
     with pytest.raises(RuntimeError, match="changed between inspection"):
         predictor.predict_cleavage("SIINFEKL")
+    with pytest.raises(RuntimeError, match="changed between inspection"):
+        predictor.predict_dataframe(["SIINFEKL"])
 
 
 def test_missing_worker_and_gb_only_configuration(tmp_path, monkeypatch):

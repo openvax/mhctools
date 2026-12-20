@@ -74,7 +74,9 @@ def _network_disabled(*args: Any, **kwargs: Any) -> NoReturn:
 def main():
     request = json.load(sys.stdin)
     identity = runtime_identity(request["human_only"], request["model_type"])
-    if request.get("operation") == "identity":
+    if request.get("operation") == "inventory":
+        importlib.import_module("pepsickle")
+    if request.get("operation") in ("identity", "inventory"):
         json.dump({"identity": identity}, sys.stdout)
         return
     # Inference uses installed assets only. The Docker launcher additionally

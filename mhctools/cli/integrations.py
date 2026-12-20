@@ -10,7 +10,7 @@ import json
 import sys
 
 from ..capabilities import CAPABILITY_LEVELS
-from .formatting import format_table
+from .formatting import format_table, print_model_identities
 
 
 def _display(value):
@@ -33,6 +33,7 @@ def _print_table(statuses):
         for status in statuses
     ]
     print(format_table(headers, rows, stream=sys.stdout))
+    print_model_identities(statuses)
     notes = [status for status in statuses if status.detail]
     if notes:
         print()

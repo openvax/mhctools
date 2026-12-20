@@ -277,7 +277,7 @@ class BindingPredictionCollection(Serializable):
             df = df.reindex(columns=columns)
         return df.to_csv(path, index=index, sep=sep, columns=columns)
 
-    def to_preds(self, kind=Kind.pMHC_affinity, predictor_version=""):
+    def to_preds(self, kind=Kind.pMHC_affinity, predictor_version="", *, model_identity=None):
         """Convert all BindingPredictions to Prediction objects.
 
         Returns a list of Prediction (not grouped into PeptideResult, since
@@ -285,9 +285,10 @@ class BindingPredictionCollection(Serializable):
         ``predictor_version`` supplies the owning model's provenance, which
         the legacy rows cannot represent; omission leaves it unknown.
         """
-        return [bp.to_pred(kind=kind, predictor_version=predictor_version) for bp in self]
+        return [bp.to_pred(kind=kind, predictor_version=predictor_version,
+                           model_identity=model_identity) for bp in self]
 
-    def to_peptide_preds(self, kind=Kind.pMHC_affinity, predictor_version=""):
+    def to_peptide_preds(self, kind=Kind.pMHC_affinity, predictor_version="", *, model_identity=None):
         """Convert to a list of PeptideResult, grouped by (peptide, offset, source).
 
         Each PeptideResult contains all alleles for one peptide position.
@@ -297,5 +298,6 @@ class BindingPredictionCollection(Serializable):
         groups = defaultdict(list)
         for bp in self:
             key = (bp.peptide, bp.offset, bp.source_sequence_name)
-            groups[key].append(bp.to_pred(kind=kind, predictor_version=predictor_version))
+            groups[key].append(bp.to_pred(kind=kind, predictor_version=predictor_version,
+                                          model_identity=model_identity))
         return [PeptideResult(preds=tuple(preds)) for preds in groups.values()]

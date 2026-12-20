@@ -135,9 +135,18 @@ The columns are the same for every predictor, and are defined once as
 | `peptide`, `n_flank`, `c_flank` | the peptide and its flanking residues |
 | `source_sequence_name`, `offset` | where it came from, if scanned |
 | `predictor_name`, `predictor_version` | what produced it |
+| `software_version`, `model_name` | predictor software and selected model |
+| `weights_version`, `weights_sha256` | model release and measured weight digest |
 | `allele`, `tcr` | the MHC allele and/or TCR, empty when not applicable |
 | `kind`, `score`, `value`, `percentile_rank` | [the prediction itself](kinds.md) |
 | `measurement_context`, `peptide_input`, `cache_key` | assay context and exact-input identity |
+
+The four [model identity fields](artifacts.md#software-and-weights) also
+travel through Panel, protein scans and JSON round trips. Empty strings
+indicate unavailable information. Existing `predictor_version` values
+remain intact for cache compatibility and can combine several identifiers.
+Use the fields on the prediction to identify a completed batch. A later
+inventory check may see different files.
 
 ## Ordering and repeated peptides
 

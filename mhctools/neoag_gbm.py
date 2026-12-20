@@ -312,7 +312,9 @@ class NeoAgGBM(AlleleFreePredictor):
     predictor_version = MODEL_VERSION
 
     def __init__(self):
+        from . import __version__
         load_neoag_gbm_model()
+        self.software_version = __version__
         self.min_peptide_length = MIN_PEPTIDE_LENGTH
         self.max_peptide_length = MAX_PEPTIDE_LENGTH
 
@@ -449,6 +451,9 @@ class NeoAgGBM(AlleleFreePredictor):
                 peptide=mut_peptide,
                 predictor_name=self.prediction_method_name,
                 predictor_version=self.predictor_version,
+                software_version=self.software_version,
+                model_name="smith2019-gbm",
+                weights_sha256=MODEL_SHA256,
                 measurement_context=_MEASUREMENT_CONTEXT,
             ),))
             for mut_peptide, score in zip(cleaned_muts, scores)

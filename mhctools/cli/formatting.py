@@ -3,6 +3,9 @@
 
 """Aligned CLI catalogs, with optional styling at the output boundary."""
 
+import string
+import sys
+
 from .help import color_enabled, style_status, style_table_header
 
 
@@ -27,3 +30,24 @@ def format_table(headers, rows, *, stream=None):
             line = style_table_header(line, use_color=True)
         lines.append(line)
     return "\n".join(lines)
+
+
+def display_version(version):
+    if not version:
+        return "-"
+    if len(version) == 40 and all(c in string.hexdigits for c in version):
+        return version[:12]
+    return version
+
+
+def print_model_identities(statuses):
+    """Show observed versions separately from the artifact manager's revision."""
+    rows = [
+        (s.name, display_version(s.software_version), s.model_name or "-",
+         display_version(s.weights_version), s.weights_sha256[:12] or "-")
+        for s in statuses if any(s.identity_fields().values())
+    ]
+    if rows:
+        print()
+        print(format_table(("NAME", "SOFTWARE", "MODEL", "WEIGHTS", "SHA256"),
+                           rows, stream=sys.stdout))
