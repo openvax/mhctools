@@ -253,7 +253,8 @@ class BaseCommandlinePredictor(BasePredictor):
             Longest peptide this predictor can handle
         """
         require_type(program_name, str, "Predictor program name")
-        self.program_name = program_name
+        from .dtu import predictor_command
+        self.program_name = predictor_command(program_name)
 
         if supported_alleles_flag is not None:
             require_type(supported_alleles_flag, str, "Supported alleles flag")

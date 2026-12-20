@@ -17,6 +17,7 @@ from dataclasses import asdict, dataclass
 from importlib import import_module
 import json
 import math
+import os
 import subprocess
 import sys
 import time
@@ -212,7 +213,7 @@ def _probe_calis():
     return _ProbeResult(True, reproduced, detail)
 
 
-def _probe_netchop():
+def _probe_netchop(status):
     # IEDB's public NetChop example and its recorded 3.1 Cterm score. Running
     # this tiny fixture is the only reliable launch probe because netChop has
     # no side-effect-free help/version mode.
@@ -222,7 +223,10 @@ def _probe_netchop():
     )
     try:
         from .netchop import NetChop
-        scores = NetChop(model_variant=0).cleavage_probs(sequence)
+        options = {}
+        if status.manager == "mhctools":
+            options["netchop_dir"] = os.path.dirname(os.path.dirname(status.path))
+        scores = NetChop(model_variant=0, **options).cleavage_probs(sequence)
     except Exception as error:  # report optional integration failures verbatim
         return _ProbeResult(False, False, "reference inference failed: %s" % error)
     expected = 0.976629
@@ -294,7 +298,7 @@ def _run_probe(status, timeout):
     if status.name == "calis":
         return _probe_calis()
     if status.name == "netchop":
-        return _probe_netchop()
+        return _probe_netchop(status)
     if status.name in _EXECUTABLE_ARGS:
         deadline = time.monotonic() + timeout
         result = _probe_command(

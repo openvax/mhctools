@@ -31,8 +31,10 @@ mhctools fetch mhcflurry
 installed with mhctools; the second command downloads its model weights. Most
 other predictors need model weights or an external installation. Use
 `mhctools ls` to locate models and `mhctools predictors` to check which can run.
-The [installation guide](https://openvax.github.io/mhctools/artifacts/) explains
-downloads, optional backends, and licensing.
+For a licensed DTU archive you already have, use
+`mhctools install netmhcpan /path/to/archive.tar.gz`. The
+[installation guide](https://openvax.github.io/mhctools/artifacts/#install-a-licensed-dtu-archive)
+covers supported tools, separate data archives, updates and removal.
 
 ## Quick start
 
@@ -73,7 +75,7 @@ source_sequence_name	offset	peptide	allele	score	affinity	percentile_rank	predic
 	0	GILGFVFTL	HLA-A*02:01	0.699441	25.8414	0.130863	mhcflurry	9
 ```
 
-Subcommands cover artifacts (`ls`, `fetch`, `predictors`), table annotation
+Subcommands cover artifacts (`ls`, `fetch`, `install`, `uninstall`, `predictors`), table annotation
 (`predict-table`), peptidase activity (`cleavage`, `cleavenet`), TCR scoring
 (`mixtcrpred`), vaccine modeling (`vaccine-report`, `vaccine-trajectory`,
 `vaccine-windows`, `vaccine-compare`) and evaluation (`benchmark`). Run

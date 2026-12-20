@@ -48,8 +48,17 @@ def resolve_netmhcpan():
     -------
     str or None
         Explicit NETMHCPAN_EXECUTABLE, otherwise a generic or versioned
-        launcher on PATH or under NETMHC_BUNDLE_HOME/bin.
+        launcher on PATH or under NETMHC_BUNDLE_HOME/bin, then a managed install.
     """
+    from .dtu import managed_executable
+    path = manual_netmhcpan()
+    if path or os.getenv("NETMHCPAN_EXECUTABLE"):
+        return path
+    return managed_executable("netMHCpan")
+
+
+def manual_netmhcpan():
+    """Find a user-provided executable without consulting managed releases."""
     explicit = os.getenv("NETMHCPAN_EXECUTABLE")
     if explicit:
         return shutil.which(os.path.expanduser(explicit))
@@ -118,6 +127,9 @@ def NetMHCpan(
                                     "PATH and NETMHC_BUNDLE_HOME/bin.")
         if resolved != shutil.which("netMHCpan"):
             program_name = resolved
+    else:
+        from .dtu import predictor_command
+        program_name = predictor_command(program_name)
     version_str = probe_netmhcpan_version(program_name)
     version_tuple = _parse_version(version_str) if version_str else None
 

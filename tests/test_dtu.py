@@ -1,0 +1,252 @@
+"""Small, non-proprietary fixtures matching the layout of DTU distributions."""
+
+import hashlib
+import io
+import json
+from pathlib import Path
+import subprocess
+import tarfile
+
+import pytest
+
+from mhctools import (
+    NetChop, NetMHCpan, NetMHCpan42, artifact_status, dtu_installations, fetch,
+    install, integration_status, resolve_netmhcpan, uninstall,
+)
+from mhctools.base_commandline_predictor import BaseCommandlinePredictor
+from mhctools.cli.script import main
+from mhctools.dtu import PROGRAMS, host_platform, predictor_command
+
+
+@pytest.fixture
+def store(tmp_path, monkeypatch):
+    cache = tmp_path / "local tools"
+    monkeypatch.setenv("MHCTOOLS_DATA_DIR", str(cache))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    for variable in ("NETMHC_BUNDLE_HOME", "NETMHCPAN_EXECUTABLE", "NETCHOP_HOME"):
+        monkeypatch.delenv(variable, raising=False)
+    return cache
+
+
+def write_tar(path, files):
+    with tarfile.open(path, "w:gz") as tar:
+        for key, value in files.items():
+            if isinstance(value, tarfile.TarInfo):
+                tar.addfile(value)
+            else:
+                info = tarfile.TarInfo(key)
+                info.mode = 0o755 if value.startswith(b"#!") else 0o644
+                info.size = len(value)
+                tar.addfile(info, io.BytesIO(value))
+    return path
+
+
+def tool_files(name="netmhcpan", version="4.2c"):
+    program = PROGRAMS[name]
+    base_version = version.rstrip("abcdefghijklmnopqrstuvwxyz")
+    root = f"{program}-{base_version}"
+    target = host_platform(name)
+    script = f"#!/bin/sh\necho '# {program} version {version}'\n".encode()
+    files = {f"{root}/data/matrices/sample": b"fixture"}
+    if name == "netchop":
+        for tool in ("netChop", "clepred", "fasta2pep", "nnlinplayer", "seq2hmm", "seq2inp"):
+            files[f"{root}/bin/{tool}"] = script
+        for model in ("Cterm.3.0", "20S.3.0"):
+            files[f"{root}/etc/{model}/model"] = b"fixture"
+        return files
+    files[f"{root}/{program}"] = script
+    if name == "netmhccons":
+        files[f"{root}/NetMHCcons-1.1.pl"] = script
+        files[f"{root}/bin/mhcfsa2psseq.{target}"] = script
+    else:
+        files[f"{root}/data/version"] = f"{program} version {version}\n".encode()
+        files[f"{root}/{target}/bin/{program}"] = script
+        link = tarfile.TarInfo(f"{root}/{target}/data")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "../data"
+        files[link.name] = link
+    return files
+
+
+@pytest.mark.parametrize("name,version", [
+    ("netmhcpan", "4.2c"), ("netmhciipan", "4.3e"), ("netmhc", "4.0"),
+    ("netmhccons", "1.1"), ("netmhcstabpan", "1.0"), ("netchop", "3.1")])
+def test_install_inventory_and_removal(store, tmp_path, name, version):
+    archive = write_tar(tmp_path / "licensed.tar.gz", tool_files(name, version))
+    installed = install(name, archive, version=version)
+    assert install(name, archive) == installed == artifact_status(name) == fetch(name)
+    assert installed.manager == "mhctools" and installed.status == "ready"
+    assert installed.version == installed.software_version == version
+    assert installed.archive_sha256 == hashlib.sha256(archive.read_bytes()).hexdigest()
+    assert not installed.weights_sha256 and not installed.weights_version
+    assert installed.source_url.startswith("https://services.healthtech.dtu.dk/services/")
+    assert Path(installed.path).is_relative_to(store)
+    if name == "netchop":
+        assert NetChop(execution="native").program_name == installed.path
+    else:
+        assert predictor_command(PROGRAMS[name]) == installed.path
+        assert integration_status(name).runnable
+    assert uninstall(name, version) == installed
+    assert not Path(installed.install_path).exists()
+    assert archive.is_file()
+    assert artifact_status(name).status == "missing"
+
+
+def test_cli_versions_manual_precedence_and_rollback(store, tmp_path, monkeypatch, capsys):
+    older = install("netmhcpan", write_tar(tmp_path / "old.tar", tool_files(version="4.1b")))
+    archive = write_tar(tmp_path / "new.tar", tool_files())
+    main(["install", "netmhcpan", str(archive), "--json"])
+    current = json.loads(capsys.readouterr().out)
+    assert artifact_status("netmhcpan").to_dict() == current
+    monkeypatch.setattr(BaseCommandlinePredictor, "_determine_supported_alleles",
+                        staticmethod(lambda *args: ["HLA-A*02:01"]))
+    for cls in (NetMHCpan, NetMHCpan42):
+        assert cls(alleles=["HLA-A*02:01"]).program_name == current["path"]
+    assert predictor_command("netMHCpan-4.1") == older.path
+    assert predictor_command("netMHCpan-2.8") == "netMHCpan-2.8"
+    manual = tmp_path / "netMHCpan"
+    manual.write_text("#!/bin/sh\nexit 0\n")
+    manual.chmod(0o755)
+    assert artifact_status("netmhcpan").manager == "manual"
+    assert resolve_netmhcpan() == str(manual)
+    main(["ls", "netmhcpan", "--versions", "--json"])
+    assert json.loads(capsys.readouterr().out) == [current, older.to_dict()]
+    main(["uninstall", "netmhcpan", "--version", "4.2c"])
+    assert manual.is_file()
+    monkeypatch.setenv("PATH", "")
+    assert resolve_netmhcpan() == older.path
+    monkeypatch.setenv("NETMHCPAN_EXECUTABLE", str(tmp_path / "missing"))
+    assert not resolve_netmhcpan()
+    assert artifact_status("netmhcpan").status == "missing"
+
+
+def test_split_package_and_explicit_data_directory(store, tmp_path):
+    files = tool_files("netmhcstabpan", "1.0")
+    data = {key.split("/", 1)[1]: files.pop(key) for key in list(files) if "/data/" in key}
+    path = write_tar(tmp_path / "netMHCstabpan-1.0b.tar.gz", files)
+    extra = write_tar(tmp_path / "data.tar.gz", data)
+    other = tmp_path / "other"
+    with pytest.raises(ValueError, match="data-archive"):
+        install("netmhcstabpan", path, data_dir=other)
+    installed = install("netmhcstabpan", path, data_dir=other, data_archive=extra)
+    assert installed.version == "1.0b"
+    assert installed.data_archive_sha256 == hashlib.sha256(extra.read_bytes()).hexdigest()
+    assert not dtu_installations("netmhcstabpan")
+    assert installed == artifact_status("netmhcstabpan", data_dir=other)
+    assert integration_status("netmhcstabpan", data_dir=other).runnable
+
+
+@pytest.mark.parametrize("invalid", [
+    "traversal", "absolute", "hardlink", "symlink", "fifo", "link_target", "directory",
+    "wrong_platform", "no_execute", "bad_header", "version", "tool", "missing_binary"])
+def test_invalid_archives_never_publish_or_execute(store, tmp_path, invalid):
+    files = tool_files()
+    marker = tmp_path / "executed"
+    files["netMHCpan-4.2/netMHCpan"] = f'#!/bin/sh\necho bad > "{marker}"\n'.encode()
+    target = host_platform("netmhcpan")
+    binary = f"netMHCpan-4.2/{target}/bin/netMHCpan"
+    if invalid == "traversal":
+        files["netMHCpan-4.2/../../outside"] = b"bad"
+    elif invalid == "absolute":
+        files[str(tmp_path / "outside")] = b"bad"
+    elif invalid in ("hardlink", "symlink", "fifo"):
+        entry = tarfile.TarInfo("netMHCpan-4.2/special")
+        entry.type = {"symlink": tarfile.SYMTYPE, "hardlink": tarfile.LNKTYPE,
+                      "fifo": tarfile.FIFOTYPE}[invalid]
+        entry.linkname = "netMHCpan"
+        files[entry.name] = entry
+    elif invalid == "link_target":
+        files[f"netMHCpan-4.2/{target}/data"].linkname = "../../outside"
+    elif invalid == "directory":
+        files["another-root/foreign"] = b"bad"
+    elif invalid == "wrong_platform":
+        files["netMHCpan-4.2/foreign/bin/netMHCpan"] = files.pop(binary)
+    elif invalid == "no_execute":
+        files[binary] = b"unusable"
+    elif invalid == "bad_header":
+        entry = tarfile.TarInfo(binary)
+        entry.mode = 0o755
+        files[binary] = entry
+    elif invalid == "version":
+        files["netMHCpan-4.2/data/version"] = b"NetMHCpan version 3.0"
+    elif invalid == "tool":
+        files["netMHCpan-4.2/data/version"] = b"NetMHCIIpan version 4.2"
+    else:
+        del files[binary]
+    with pytest.raises(ValueError):
+        install("netmhcpan", write_tar(tmp_path / "test.tar", files))
+    assert dtu_installations("netmhcpan") == []
+    assert not marker.exists() and not (tmp_path / "outside").exists()
+    assert not list(store.rglob(".install-*"))
+
+
+def test_refuse_overwrite_or_removal_outside_managed_install(store, tmp_path):
+    archive = write_tar(tmp_path / "tool.tar", tool_files())
+    with pytest.raises(ValueError, match="Requested"):
+        install("netmhcpan", archive, version="4.2d")
+    with pytest.raises(ValueError, match="Expected netmhcii"):
+        install("netmhciipan", archive)
+    old = install("netmhcpan", archive)
+    changed = tool_files()
+    changed["netMHCpan-4.2/data/matrices/sample"] = b"different"
+    with pytest.raises(FileExistsError):
+        install("netmhcpan", write_tar(tmp_path / "other.tar", changed))
+    assert artifact_status("netmhcpan") == old
+    with pytest.raises(ValueError):
+        uninstall("netmhcpan", "../../")
+    target = Path(old.install_path)
+    foreign = target.with_name("4.3")
+    foreign.symlink_to(target, target_is_directory=True)
+    with pytest.raises(ValueError):
+        uninstall("netmhcpan", "4.3")
+    assert target.is_dir()
+    Path(old.path).write_text("#!/bin/sh\nexit 1\n")
+    with pytest.raises(ValueError, match="modified"):
+        uninstall("netmhcpan", "4.2c")
+    assert target.exists()
+
+
+def test_cli_reports_invalid_archive_without_traceback(store, tmp_path, capsys):
+    invalid = tmp_path / "invalid.tar"
+    invalid.write_bytes(b"not an archive")
+    with pytest.raises(SystemExit) as exc:
+        main(["install", "netmhcpan", str(invalid)])
+    assert exc.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "Invalid DTU tar archive" in stderr and "Traceback" not in stderr
+
+
+def test_netmhciipan_perl_distribution_with_platform_helper(store, tmp_path):
+    files = tool_files("netmhciipan", "4.0")
+    directory = "netMHCIIpan-4.0/%s/bin" % host_platform("netmhciipan")
+    files[directory + "/mhcfsa2psseq"] = files.pop(directory + "/netMHCIIpan")
+    files["netMHCIIpan-4.0/NetMHCIIpan-4.0.pl"] = b"#!/usr/bin/perl\nexit 0\n"
+    installed = install("netmhciipan", write_tar(tmp_path / "legacy.tar", files))
+    assert predictor_command("netMHCIIpan-4.0") == installed.path
+
+
+def test_relocated_launcher_preserves_original_and_never_embeds_user_path(store, tmp_path):
+    files = tool_files()
+    original = (b"#! /bin/tcsh -f\nsetenv NMHOME /tools/src/netMHCpan-4.2\n"
+                b"setenv NETMHCpan $NMHOME\nif ( ! -d $NETMHCpan/data ) exit 1\n")
+    files["netMHCpan-4.2/netMHCpan"] = original
+    installed = install("netmhcpan", write_tar(tmp_path / "tool.tar", files))
+    root = Path(installed.install_path) / "netMHCpan-4.2"
+    assert (root / "netMHCpan").read_bytes() == original
+    assert '"$0:h/../netMHCpan-4.2"' in Path(installed.path).read_text()
+    assert (root / installed.platform / "data").resolve() == root / "data"
+    if Path("/bin/tcsh").exists():
+        subprocess.run([installed.path], check=True, timeout=10)
+
+
+def test_installation_rejects_conflicting_data_or_package_label(store, tmp_path):
+    files = tool_files()
+    with pytest.raises(ValueError, match="Conflicting"):
+        install("netmhcpan", write_tar(tmp_path / "netMHCpan-4.2e.tar.gz", files))
+    extra = write_tar(tmp_path / "data.tar", {
+        "data/version": b"NetMHCpan version 4.1", "data/matrices/sample": b"fixture"})
+    del files["netMHCpan-4.2/data/version"]
+    del files["netMHCpan-4.2/data/matrices/sample"]
+    with pytest.raises(ValueError, match="Conflicting"):
+        install("netmhcpan", write_tar(tmp_path / "program.tar", files), data_archive=extra)
+    assert not dtu_installations("netmhcpan")

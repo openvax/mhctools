@@ -55,6 +55,16 @@ def _netchop_installation_candidates(program_name, netchop_dir=None):
 
 def resolve_netchop_dir(program_name="netChop", netchop_dir=None):
     """Resolve a licensed NetChop tree containing ``bin/netChop``."""
+    root = manual_netchop_dir(program_name, netchop_dir)
+    if root or netchop_dir or program_name != "netChop" or os.environ.get("NETCHOP_HOME"):
+        return root
+    from .dtu import managed_executable
+    path = managed_executable("netChop")
+    return Path(path).parent.parent if path else None
+
+
+def manual_netchop_dir(program_name="netChop", netchop_dir=None):
+    """Locate a manually installed NetChop tree."""
     for candidate in _netchop_installation_candidates(
             program_name, netchop_dir=netchop_dir):
         candidate = candidate.resolve()

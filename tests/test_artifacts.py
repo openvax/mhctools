@@ -658,6 +658,7 @@ def test_unfetchable_hint_is_a_sentence_without_a_leading_or():
         path="", fetchable=False, detail="Install NetMHCpan from DTU")
     message = artifacts._unfetchable_message("netmhcpan", status)
     assert "Put netMHCpan on PATH once installed." in message
+    assert "mhctools install netmhcpan ARCHIVE" in message
     assert "Or put" not in message
 
 
