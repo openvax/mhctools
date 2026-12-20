@@ -120,6 +120,78 @@ def test_cli_versions_manual_precedence_and_rollback(store, tmp_path, monkeypatc
     assert artifact_status("netmhcpan").status == "missing"
 
 
+@pytest.mark.parametrize("damage", ["missing", "truncated", "changed", "legacy"])
+def test_install_checks_the_actual_model_files(store, tmp_path, damage):
+    files = tool_files()
+    if damage != "legacy":
+        files["netMHCpan-4.2/data/matrices/other"] = b"another model"
+    archive = write_tar(tmp_path / "tool.tar", files)
+    installed = install("netmhcpan", archive)
+    directory = Path(installed.install_path)
+    sample = directory / "netMHCpan-4.2/data/matrices/sample"
+    if damage == "legacy":
+        receipt = directory / "installation.json"
+        record = json.loads(receipt.read_text())
+        del record["layout_sha256"]
+        receipt.write_text(json.dumps(record))
+        assert artifact_status("netmhcpan") == installed
+    if damage in ("missing", "legacy"):
+        sample.unlink()
+    else:
+        sample.write_bytes(b"changed" if damage == "changed" else b"")
+    if damage != "changed":
+        status = artifact_status("netmhcpan")
+        assert status.status == "invalid" and not status.path
+        assert not integration_status("netmhcpan").runnable
+        with pytest.raises(RuntimeError, match="uninstall"):
+            fetch("netmhcpan")
+    with pytest.raises(ValueError, match="mhctools uninstall netmhcpan --version 4.2c"):
+        install("netmhcpan", archive)
+    assert directory.is_dir()
+    uninstall("netmhcpan", "4.2c")
+    assert install("netmhcpan", archive) == installed
+    assert sample.read_bytes() == b"fixture"
+
+
+@pytest.mark.parametrize("damage", ["launcher", "receipt", "malformed"])
+@pytest.mark.parametrize("newest", [False, True])
+def test_invalid_dtu_release_is_isolated_without_downgrading(
+        store, tmp_path, capsys, damage, newest):
+    old = install("netmhcpan", write_tar(tmp_path / "old.tar", tool_files(version="4.1b")))
+    new = install("netmhcpan", write_tar(tmp_path / "new.tar", tool_files()))
+    broken, healthy = (new, old) if newest else (old, new)
+    receipt = Path(broken.install_path) / "installation.json"
+    if damage == "launcher":
+        Path(broken.path).unlink()
+    elif damage == "receipt":
+        receipt.unlink()
+    else:
+        receipt.write_text("{")
+    assert predictor_command("netMHCpan-" + healthy.version) == healthy.path
+    with pytest.raises((OSError, ValueError)):
+        predictor_command("netMHCpan-" + broken.version)
+    with pytest.raises((OSError, ValueError)):
+        uninstall("netmhcpan", broken.version)
+    if newest:
+        with pytest.raises((OSError, ValueError)):
+            resolve_netmhcpan()
+    else:
+        assert resolve_netmhcpan() == healthy.path
+    main(["ls", "netmhcpan", "--versions", "--json"])
+    versions = json.loads(capsys.readouterr().out)
+    assert [s["version"] for s in versions] == ["4.2c", "4.1b"]
+    invalid = versions[0 if newest else 1]
+    assert invalid["status"] == "invalid" and broken.version in invalid["detail"]
+    assert not invalid["path"] and not invalid["archive_sha256"]
+    main(["ls", "netmhcpan", "calis", "--json"])
+    selected, other = json.loads(capsys.readouterr().out)
+    assert selected == versions[0] and other["status"] == "ready"
+    result = main(["predictors", "netmhcpan", "calis", "--check", "located", "--strict", "--json"])
+    selected, other = json.loads(capsys.readouterr().out)
+    assert result == int(newest)
+    assert selected["located"] is (not newest) and other["located"]
+
+
 def test_split_package_and_explicit_data_directory(store, tmp_path):
     files = tool_files("netmhcstabpan", "1.0")
     data = {key.split("/", 1)[1]: files.pop(key) for key in list(files) if "/data/" in key}

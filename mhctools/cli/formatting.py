@@ -22,7 +22,7 @@ def format_table(headers, rows, *, stream=None):
             if colored and index:
                 if value in ("-", "not checked", "not applicable"):
                     cell = style_status(cell, level="dim", use_color=True)
-                elif header == "STATUS" and value in ("missing", "unavailable", "failed", "error"):
+                elif header == "STATUS" and value in ("missing", "invalid", "unavailable", "failed", "error"):
                     cell = style_status(cell, level="warning", use_color=True)
             cells.append(cell)
         line = "  ".join(cells).rstrip()

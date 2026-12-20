@@ -10,6 +10,7 @@ import json
 import sys
 
 from ..capabilities import CAPABILITY_LEVELS
+from .errors import CLI_ERROR_TYPES, cli_error_message
 from .formatting import format_table, print_model_identities
 
 
@@ -82,8 +83,8 @@ def predictors_main(args_list=None, command_name="predictors"):
             data_dir=args.data_dir,
             timeout=args.timeout,
         )
-    except ValueError as error:
-        parser.error(str(error))
+    except CLI_ERROR_TYPES as error:
+        parser.error(cli_error_message(error))
     if args.json:
         print(json.dumps([status.to_dict() for status in statuses], indent=2))
     else:

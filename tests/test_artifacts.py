@@ -19,6 +19,7 @@ import pytest
 from mhctools import artifacts
 from mhctools.artifacts import ArtifactStatus, artifact_status, fetch, list_artifacts
 from mhctools.cli.script import main
+from .common import write_mhcflurry_models
 
 
 @pytest.fixture
@@ -393,7 +394,7 @@ def test_mhcflurry_download_progress_is_sent_to_stderr(monkeypatch, tmp_path):
     monkeypatch.setattr(
         artifacts.shutil, "which", lambda name: "/bin/mhcflurry-downloads")
     monkeypatch.setattr(artifacts.subprocess, "run", fake_run)
-    monkeypatch.setattr(artifacts.os.path, "exists", lambda path: True)
+    write_mhcflurry_models(tmp_path / "models")
     artifacts._fetch_mhcflurry(
         name="mhcflurry",
         download_name="models_class1_presentation",
@@ -408,7 +409,7 @@ def test_mhcflurry_download_progress_is_sent_to_stderr(monkeypatch, tmp_path):
 def test_mhcflurry_status_uses_native_manager(monkeypatch, tmp_path, models_present):
     models = tmp_path / "models_class1_presentation" / "models"
     if models_present:
-        models.mkdir(parents=True)
+        write_mhcflurry_models(models)
     fake_downloads = SimpleNamespace(
         get_path=lambda name, test_exists=False: str(tmp_path / name),
         get_default_class1_presentation_models_dir=lambda test_exists=False: str(models),
@@ -423,6 +424,38 @@ def test_mhcflurry_status_uses_native_manager(monkeypatch, tmp_path, models_pres
     assert status.path == str(models)
 
 
+@pytest.mark.parametrize("name,download,relative", [
+    ("mhcflurry", "models_class1_presentation", "models"),
+    ("mhcflurry-affinity", "models_class1_pan", "models.combined"),
+])
+def test_fetch_validates_incomplete_mhcflurry_downloads(
+        monkeypatch, tmp_path, name, download, relative):
+    models = tmp_path / download / relative
+    models.mkdir(parents=True)
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command[1:])
+        return subprocess.CompletedProcess(command, 0, stdout=str(models.parent))
+
+    downloads = SimpleNamespace(
+        get_path=lambda name, test_exists=False: str(tmp_path / name),
+        get_default_class1_presentation_models_dir=lambda test_exists=False: str(models),
+        get_default_class1_models_dir=lambda test_exists=False: str(models),
+        get_current_release=lambda: "2.3.0",
+    )
+    monkeypatch.delenv("MHCFLURRY_DEFAULT_CLASS1_MODELS", raising=False)
+    monkeypatch.delenv("MHCFLURRY_DEFAULT_CLASS1_PRESENTATION_MODELS_DIR", raising=False)
+    monkeypatch.setattr(artifacts, "_mhcflurry_downloads", lambda: downloads)
+    monkeypatch.setattr(artifacts.shutil, "which", lambda name: "/bin/mhcflurry-downloads")
+    monkeypatch.setattr(artifacts.subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="Incomplete MHCflurry"):
+        fetch(name)
+    assert calls == [["fetch", download], ["path", download]]
+    write_mhcflurry_models(models, presentation=name == "mhcflurry")
+    assert fetch(name).status == "ready" and len(calls) == 2
+
+
 def test_mhcflurry_import_failure_is_not_reported_as_missing_models(monkeypatch):
     def broken_import():
         raise ImportError("broken MHCflurry dependency")
@@ -435,7 +468,7 @@ def test_mhcflurry_import_failure_is_not_reported_as_missing_models(monkeypatch)
 def test_fetch_mhcflurry_delegates_and_returns_model_path(monkeypatch, tmp_path):
     download_root = tmp_path / "models_class1_presentation"
     model_path = download_root / "models"
-    model_path.mkdir(parents=True)
+    write_mhcflurry_models(model_path)
     calls = []
 
     def fake_run(command, **kwargs):

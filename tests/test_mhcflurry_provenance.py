@@ -1,5 +1,6 @@
 """Model provenance follows the loaded weights through every prediction door."""
 
+import json
 import sys
 import types
 from pathlib import Path
@@ -7,8 +8,10 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from mhctools import MHCflurry, MHCflurry_Affinity, Panel, artifact_status
+from mhctools import MHCflurry, MHCflurry_Affinity, Panel, artifact_status, fetch, integration_status
 from mhctools import mhcflurry as wrapper
+from mhctools.cli.script import main
+from .common import write_mhcflurry_models
 
 
 MHCFLURRY_TWINS = (MHCflurry, MHCflurry_Affinity)
@@ -82,9 +85,7 @@ def test_loaded_weight_identity_follows_the_batch_and_survives_relocation(cls, i
     else:
         root = Path(downloads.get_default_class1_models_dir())
         name = "mhcflurry-affinity"
-    root.mkdir(parents=True)
-    weights = root / "weights_test.npz"
-    weights.write_bytes(b"first")
+    weights = write_mhcflurry_models(root, presentation=cls is MHCflurry)
     model = cls(alleles=["HLA-A*02:01"], default_peptide_lengths=[9])
     inventory = artifact_status(name)
     assert inventory.software_version == "2.2.1"
@@ -209,21 +210,93 @@ def test_unversioned_legacy_predictor_retains_the_original_empty_string():
 
 @pytest.mark.parametrize("custom", [False, True])
 def test_affinity_fallback_uses_the_presentation_objects_actual_provenance(
-    installed_models, tmp_path, custom,
+    installed_models, tmp_path, custom, capsys, monkeypatch,
 ):
     _, downloads, state = installed_models
+    monkeypatch.delenv("MHCFLURRY_DEFAULT_CLASS1_MODELS", raising=False)
+    standalone = downloads.get_default_class1_models_dir()
 
-    def absent_standalone(**kwargs):
+    def absent_standalone(test_exists=True):
+        if not test_exists:
+            return standalone
         raise RuntimeError("standalone affinity bundle missing")
 
     downloads.get_default_class1_models_dir = absent_standalone
     if custom:
         downloads.get_default_class1_presentation_models_dir = \
             lambda **kwargs: str(tmp_path / "custom")
+    root = Path(downloads.get_default_class1_presentation_models_dir())
+    write_mhcflurry_models(root)
+    assert artifact_status("mhcflurry-affinity").status == "missing"
+    assert main(["predictors", "mhcflurry-affinity", "--strict", "--json"]) == 0
+    report, = json.loads(capsys.readouterr().out)
+    assert report["name"] == "mhcflurry-affinity"
+    assert report["path"] == str(root) and "presentation" in report["detail"]
+    assert not state["loads"]
     presentation = MHCflurry(alleles=["HLA-A*02:01"])
     affinity = MHCflurry_Affinity(alleles=["HLA-A*02:01"])
+    assert report["weights_sha256"]
+    for key, value in affinity.model_identity.identity_fields().items():
+        assert report[key] == value
     assert affinity.predictor is presentation.predictor.affinity_predictor
     expected = None if custom else "2.2.1+release-2.2.0"
     assert affinity.predictor_version == presentation.predictor_version == expected
     assert len(state["loads"]) == 1
     assert affinity.predict_dataframe(["SIINFEKLA"]).value.tolist() == [12.5]
+    monkeypatch.setattr("mhctools.artifacts.shutil.which", lambda name: None)
+    with pytest.raises(RuntimeError, match="mhcflurry-downloads"):
+        fetch("mhcflurry-affinity", version="2.2.0")
+
+
+@pytest.mark.parametrize("name", ["mhcflurry", "mhcflurry-affinity"])
+@pytest.mark.parametrize("damage", [
+    "empty", "manifest", "partial", "truncated", "override", "config", "checkpoint"])
+def test_incomplete_models_fail_inventory_and_strict_checks(
+        installed_models, tmp_path, monkeypatch, capsys, name, damage):
+    _, downloads, state = installed_models
+    presentation = name == "mhcflurry"
+    resolver = ("get_default_class1_presentation_models_dir" if presentation
+                else "get_default_class1_models_dir")
+    if not presentation:
+        write_mhcflurry_models(Path(downloads.get_default_class1_presentation_models_dir()))
+    root = Path(getattr(downloads, resolver)())
+    if damage == "override":
+        root = tmp_path / "custom"
+        variable = ("MHCFLURRY_DEFAULT_CLASS1_PRESENTATION_MODELS_DIR" if presentation
+                    else "MHCFLURRY_DEFAULT_CLASS1_MODELS")
+        monkeypatch.setenv(variable, str(root))
+
+        def override(test_exists=True):
+            if test_exists:
+                raise OSError("Missing override")
+            return str(root)
+
+        setattr(downloads, resolver, override)
+        with pytest.raises(RuntimeError, match=variable):
+            fetch(name)
+    elif damage == "empty":
+        root.mkdir(parents=True)
+    else:
+        weights = write_mhcflurry_models(root, presentation=presentation)
+        if damage == "manifest":
+            (weights.parent / "manifest.csv").unlink()
+        elif damage == "config":
+            (weights.parent / "manifest.csv").write_text("model_name,allele\ntest,pan-class1\n")
+        elif damage == "checkpoint":
+            (weights.parent / "manifest.csv").write_text(
+                "model_name,allele,config_json,checkpoint_best_weights\n"
+                "test,pan-class1,{},checkpoints/best/weights_test.npz\n")
+        elif damage == "partial":
+            with (weights.parent / "manifest.csv").open("a") as handle:
+                handle.write("second,pan-class1,{}\n")
+        else:
+            if presentation:
+                weights = root / "processing_predictor_without_flanks" / "weights_test.npz"
+            weights.write_bytes(b"")
+    inventory = artifact_status(name)
+    assert inventory.status == "missing" and not inventory.weights_sha256
+    assert not integration_status(name, check="located").located
+    assert main(["predictors", name, "--strict", "--json"]) == 1
+    report, = json.loads(capsys.readouterr().out)
+    assert not report["runnable"] and str(root) in report["detail"]
+    assert not state["loads"]

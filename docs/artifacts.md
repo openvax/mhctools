@@ -51,12 +51,20 @@ fields above for installed versions and [prediction rows](results.md).
 
 - [Pepsickle](predictors/processing.md#pepsickle) ships weights with the package.
   Inventory describes the default epitope model. With `PEPSICKLE_PYTHON` set,
-  `ls` reports the launcher as configured. Run `predictors` to read the
-  package version and weights hash from that interpreter. For another family,
+  `ls` reports the launcher as configured without starting it.
+  `predictors` and `fetch pepsickle` check the selected interpreters and
+  report the epitope worker's package version and weights hash. Fetching
+  Pepsickle leaves the host environment unchanged. For another family,
   use `pepsickle_runtime_status(model_type=...)`.
 - MHCflurry has independent package and model releases. For example, software
   2.5.45 can run release 2.3.0. The affinity and presentation bundles can
-  have different hashes within the same release.
+  have different hashes within the same release. Inventory checks the
+  manifests and required weight files before reporting a bundle as ready.
+  If the default standalone bundle is absent, `predictors mhcflurry-affinity`
+  can report the presentation bundle's affinity model, path and identity.
+  An incomplete bundle or broken explicit override fails the check.
+  `ls mhcflurry-affinity` and `fetch mhcflurry-affinity` still refer to
+  the affinity download.
 - NetMHCpan requires a licensed installation. Set `NETMHCPAN_EXECUTABLE` to
   select a specific executable. Otherwise MHCTools looks for `netMHCpan`,
   then supported versioned launchers such as `netMHCpan-4.2`, newest first.
@@ -111,8 +119,17 @@ and its manager. `ls NAME --versions` and `mhctools.dtu_installations(name)`
 list all managed releases, including any hidden by a manual launcher.
 To update, install a newer archive. The newest managed version takes
 precedence over older ones. A version-specific wrapper selects a matching
-major and minor release. Reinstalling identical archives is safe. Different
-bytes for the same release require explicit removal first.
+major and minor release. A damaged release appears as `invalid` with a
+diagnostic. If the selected release is invalid, discovery fails without
+silently switching to an older release.
+
+For installations made with MHCTools 4.33.1 or later, inventory checks file
+names, sizes, executable permissions and required links against the installation
+record. Older installations get a layout check. Reinstalling the same archive
+also compares the installed files byte for byte using SHA-256. If files have
+changed, inspect the directory and explicitly remove that version before
+reinstalling. Removal requires an intact receipt, data directory and verified
+executables.
 
 Stop processes using that version before removal. For example, to roll
 back from 4.2c to a previously installed release, run
