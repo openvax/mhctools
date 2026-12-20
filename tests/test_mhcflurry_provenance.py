@@ -299,4 +299,9 @@ def test_incomplete_models_fail_inventory_and_strict_checks(
     assert main(["predictors", name, "--strict", "--json"]) == 1
     report, = json.loads(capsys.readouterr().out)
     assert not report["runnable"] and str(root) in report["detail"]
+    if damage == "override":
+        assert f"unset {variable}" in report["detail"]
+        assert "mhctools fetch" not in report["detail"]
+    else:
+        assert f"mhctools fetch {name}" in report["detail"]
     assert not state["loads"]

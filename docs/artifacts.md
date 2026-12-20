@@ -16,6 +16,8 @@ into a second cache.
 `mhctools ls` lists packaged and optional artifacts, where they live, and who
 manages them. Status and manager fields go in a compact table, with installed
 paths and missing-artifact notes below it.
+The `detail` field in JSON and Python contains the same diagnostic and
+recommended next step. Discovery never runs recovery commands.
 
 ```sh
 mhctools ls                               # every artifact
@@ -129,7 +131,16 @@ record. Older installations get a layout check. Reinstalling the same archive
 also compares the installed files byte for byte using SHA-256. If files have
 changed, inspect the directory and explicitly remove that version before
 reinstalling. Removal requires an intact receipt, data directory and verified
-executables.
+executables. Starting with 4.33.2, new installation records include relative
+file names, sizes and executable permissions so diagnostics can identify the
+first mismatch. For older records, rerun `mhctools install` with the original
+archive and the same `--data-dir` for a file comparison.
+
+If the receipt or launcher fails verification, restore the original from a
+trusted backup or install into a separate directory. For verified releases,
+the suggested replacement commands retain the version and data directory.
+Replace `ARCHIVE` and, for split distributions, `DATA_ARCHIVE` with the
+paths to your licensed files.
 
 Stop processes using that version before removal. For example, to roll
 back from 4.2c to a previously installed release, run
@@ -171,8 +182,14 @@ mhctools fetch tlimmuno2 --accept-license
 
 ## Check what can run
 
-`mhctools predictors` reports launchability, which is not the same as
-reproduced inference:
+`mhctools predictors` checks whether a backend can start. For Python
+dependency failures, look for the selected interpreter and the last line of
+its import error in `detail`. Check that environment before changing packages
+in the one running MHCTools. A timeout is reported separately.
+
+Some backends have no reference test. For those backends, a successful
+launch still fails `--check reproduced --strict`. Use `--check runnable` if
+launching the backend is sufficient for your check.
 
 ```sh
 mhctools predictors
@@ -195,9 +212,11 @@ each one. Naming a different destination or revision with `--data-dir` or
 an install found elsewhere; `--version` still errors if it disagrees with what
 a foreign manager already has.
 
-An artifact that is missing and cannot be fetched fails with one shape of
-message: what to install, then the environment variable or `PATH` entry the
-wrapper actually reads.
+If an explicit override points to a missing file, correct or unset that
+variable first. For example, a broken `NETMHCPAN_EXECUTABLE` takes precedence
+over a valid managed copy. For MHCflurry, a missing default bundle can be
+fetched with `mhctools fetch mhcflurry`. A broken model directory override
+must be fixed separately.
 
 With `--json`, only JSON goes to stdout. Downloader and git progress go to
 stderr, so `mhctools fetch <name> --json | jq` is always safe.

@@ -123,8 +123,8 @@ def NetMHCpan(
     if program_name == "netMHCpan":
         resolved = resolve_netmhcpan()
         if not resolved:
-            raise FileNotFoundError("NetMHCpan not found. Check NETMHCPAN_EXECUTABLE, "
-                                    "PATH and NETMHC_BUNDLE_HOME/bin.")
+            from .artifacts import artifact_status
+            raise FileNotFoundError(artifact_status("netmhcpan").detail)
         if resolved != shutil.which("netMHCpan"):
             program_name = resolved
     else:

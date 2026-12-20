@@ -66,6 +66,7 @@ def test_unregistered_probe_remains_unknown(monkeypatch):
     assert status.runnable is None
     assert status.capability == "located"
     assert "not been established" in status.detail
+    assert "--check located" in status.detail
 
 
 def test_executable_probe_rejects_false_zero_nested_launcher(monkeypatch):
@@ -88,6 +89,8 @@ def test_executable_probe_rejects_false_zero_nested_launcher(monkeypatch):
     assert status.runnable is False
     assert status.capability == "located"
     assert "no binaries found" in status.detail
+    assert "/tools/netmhcpan -h" in status.detail
+    assert "CPU" in status.detail
 
 
 def test_netmhcpan_versioned_path_and_bundle_discovery(tmp_path, monkeypatch, capsys):
@@ -119,6 +122,9 @@ def test_netmhcpan_versioned_path_and_bundle_discovery(tmp_path, monkeypatch, ca
     assert row["software_version"] == "4.2c"
     assert not row["weights_version"] and not row["weights_sha256"]
     assert marker.read_text().splitlines() == ["-h", "--version"]
+    assert main(["predictors", "netmhcpan", "--strict", "--check", "reproduced"]) == 1
+    output = capsys.readouterr().out
+    assert "No reference reproduction check" in output and "--check runnable" in output
 
     monkeypatch.setenv("PATH", "")
     monkeypatch.setenv("NETMHC_BUNDLE_HOME", str(tmp_path))
@@ -129,7 +135,13 @@ def test_netmhcpan_versioned_path_and_bundle_discovery(tmp_path, monkeypatch, ca
     assert predictor.program_name == str(launcher)
     assert predictor.predictor_version == "4.2c"
     monkeypatch.setenv("NETMHCPAN_EXECUTABLE", str(tmp_path / "missing"))
-    assert not integration_status("netmhcpan").located
+    invalid = integration_status("netmhcpan")
+    assert not invalid.located
+    assert str(tmp_path / "missing") in invalid.detail
+    assert "unset NETMHCPAN_EXECUTABLE" in invalid.detail
+    with pytest.raises(RuntimeError) as exc:
+        fetch("netmhcpan")
+    assert str(exc.value) == invalid.detail
     with pytest.raises(FileNotFoundError, match="NETMHCPAN_EXECUTABLE"):
         NetMHCpan(alleles=["HLA-A*02:01"])
 
@@ -268,6 +280,8 @@ def test_sidecar_probe_uses_configured_interpreter_and_environment(
     assert status.runnable is (returncode == 0)
     assert status.reproduced is None
     assert str(python) in status.detail
+    if returncode:
+        assert variable in status.detail and f"{python} -m pip check" in status.detail
 
 
 @pytest.mark.parametrize("name", ["deeptap", "tlimmuno2", "mixtcrpred"])
@@ -322,7 +336,22 @@ def test_runtime_timeout_is_reported(monkeypatch):
     status = integration_status("deeptap", timeout=0.5)
     assert status.runnable is False
     assert "timed out" in status.detail
+    assert "0.5 seconds" in status.detail and "--timeout" in status.detail
+    assert "exited with code" not in status.detail
     assert status.reproduced is None
+
+
+def test_dependency_failure_names_the_missing_import_and_interpreter(tmp_path, monkeypatch):
+    python = tmp_path / "python with spaces"
+    python.symlink_to(sys.executable)
+    monkeypatch.setenv("DEEPTAP_PYTHON", str(python))
+    monkeypatch.setattr("mhctools.deeptap.DEEPTAP_SIDECAR_MODULES", ("missing_mhctools_test_dependency",))
+    status = integration_status(_artifact("deeptap"))
+    assert status.located and status.runnable is False
+    assert "ModuleNotFoundError" in status.detail
+    assert "missing_mhctools_test_dependency" in status.detail
+    assert f"'{python}' -m pip check" in status.detail
+    assert "Traceback" not in status.detail and "timed out" not in status.detail
 
 
 @pytest.mark.parametrize("broken", [False, True])
@@ -356,6 +385,8 @@ def test_pepsickle_probes_the_interpreters_prediction_selects(tmp_path, monkeypa
     assert status.runnable is (not broken)
     assert status.reproduced is None
     assert str(gb) in status.detail
+    if broken:
+        assert status.detail.startswith("PEPSICKLE_GB_PYTHON")
     assert status.software_version == "external-1"
     assert status.weights_sha256 == "a" * 64
     calls.clear()
@@ -368,7 +399,7 @@ def test_pepsickle_probes_the_interpreters_prediction_selects(tmp_path, monkeypa
         assert available.status == "ready" and available.version == "external-1"
         assert available.path == str(normal) and not available.fetchable
         assert available.identity_fields() == status.identity_fields()
-        with pytest.raises(ValueError, match="external-1"):
+        with pytest.raises(ValueError, match="external-1.*PEPSICKLE_PYTHON"):
             fetch("pepsickle", version="different")
 
 

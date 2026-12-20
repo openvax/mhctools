@@ -18,6 +18,7 @@ from importlib import import_module
 import json
 import math
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -25,7 +26,7 @@ from typing import Optional
 
 from .artifacts import ArtifactStatus, artifact_status, list_artifacts
 from .optional_backend import ModelIdentity, probe_executable
-from .process_helpers import resolve_sidecar_python
+from .process_helpers import python_import_error, resolve_sidecar_python
 
 
 from .capabilities import CAPABILITY_LEVELS as CAPABILITY_LEVELS
@@ -80,9 +81,9 @@ _EXECUTABLE_ARGS = {
 
 # Import predictor modules only when their runtime is actually requested.
 _SIDECAR_PROBES = {
-    "deeptap": ("deeptap_runtime_available", "DEEPTAP_PYTHON"),
-    "tlimmuno2": ("tlimmuno2_runtime_available", "TLIMMUNO2_PYTHON"),
-    "mixtcrpred": ("mixtcrpred_runtime_available", "MIXTCRPRED_PYTHON"),
+    "deeptap": ("deeptap_runtime_error", "DEEPTAP_PYTHON"),
+    "tlimmuno2": ("tlimmuno2_runtime_error", "TLIMMUNO2_PYTHON"),
+    "mixtcrpred": ("mixtcrpred_runtime_error", "MIXTCRPRED_PYTHON"),
 }
 
 # Files can be located for these integrations, but no bounded runtime probe
@@ -123,47 +124,35 @@ def _probe_command(path, args, timeout):
         timeout=timeout,
         failure_patterns=_LAUNCH_FAILURE_PATTERNS,
     )
-    return _ProbeResult(
-        runnable=result.runnable,
-        reproduced=None,
-        detail=result.reason,
-    )
+    detail = result.reason
+    if not result.runnable:
+        detail += f". Run `{shlex.join([path, *args])}` directly to inspect the launcher output."
+        if any(pattern.lower() in result.reason.lower() for pattern in _LAUNCH_FAILURE_PATTERNS):
+            detail += " Check that the distribution includes binaries for this operating system and CPU."
+    return _ProbeResult(result.runnable, None, detail)
 
 
-def _probe_python_import(module_name, timeout, python_executable=None):
-    python_executable = python_executable or sys.executable
+def _probe_python(name, timeout):
+    variable = ""
     try:
-        completed = subprocess.run(
-            [python_executable, "-c", "import %s" % module_name],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        return _ProbeResult(False, None, "import probe failed: %s" % error)
-    if completed.returncode:
-        diagnostic = (completed.stderr or completed.stdout).strip()[-500:]
-        return _ProbeResult(
-            False, None, "import probe exited with code %d: %s" % (
-                completed.returncode, diagnostic or "no diagnostic output"))
-    return _ProbeResult(True, None, "package import probe succeeded in %s" % python_executable)
-
-
-def _probe_sidecar(name, timeout):
-    function_name, variable = _SIDECAR_PROBES[name]
-    try:
-        python = resolve_sidecar_python(environment_variable=variable)
-        probe = getattr(import_module("." + name, __package__), function_name)
-        runnable = probe(python, timeout=timeout)
+        if name in _SIDECAR_PROBES:
+            function_name, variable = _SIDECAR_PROBES[name]
+            python = resolve_sidecar_python(environment_variable=variable)
+            probe = getattr(import_module("." + name, __package__), function_name)
+            failure = probe(python, timeout=timeout)
+        else:
+            python = sys.executable
+            failure = python_import_error(python, ["mhcflurry"], timeout=timeout)
     except (ImportError, OSError, RuntimeError, ValueError) as error:
-        return _ProbeResult(False, None, "%s runtime check failed: %s" % (name, error))
-    detail = (
-        "%s dependency compatibility check succeeded in %s; inference not tested"
-        % (name, python) if runnable else
-        "%s dependency compatibility check failed or timed out after %ss in %s; "
-        "check the interpreter's dependencies and %s"
-        % (name, timeout, python, variable))
-    return _ProbeResult(runnable, None, detail)
+        hint = f" Set {variable} to a compatible Python executable." if variable else ""
+        return _ProbeResult(False, None, f"{name} runtime check failed: {error}.{hint}")
+    if failure is None:
+        return _ProbeResult(True, None, f"{name} dependencies loaded in {python}. Inference was not tested.")
+    detail = f"{name} dependency check failed in {python}. {failure.rstrip('.')}."
+    if variable:
+        detail += f" Verify {variable} selects the intended interpreter."
+    detail += f" Check dependencies with `{shlex.join([python, '-m', 'pip', 'check'])}`."
+    return _ProbeResult(False, None, detail)
 
 
 def _probe_pepsickle(timeout):
@@ -181,11 +170,14 @@ def _probe_pepsickle(timeout):
     for python, family in runtimes.items():
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return _ProbeResult(False, None, "Pepsickle runtime checks timed out")
+            return _ProbeResult(False, None, f"Pepsickle checks timed out before checking {python}. "
+                                "Retry with a longer --timeout.", identity)
         try:
             assets = _pepsickle_identity(False, family, python, remaining, operation="inventory")
         except RuntimeError as error:
-            return _ProbeResult(False, None, "%s: %s" % (python, error), identity)
+            variable = "PEPSICKLE_GB_PYTHON" if family == "in-vitro" else "PEPSICKLE_PYTHON"
+            source = variable if os.getenv(variable) else "current Python"
+            return _ProbeResult(False, None, f"{source} ({python}): {error}", identity)
         if family == "epitope":
             identity = ModelIdentity(
                 software_version=assets["package_version"],
@@ -289,8 +281,8 @@ def _probe_deepimmuno(path):
 
 
 def _run_probe(status, timeout):
-    if status.name in _SIDECAR_PROBES:
-        return _probe_sidecar(status.name, timeout)
+    if status.name in _SIDECAR_PROBES or status.name in ("mhcflurry", "mhcflurry-affinity"):
+        return _probe_python(status.name, timeout)
     if status.name == "deepimmuno":
         return _probe_deepimmuno(status.path)
     if status.name == "weirdo":
@@ -314,8 +306,6 @@ def _run_probe(status, timeout):
                 return _ProbeResult(True, None, result.detail, ModelIdentity(
                     software_version=version, model_name=status.name))
         return result
-    if status.name in ("mhcflurry", "mhcflurry-affinity"):
-        return _probe_python_import("mhcflurry", timeout)
     if status.name == "pepsickle":
         return _probe_pepsickle(timeout)
     return None
@@ -357,6 +347,9 @@ def integration_status(name, check="runnable", data_dir=None, timeout=10):
                 if presentation.status == "ready":
                     status = replace(presentation, name=status.name)
                     fallback = "Using the affinity model from the MHCflurry presentation bundle. "
+                else:
+                    status = replace(status, detail=f"{status.detail} The presentation fallback "
+                                     f"is also unavailable. {presentation.detail}")
     identity = status
     located = status.status == "ready"
     runnable = None
@@ -375,6 +368,7 @@ def integration_status(name, check="runnable", data_dir=None, timeout=10):
                 "but execution has not been established")
             if status.name in _NO_RUNTIME_PROBE:
                 detail += ". " + _NO_RUNTIME_PROBE[status.name]
+            detail += ". Use --check located to verify file discovery only."
         else:
             runnable = result.runnable
             if result.identity is not None:
@@ -383,6 +377,9 @@ def integration_status(name, check="runnable", data_dir=None, timeout=10):
             detail = result.detail
             if check == "reproduced" or result.reproduced is not None:
                 reproduced = result.reproduced
+            if check == "reproduced" and runnable and reproduced is None:
+                detail = (f"{detail.rstrip('.')}. No reference reproduction check is available for "
+                          f"{status.name}. Use --check runnable to verify launch or import only.")
     return IntegrationStatus(
         name=status.name,
         located=located,

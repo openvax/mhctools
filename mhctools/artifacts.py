@@ -30,6 +30,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -411,6 +412,12 @@ def _mhcflurry_downloads():
     return downloads
 
 
+MHCFLURRY_OVERRIDES = {
+    "mhcflurry": "MHCFLURRY_DEFAULT_CLASS1_PRESENTATION_MODELS_DIR",
+    "mhcflurry-affinity": "MHCFLURRY_DEFAULT_CLASS1_MODELS",
+}
+
+
 def _mhcflurry_status(name, download_name, relative_path):
     downloads = _mhcflurry_downloads()
     root = downloads.get_path(download_name, test_exists=False)
@@ -427,7 +434,9 @@ def _mhcflurry_status(name, download_name, relative_path):
         except RuntimeError:
             version = "custom"
         path = selected
-    return mhcflurry_artifact_status(name, path, str(version))
+    variable = MHCFLURRY_OVERRIDES[name]
+    return mhcflurry_artifact_status(
+        name, path, str(version), override=variable if os.getenv(variable) else None)
 
 
 def validate_mhcflurry_models(name, path):
@@ -477,7 +486,7 @@ def validate_mhcflurry_models(name, path):
                 raise ValueError(f"Missing or empty MHCflurry file: {file}")
 
 
-def mhcflurry_artifact_status(name, path, version):
+def mhcflurry_artifact_status(name, path, version, *, override=None, requested_version=None):
     """Describe a selected or freshly downloaded model directory."""
     import mhcflurry
     from .mhcflurry import mhcflurry_weights_sha256
@@ -487,7 +496,20 @@ def mhcflurry_artifact_status(name, path, version):
         detail = "Managed by MHCflurry"
     except (OSError, ValueError) as error:
         digest = ""
-        detail = f"Incomplete MHCflurry models at {path}: {error}"
+        if isinstance(error, FileNotFoundError):
+            problem = f"Missing {error.filename}" if os.path.isdir(path) else "Directory not found"
+        else:
+            problem = str(error)
+        detail = f"Incomplete MHCflurry models at {path}. {problem}."
+        if override:
+            detail += f" Correct or unset {override} before fetching the default models."
+        else:
+            command = ["mhctools", "fetch", name]
+            if requested_version is not None:
+                command += ["--version", str(requested_version)]
+            if os.path.lexists(path):
+                detail += " Restore the required files or back up and move the incomplete download aside."
+            detail += f" Run `{shlex.join(command)}`."
     ready = bool(digest)
     return ArtifactStatus(
         name=name,
@@ -560,7 +582,7 @@ def _pepsickle_status():
             version="",
             path="",
             fetchable=False,
-            detail=PEPSICKLE_SETUP,
+            detail=f"Pepsickle is unavailable in {sys.executable}. " + PEPSICKLE_SETUP,
         )
 
     package_dir = Path(spec.origin).resolve().parent
@@ -583,7 +605,7 @@ def _pepsickle_status():
         detail=(
             "Default epitope weights are installed with the pepsickle package"
             if ready else
-            "The pepsickle package is missing epitope weights. " + PEPSICKLE_SETUP
+            f"Missing Pepsickle weights at {weights}. " + PEPSICKLE_SETUP
         ),
     )
 
@@ -685,6 +707,18 @@ def managed_snapshot_is_valid(name, path):
     )
 
 
+def snapshot_fetch_instructions(name, data_dir):
+    """Describe how to request a managed snapshot after resolving any override."""
+    snapshot = _SNAPSHOTS[name]
+    command = ["mhctools", "fetch", name]
+    if snapshot.acceptance_required:
+        command.append("--accept-license")
+    if data_dir is not None:
+        command.extend(["--data-dir", str(data_path(data_dir))])
+    action = "If authorized, run" if snapshot.acceptance_required else "Run"
+    return f"{action} `{shlex.join(command)}` for a managed copy."
+
+
 def _snapshot_status(name, data_dir=None, explicit=None):
     snapshot = _SNAPSHOTS[name]
     overrides = [("explicit path", explicit)]
@@ -700,13 +734,16 @@ def _snapshot_status(name, data_dir=None, explicit=None):
             missing = [] if path.is_file() else ["PWM file"]
         else:
             missing = _missing_snapshot_paths(path, snapshot)
+        detail = f"Using {name} from {source}"
+        if missing:
+            detail = (f"{name} from {source} at {path} is incomplete. The following files are missing "
+                      f"({', '.join(missing)}). "
+                      f"Restore those files or remove the override first. "
+                      f"{snapshot_fetch_instructions(name, data_dir)}")
         return ArtifactStatus(
             name=name, status="missing" if missing else "ready",
             manager="user", version="unknown", path=str(path), fetchable=True,
-            detail=("%s from %s at %s is incomplete; missing: %s. "
-                    "Fix or unset the override before selecting another installation."
-                    % (name, source, path, ", ".join(missing))
-                    if missing else "Using %s from %s" % (name, source)),
+            detail=detail,
         )
 
     # Resolve HOME at lookup time, not while importing the snapshot registry.
@@ -721,14 +758,17 @@ def _snapshot_status(name, data_dir=None, explicit=None):
     path = managed_path(name, data_dir=data_dir)
     ready = managed_snapshot_is_valid(name, path)
     detail = "Pinned upstream snapshot managed by mhctools"
-    if path.exists() and not ready:
-        detail = "Managed destination is incomplete or has invalid provenance"
+    if not ready:
+        detail = snapshot_problem(path, snapshot) if path.exists() else f"No managed snapshot at {path}."
+        if snapshot.environment_variable:
+            detail += f" Set {snapshot.environment_variable} to a complete installation."
+        detail += " " + snapshot_fetch_instructions(name, data_dir)
     if snapshot.unlicensed:
-        detail += ("; upstream publishes no license, so the initial fetch "
+        detail += (" The upstream project publishes no license, so the initial fetch "
                    "requires explicit --accept-license (%s)"
                    % snapshot.license_url)
     elif snapshot.acceptance_required:
-        detail += "; initial fetch requires explicit acceptance of %s (%s)" % (
+        detail += " The initial fetch requires explicit acceptance of %s (%s)" % (
             snapshot.license_name, snapshot.license_url)
     if name == "mixtcrpred" and ready:
         try:
@@ -783,13 +823,7 @@ def resolve_artifact_path(name, explicit=None, data_dir=None):
         raise ValueError("%s is not a snapshot-backed artifact" % name)
     status = _snapshot_status(canonical, data_dir=data_dir, explicit=explicit)
     if status.status != "ready":
-        snapshot = _SNAPSHOTS[canonical]
-        command = "mhctools fetch %s" % canonical
-        if snapshot.acceptance_required:
-            command += " --accept-license"
-        raise FileNotFoundError(
-            "%s. Set %s to a complete installation or run `%s`." % (
-                status.detail.rstrip("."), snapshot.environment_variable, command))
+        raise FileNotFoundError(status.detail)
     path = Path(status.path)
     return path / "PWM.xlsx" if canonical == "eramer" and path.is_dir() else path
 
@@ -857,11 +891,18 @@ def artifact_status(name, data_dir=None):
         if manual.status == "ready":
             return manual
         from .dtu import PROGRAMS, iter_dtu_installations
-        if canonical in PROGRAMS and not (
-                (canonical == "netmhcpan" and os.getenv("NETMHCPAN_EXECUTABLE")) or
-                (canonical == "netchop" and os.getenv("NETCHOP_HOME"))):
-            return next(iter_dtu_installations(canonical, data_dir), manual)
-        return manual
+        variable = {"netmhcpan": "NETMHCPAN_EXECUTABLE", "netchop": "NETCHOP_HOME"}.get(canonical)
+        if variable and os.getenv(variable):
+            expected = ("an executable netMHCpan launcher" if canonical == "netmhcpan"
+                        else "a directory containing bin/netChop")
+            return replace(manual, detail=(
+                f"{variable}={os.environ[variable]!r} does not resolve to {expected}. "
+                f"Correct or unset {variable} to allow managed discovery."))
+        if canonical in PROGRAMS:
+            installed = next(iter_dtu_installations(canonical, data_dir), None)
+            if installed is not None:
+                return installed
+        return replace(manual, detail=_unfetchable_message(canonical, manual, data_dir=data_dir))
     try:
         status_function = _STATUS_FUNCTIONS[canonical]
     except KeyError:
@@ -929,16 +970,11 @@ def _fetch_mhcflurry(name, download_name, relative_path, version=None):
                 download_name, _process_failure_detail(error))) from error
     root = path_result.stdout.strip()
     path = os.path.abspath(os.path.join(root, relative_path))
-    if not os.path.exists(path):
-        raise RuntimeError(
-            "MHCflurry reported a completed download, but the expected path "
-            "does not exist: %s" % path)
-
     resolved_version = str(version) if version is not None else ""
     if not resolved_version:
         resolved_version = str(
             _mhcflurry_downloads().get_current_release() or "custom")
-    status = mhcflurry_artifact_status(name, path, resolved_version)
+    status = mhcflurry_artifact_status(name, path, resolved_version, requested_version=version)
     if status.status != "ready":
         raise RuntimeError(status.detail)
     return status
@@ -1029,6 +1065,14 @@ def _run_git(arguments, *, max_retries=0):
             time.sleep(delay)
 
 
+def snapshot_problem(path, snapshot):
+    """Explain why a managed checkout cannot be used or overwritten."""
+    missing = _missing_snapshot_paths(path, snapshot)
+    problem = ("missing " + ", ".join(missing) if missing else
+               "invalid provenance in .mhctools-artifact.json")
+    return f"Managed snapshot at {path} is incomplete ({problem}). Inspect and move it aside before refetching."
+
+
 def _fetch_snapshot(name, version=None, data_dir=None, accept_license=False):
     snapshot = _SNAPSHOTS[name]
     revision = _resolve_revision(name, snapshot, version)
@@ -1045,9 +1089,7 @@ def _fetch_snapshot(name, version=None, data_dir=None, accept_license=False):
                 fetchable=True,
                 detail="Pinned upstream snapshot managed by mhctools",
             )
-        raise RuntimeError(
-            "Artifact directory exists but is incomplete: %s. Move it aside "
-            "and fetch again." % target)
+        raise RuntimeError(snapshot_problem(target, snapshot))
 
     if snapshot.acceptance_required and not accept_license:
         if snapshot.unlicensed:
@@ -1156,7 +1198,7 @@ def _fetch_snapshot(name, version=None, data_dir=None, accept_license=False):
     )
 
 
-def _unfetchable_message(name, status):
+def _unfetchable_message(name, status, data_dir=None):
     """Explain a missing artifact mhctools cannot install, and what to do.
 
     Manual entries previously surfaced their inventory ``detail`` verbatim,
@@ -1175,7 +1217,10 @@ def _unfetchable_message(name, status):
         name, status.detail.rstrip("."))
     from .dtu import PROGRAMS
     if name in PROGRAMS:
-        message += " For a local licensed archive, run mhctools install %s ARCHIVE." % name
+        command = ["mhctools", "install", name, "ARCHIVE"]
+        if data_dir is not None:
+            command.extend(["--data-dir", str(data_path(data_dir))])
+        message += f" For a local licensed archive, run `{shlex.join(command)}`."
     if hints:
         # A separate sentence: several details already contain their own
         # clauses, and appending to them produced garbled instructions.
@@ -1222,10 +1267,8 @@ def fetch(
             current = artifact_status(canonical)
             if current.status == "ready":
                 return current
-            override = ("MHCFLURRY_DEFAULT_CLASS1_PRESENTATION_MODELS_DIR"
-                        if canonical == "mhcflurry" else "MHCFLURRY_DEFAULT_CLASS1_MODELS")
-            if os.environ.get(override):
-                raise RuntimeError(f"{current.detail}. Correct or unset {override} before fetching.")
+            if os.getenv(MHCFLURRY_OVERRIDES[canonical]):
+                raise RuntimeError(current.detail)
         download_name, relative_path = {
             "mhcflurry": ("models_class1_presentation", "models"),
             "mhcflurry-affinity": ("models_class1_pan", "models.combined"),
@@ -1262,7 +1305,8 @@ def fetch(
         return status
 
     status = artifact_status(canonical, data_dir=data_dir)
-    if status.status == "invalid":
+    if status.status == "invalid" or (
+            status.status == "missing" and (canonical in _MANUAL_EXECUTABLES or canonical == "pepsickle")):
         raise RuntimeError(status.detail)
     if canonical == "pepsickle" and status.status == "configured":
         from .integrations import integration_status
@@ -1274,10 +1318,14 @@ def fetch(
                          detail=probe.detail, **probe.identity_fields())
     if status.status == "ready":
         if version is not None and version != status.version:
+            suggestion = ""
+            if canonical == "pepsickle":
+                suggestion = (f". Selected {status.path}. Set PEPSICKLE_PYTHON to an interpreter "
+                              "with the requested package version and rerun `mhctools predictors pepsickle`.")
             raise ValueError(
                 "%s is managed by %s at version %s; mhctools cannot fetch "
-                "version %s" % (
-                    canonical, status.manager, status.version, version))
+                "version %s%s" % (
+                    canonical, status.manager, status.version, version, suggestion))
         # Already available is a success for every tier. Whether mhctools
         # could have installed it is reported by ``manager``/``fetchable``,
         # not by failing a request whose goal is already met.

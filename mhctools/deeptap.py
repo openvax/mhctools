@@ -49,7 +49,7 @@ from .artifacts import resolve_artifact_path
 from .cleanup_context import CleanupFiles
 from .pred import Kind, PeptideResult, Prediction
 from .unsupported_residue import UnsupportedResidueError
-from .process_helpers import python_imports_available, resolve_sidecar_python, run_command
+from .process_helpers import python_import_error, resolve_sidecar_python, run_command
 from .wrapper_base import AlleleFreePredictor
 
 # DeepTAP one-hot encodes the 20 standard amino acids plus "X" (unknown /
@@ -73,7 +73,12 @@ def deeptap_runtime_available(deeptap_python=None, timeout=120):
     one is running mhctools, and DeepTAP pins an old ``pytorch-lightning`` that
     it need not have at all.
     """
-    return python_imports_available(
+    return deeptap_runtime_error(deeptap_python, timeout) is None
+
+
+def deeptap_runtime_error(deeptap_python=None, timeout=120):
+    """Explain a failed DeepTAP dependency check, or return None on success."""
+    return python_import_error(
         resolve_sidecar_python(deeptap_python, "DEEPTAP_PYTHON"), DEEPTAP_SIDECAR_MODULES,
         timeout=timeout)
 
