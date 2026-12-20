@@ -82,8 +82,15 @@ every step.
 
 `Panel.predict_proteins()` and `Panel.predict_proteins_dataframe()` forward
 predictor options only to steps that accept them, including inside nested
-panels. For peptide-only steps, supply per-peptide values such as
-`isoelectric_points` once per distinct peptide in first-seen order.
+panels. Supply `isoelectric_points`, `reference_peptides` and `abundances`
+once per distinct peptide in first-seen order. Empty batches still validate
+these inputs and the configured predictors' scan lengths.
+
+In a protein scan, `TESLAClassifier` and `NeoantigenFitness` reuse earlier
+steps just as they do in `Panel.predict()`. The binding predictor scores
+standalone references alongside the protein windows. Only the windows appear
+in the output. If a peptide occurs with different flanks, each occurrence
+uses its own upstream predictions.
 
 ## Inputs
 

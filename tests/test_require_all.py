@@ -25,6 +25,7 @@ def test_test_script_reports_skip_reasons_by_default(tmp_path):
            if not key.startswith(("COV_CORE", "COVERAGE", "PYTEST"))}
     env.update(PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", PYTHON=sys.executable,
                MHCTOOLS_TEST_ENV="/dev/null", TEST_SH_MIN="1", TEST_SH_MAX="1",
+               OPENVAX_TEST_LOCK_FILE=str(tmp_path / "fixture.lock"),
                PYTHONPATH=str(tmp_path))
     plugins = ["-p", "pytest_cov"]
     if importlib.util.find_spec("xdist"):
