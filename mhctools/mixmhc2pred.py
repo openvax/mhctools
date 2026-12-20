@@ -37,6 +37,7 @@ from tempfile import NamedTemporaryFile, mkdtemp
 
 import pandas as pd
 
+from .artifacts import resolve_manual_executable
 from .base_predictor import BasePredictor, _check_flank_inputs
 from .allele_normalization import parse_allele
 from mhcgnomes import Pair
@@ -63,27 +64,6 @@ def to_mixmhc2pred_allele(allele):
     return "__".join(
         chain.gene_name + "_" + "_".join(chain.allele_fields)
         + "".join(chain.annotations) for chain in chains)
-
-
-def _default_program_name():
-    """Resolve the MixMHC2pred executable the inventory reports as ready.
-
-    ``mhctools ls mixmhc2pred`` accepts ``MIXMHC2PRED_EXECUTABLE`` or either
-    upstream executable name on ``PATH``, so the wrapper's default resolves
-    the same three sources. Upstream ships the Linux build as
-    ``MixMHC2pred_unix``, which is why a bare ``MixMHC2pred`` default alone
-    could not run an install the inventory called ready.
-    """
-    from os import environ
-    from shutil import which
-
-    candidate = environ.get("MIXMHC2PRED_EXECUTABLE")
-    if candidate:
-        return candidate
-    for name in ("MixMHC2pred", "MixMHC2pred_unix"):
-        if which(name):
-            return name
-    return "MixMHC2pred"
 
 
 class MixMHC2pred(BasePredictor):
@@ -121,7 +101,8 @@ class MixMHC2pred(BasePredictor):
             max_peptide_length=25,
             allow_X_in_peptides=False,
             allow_lowercase_in_peptides=False)
-        self.program_name = program_name or _default_program_name()
+        self.program_name = (
+            program_name or resolve_manual_executable("mixmhc2pred") or "MixMHC2pred")
 
     def predict(self, peptides, n_flanks=None, c_flanks=None):
         """Predict class-II presentation for a list of peptides.

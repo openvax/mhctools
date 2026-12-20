@@ -69,7 +69,7 @@ class _ProbeResult:
 
 _EXECUTABLE_ARGS = {
     "smm": ("method",),
-    "mixmhc2pred": ("-h",),
+    "mixmhc2pred": (),
     "mixmhcpred": ("--help",),
     "netmhc": ("-h",),
     "netmhccons": ("-h",),
@@ -117,12 +117,25 @@ def _capability(located, runnable, reproduced):
     return "missing"
 
 
-def _probe_command(path, args, timeout):
+def mixmhc2pred_usage(returncode, output):
+    """Recognize the upstream parser's no-argument response (exit(-5) on POSIX)."""
+    return (
+        returncode == 251
+        and "ArgumentParser error: too few required arguments passed to " in output
+        and "Usage: " in output
+        and "--input INPUT --output OUTPUT --alleles ALLELES" in output
+        and "--no_context" in output)
+
+
+def _probe_command(status, timeout):
+    path = status.path
+    args = _EXECUTABLE_ARGS[status.name]
     result = probe_executable(
         path,
         args=args,
         timeout=timeout,
         failure_patterns=_LAUNCH_FAILURE_PATTERNS,
+        usage_response=mixmhc2pred_usage if status.name == "mixmhc2pred" else None,
     )
     detail = result.reason
     if not result.runnable:
@@ -293,8 +306,7 @@ def _run_probe(status, timeout):
         return _probe_netchop(status)
     if status.name in _EXECUTABLE_ARGS:
         deadline = time.monotonic() + timeout
-        result = _probe_command(
-            status.path, _EXECUTABLE_ARGS[status.name], timeout)
+        result = _probe_command(status, timeout)
         remaining = deadline - time.monotonic()
         if status.name == "netmhcpan" and result.runnable and remaining > 0:
             from .netmhc_pan import probe_netmhcpan_version

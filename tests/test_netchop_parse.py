@@ -123,7 +123,7 @@ class TestNetChopInit:
         netchop_dir = tmp_path / "netchop-3.1"
         (netchop_dir / "bin").mkdir(parents=True)
         executable = netchop_dir / "bin" / "netChop"
-        executable.touch()
+        executable.touch(mode=0o755)
         with patch("shutil.which", return_value="/bundle/bin/netChop"):
             obj = NetChop(
                 execution="native",
@@ -198,7 +198,7 @@ class TestNetChopCleavageProbs:
     def test_container_is_pinned_offline_and_uses_local_install(self, tmp_path):
         netchop_dir = tmp_path / "netchop-3.1"
         (netchop_dir / "bin").mkdir(parents=True)
-        (netchop_dir / "bin" / "netChop").touch()
+        (netchop_dir / "bin" / "netChop").touch(mode=0o755)
         with patch("shutil.which", return_value="/usr/local/bin/docker"):
             obj = NetChop(
                 execution="container",
@@ -223,7 +223,7 @@ class TestNetChopCleavageProbs:
     def test_missing_container_image_has_preload_hint(self, tmp_path):
         netchop_dir = tmp_path / "netchop-3.1"
         (netchop_dir / "bin").mkdir(parents=True)
-        (netchop_dir / "bin" / "netChop").touch()
+        (netchop_dir / "bin" / "netChop").touch(mode=0o755)
         with patch("shutil.which", return_value="/usr/local/bin/docker"):
             obj = NetChop(execution="container", netchop_dir=netchop_dir)
         with patch("subprocess.run") as mock_run:

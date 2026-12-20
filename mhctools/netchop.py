@@ -36,13 +36,20 @@ NETCHOP_CONTAINER_IMAGE = (
 )
 
 
-def _netchop_installation_candidates(program_name, netchop_dir=None):
-    """Yield explicit and conventional NetChop 3.1 installation roots."""
-    if netchop_dir:
-        yield Path(netchop_dir).expanduser()
-    configured = os.environ.get("NETCHOP_HOME")
+def default_netchop_execution():
+    """Choose the same runtime for discovery and automatic execution."""
+    if platform.system() == "Linux" and platform.machine().lower() in (
+            "i386", "i686", "x86_64", "amd64"):
+        return "native"
+    return "container"
+
+
+def netchop_installation_candidates(program_name, netchop_dir=None):
+    """Yield explicit roots exclusively, or try the shared bundle then PATH."""
+    configured = netchop_dir or os.environ.get("NETCHOP_HOME")
     if configured:
         yield Path(configured).expanduser()
+        return
     bundle_home = os.environ.get("NETMHC_BUNDLE_HOME")
     if bundle_home:
         yield Path(bundle_home).expanduser() / "netchop-3.1"
@@ -51,6 +58,15 @@ def _netchop_installation_candidates(program_name, netchop_dir=None):
         executable = Path(resolved).resolve()
         if executable.parent.name == "bin":
             yield executable.parent.parent
+
+
+def manual_netchop_dir(program_name="netChop", netchop_dir=None):
+    """Locate a manually installed NetChop tree with an executable launcher."""
+    for root in netchop_installation_candidates(program_name, netchop_dir):
+        launcher = root / "bin" / "netChop"
+        if launcher.is_file() and os.access(launcher, os.X_OK):
+            return root.resolve()
+    return None
 
 
 def resolve_netchop_dir(program_name="netChop", netchop_dir=None):
@@ -63,14 +79,20 @@ def resolve_netchop_dir(program_name="netChop", netchop_dir=None):
     return Path(path).parent.parent if path else None
 
 
-def manual_netchop_dir(program_name="netChop", netchop_dir=None):
-    """Locate a manually installed NetChop tree."""
-    for candidate in _netchop_installation_candidates(
-            program_name, netchop_dir=netchop_dir):
-        candidate = candidate.resolve()
-        if (candidate / "bin" / "netChop").is_file():
-            return candidate
-    return None
+def netchop_setup_message(netchop_dir=None):
+    """Explain which directory layout the selected source must provide."""
+    if netchop_dir:
+        return (f"Invalid netchop_dir={str(netchop_dir)!r}. "
+                "Pass a directory containing an executable bin/netChop.")
+    if os.getenv("NETCHOP_HOME"):
+        return (f"NETCHOP_HOME={os.environ['NETCHOP_HOME']!r} must be a directory containing "
+                "an executable bin/netChop. Correct or unset NETCHOP_HOME to allow automatic discovery.")
+    if os.getenv("NETMHC_BUNDLE_HOME"):
+        return (f"NETMHC_BUNDLE_HOME={os.environ['NETMHC_BUNDLE_HOME']!r} must be a directory "
+                "containing an executable netchop-3.1/bin/netChop. Correct the bundle path "
+                "or set NETCHOP_HOME to the directory containing bin/netChop.")
+    return ("Could not find a licensed NetChop installation containing bin/netChop. "
+            "Pass netchop_dir= or set NETCHOP_HOME.")
 
 
 class NetChop(ProteasomePredictor):
@@ -133,27 +155,26 @@ class NetChop(ProteasomePredictor):
         self.model_variant = model_variant
         self.container_image = container_image
         if execution == "auto":
-            native_x86_linux = (
-                platform.system() == "Linux" and
-                platform.machine().lower() in ("i386", "i686", "x86_64", "amd64")
-            )
-            execution = "native" if native_x86_linux else "container"
+            execution = default_netchop_execution()
         self.execution = execution
+        if self.netchop_dir is None and (netchop_dir or (
+                program_name == "netChop" and os.getenv("NETCHOP_HOME"))):
+            raise FileNotFoundError(netchop_setup_message(netchop_dir))
         if self.execution == "native":
             if self.program_name == "netChop" and self.netchop_dir:
                 resolved = str(self.netchop_dir / "bin" / "netChop")
             else:
                 resolved = shutil.which(str(self.program_name))
             if not resolved:
+                if program_name == "netChop" and os.getenv("NETMHC_BUNDLE_HOME"):
+                    raise FileNotFoundError(netchop_setup_message())
                 raise FileNotFoundError(
                     "Could not find '%s' on PATH. Is NetChop installed? "
                     "Pass a full path via program_name=." % self.program_name)
             self.program_name = resolved
         else:
             if not self.netchop_dir:
-                raise FileNotFoundError(
-                    "Could not find a licensed NetChop installation containing "
-                    "bin/netChop. Pass netchop_dir= or set NETCHOP_HOME.")
+                raise FileNotFoundError(netchop_setup_message(netchop_dir))
             if not shutil.which("docker"):
                 raise FileNotFoundError(
                     "Docker is required to run the 32-bit NetChop binaries on "

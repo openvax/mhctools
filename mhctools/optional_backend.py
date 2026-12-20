@@ -94,12 +94,14 @@ class ExecutableCapability:
 
 
 def probe_executable(
-        program, args=("--help",), timeout=10, failure_patterns=()):
+        program, args=("--help",), timeout=10, failure_patterns=(), usage_response=None):
     """Check that an optional executable can launch, with an honest reason.
 
     Some legacy launchers incorrectly exit zero after a nested command fails,
     so callers may supply diagnostic *failure_patterns* that invalidate such
-    output. This is deliberately a launch probe, not proof of inference.
+    output. For programs without a help switch, ``usage_response(code, output)``
+    can recognize a specific nonzero usage response. Failure markers always
+    take precedence. This checks launch only.
     """
     path = shutil.which(str(program))
     if not path:
@@ -124,6 +126,11 @@ def probe_executable(
         if part and part.strip())
     matched = next(
         (pattern for pattern in failure_patterns if pattern in output), None)
+    if (completed.returncode and not matched and usage_response is not None
+            and usage_response(completed.returncode, output)):
+        return ExecutableCapability(
+            program=str(program), path=path, runnable=True, returncode=completed.returncode,
+            reason="Launch succeeded. The argument parser returned the expected usage message.")
     if completed.returncode != 0 or matched:
         detail = output[-500:] if output else "no diagnostic output"
         cause = (

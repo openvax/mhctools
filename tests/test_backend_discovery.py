@@ -3,6 +3,7 @@
 
 """Inventory and constructors must agree on the selected installation."""
 
+import json
 from pathlib import Path
 import shutil
 
@@ -11,6 +12,7 @@ import pytest
 import mhctools
 from mhctools import artifacts
 from mhctools.artifacts import artifact_status, resolve_artifact_path
+from mhctools.cli.script import main
 from tests.snapshot_fixtures import populate_snapshot
 
 
@@ -89,6 +91,8 @@ def test_inventory_covers_every_snapshot_wrapper():
 
 def test_constructors_use_managed_snapshot(installation):
     name, snapshot, target, home = installation
+    report = mhctools.integration_status(name, check="located")
+    assert report.located and Path(report.path) == target
     assert construct(name) == expected_path(name, target)
 
 
@@ -126,7 +130,9 @@ def test_explicit_selection_and_invalid_override_do_not_fall_back(installation, 
     status = artifact_status(name)
     assert status.status == "missing"
     assert status.path == str(explicit)
+    assert not mhctools.integration_status(name, check="located").located
     complete_checkout(explicit, name)
+    assert mhctools.integration_status(name, check="located").located
     if override == "argument":
         monkeypatch.setenv(snapshot.environment_variable, str(home / "absent"))
     assert construct(name, **kwargs) == expected_path(name, explicit)
@@ -169,3 +175,97 @@ def test_fetch_does_not_hide_invalid_override(isolated_snapshots, monkeypatch):
     monkeypatch.setattr(artifacts, "_fetch_snapshot", lambda *a, **kw: pytest.fail("download attempted"))
     with pytest.raises(FileNotFoundError, match="DEEPTAP_HOME"):
         artifacts.fetch("deeptap")
+
+
+LAUNCHERS = [
+    ("prime", "PRIME_EXECUTABLE", "PRIME", mhctools.PRIME, "A0201"),
+    ("mixmhc2pred", "MIXMHC2PRED_EXECUTABLE", "MixMHC2pred", mhctools.MixMHC2pred, "DRB1_0803"),
+    ("mixmhcpred", "MIXMHCPRED_PATH", "MixMHCpred", mhctools.MixMHCpred, "A0201"),
+]
+
+
+def wrapper_launcher(constructor, allele, **kwargs):
+    wrapper = constructor(alleles=[allele], **kwargs)
+    return wrapper.executable if constructor is mhctools.MixMHCpred else wrapper.program_name
+
+
+@pytest.mark.parametrize("name,variable,default,constructor,allele", LAUNCHERS)
+def test_invalid_launcher_never_probes_substitute(
+        tmp_path, monkeypatch, capsys, name, variable, default, constructor, allele):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    substitute = tmp_path / default
+    substitute.write_text('#!/bin/sh\necho ran > "$0.invoked"\n')
+    substitute.chmod(0o755)
+    invalid = tmp_path / "configured"
+    monkeypatch.setenv(variable, str(invalid))
+    for exists in (False, True):
+        if exists:
+            invalid.touch(mode=0o644)
+        status = artifact_status(name)
+        assert status.status == "missing" and not status.path
+        assert variable in status.detail and str(invalid) in status.detail
+        with pytest.raises(OSError, match=variable):
+            wrapper_launcher(constructor, allele)
+        with pytest.raises(RuntimeError, match=variable):
+            mhctools.fetch(name)
+        assert main(["predictors", name, "--check", "runnable", "--strict", "--json"]) == 1
+        report, = json.loads(capsys.readouterr().out)
+        assert not report["located"] and report["runnable"] is False
+        assert report["detail"] == status.detail
+        assert not (tmp_path / (default + ".invoked")).exists()
+    assert wrapper_launcher(constructor, allele, program_name=str(substitute)) == str(substitute)
+
+
+@pytest.mark.parametrize("name,variable,default,constructor,allele", LAUNCHERS)
+def test_bare_launcher_override_matches_probe_and_wrapper(
+        tmp_path, monkeypatch, name, variable, default, constructor, allele):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    launcher = tmp_path / ("custom-" + default)
+    launcher.write_text('#!/bin/sh\necho "$1" > "$0.invoked"\n')
+    launcher.chmod(0o755)
+    monkeypatch.setenv(variable, launcher.name)
+    assert mhctools.fetch(name).path == wrapper_launcher(constructor, allele) == str(launcher)
+    assert not (tmp_path / (launcher.name + ".invoked")).exists()
+    report = mhctools.integration_status(name)
+    assert report.runnable and report.path == str(launcher)
+    args = {"prime": "-h", "mixmhcpred": "--help", "mixmhc2pred": ""}
+    assert (tmp_path / (launcher.name + ".invoked")).read_text().strip() == args[name]
+
+
+def test_mixmhc2pred_unix_and_lazy_default(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.delenv("MIXMHC2PRED_EXECUTABLE", raising=False)
+    assert wrapper_launcher(mhctools.MixMHC2pred, "DRB1_0803") == "MixMHC2pred"
+    launcher = tmp_path / "MixMHC2pred_unix"
+    launcher.touch(mode=0o755)
+    assert wrapper_launcher(mhctools.MixMHC2pred, "DRB1_0803") == str(launcher)
+    assert artifact_status("mixmhc2pred").path == str(launcher)
+
+
+def test_incomplete_relative_checkout_does_not_select_same_named_command(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "checkout").mkdir()
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    (commands / "checkout").touch(mode=0o755)
+    monkeypatch.setenv("PATH", str(commands))
+    monkeypatch.setenv("MIXMHCPRED_PATH", "checkout")
+    with pytest.raises(FileNotFoundError, match="checkout/MixMHCpred"):
+        mhctools.resolve_manual_executable("MixMHCpred")
+    assert not mhctools.integration_status("mixmhcpred", check="located").located
+
+
+def test_mixmhcpred_inventory_respects_checkout_constraints(tmp_path, monkeypatch):
+    for directory in ("works", "unsupported path"):
+        checkout = tmp_path / directory
+        checkout.mkdir()
+        launcher = checkout / "MixMHCpred"
+        launcher.touch(mode=0o755)
+        monkeypatch.setenv("MIXMHCPRED_PATH", str(checkout))
+        if directory == "works":
+            assert mhctools.fetch("mixmhcpred").path == str(launcher)
+        else:
+            with pytest.raises(ValueError, match="spaces"):
+                wrapper_launcher(mhctools.MixMHCpred, "A0201")
+            report = mhctools.integration_status("mixmhcpred", check="located")
+            assert not report.located and "spaces" in report.detail

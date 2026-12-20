@@ -29,6 +29,59 @@ def store(tmp_path, monkeypatch):
     return cache
 
 
+@pytest.mark.parametrize("variable,layout", [
+    ("NETCHOP_HOME", "bin/netChop"),
+    ("NETMHC_BUNDLE_HOME", "netchop-3.1/bin/netChop"),
+])
+def test_netchop_home_requires_directory(store, tmp_path, monkeypatch, capsys, variable, layout):
+    root = tmp_path / "install"
+    launcher = root / layout
+    launcher.parent.mkdir(parents=True)
+    launcher.touch(mode=0o755)
+    monkeypatch.setenv(variable, str(launcher))
+    status = artifact_status("netchop")
+    assert status.status == "missing" and not status.path
+    assert variable in status.detail and layout in status.detail
+    with pytest.raises(RuntimeError, match=variable):
+        fetch("netchop")
+    with pytest.raises(FileNotFoundError, match=variable):
+        NetChop(execution="native")
+    assert main(["predictors", "netchop", "--check", "located", "--strict", "--json"]) == 1
+    report, = json.loads(capsys.readouterr().out)
+    assert not report["located"] and report["detail"] == status.detail
+
+    monkeypatch.setenv(variable, str(root))
+    assert fetch("netchop").path == NetChop(execution="native").program_name == str(launcher)
+    assert integration_status("netchop", check="located").located
+    launcher.chmod(0o644)
+    assert artifact_status("netchop").status == "missing"
+
+
+def test_netchop_explicit_root_blocks_substitution(store, tmp_path, monkeypatch):
+    launcher = tmp_path / "bin" / "netChop"
+    launcher.parent.mkdir()
+    launcher.touch(mode=0o755)
+    monkeypatch.setenv("PATH", str(launcher.parent))
+    monkeypatch.setenv("NETMHC_BUNDLE_HOME", str(launcher))
+    assert fetch("netchop").path == NetChop(execution="native").program_name == str(launcher)
+    monkeypatch.setenv("NETCHOP_HOME", str(launcher))
+    assert artifact_status("netchop").status == "missing"
+    with pytest.raises(FileNotFoundError, match="NETCHOP_HOME"):
+        NetChop(execution="native")
+    assert NetChop(netchop_dir=tmp_path, execution="native").program_name == str(launcher)
+
+
+def test_netchop_standalone_path_requires_native_execution(store, tmp_path, monkeypatch):
+    launcher = tmp_path / "netChop"
+    launcher.touch(mode=0o755)
+    monkeypatch.setattr("mhctools.netchop.default_netchop_execution", lambda: "native")
+    assert fetch("netchop").path == NetChop().program_name == str(launcher)
+    monkeypatch.setattr("mhctools.netchop.default_netchop_execution", lambda: "container")
+    assert not integration_status("netchop", check="located").located
+    with pytest.raises(FileNotFoundError, match="bin/netChop"):
+        NetChop()
+
+
 def write_tar(path, files):
     with tarfile.open(path, "w:gz") as tar:
         for key, value in files.items():
@@ -91,6 +144,17 @@ def test_install_inventory_and_removal(store, tmp_path, name, version):
     assert not Path(installed.install_path).exists()
     assert archive.is_file()
     assert artifact_status(name).status == "missing"
+
+
+def test_netchop_managed_install_survives_invalid_bundle_hint(store, tmp_path, monkeypatch):
+    archive = write_tar(tmp_path / "licensed.tar.gz", tool_files("netchop", "3.1"))
+    installed = install("netchop", archive)
+    monkeypatch.setenv("NETMHC_BUNDLE_HOME", str(archive))
+    assert fetch("netchop").path == NetChop(execution="native").program_name == installed.path
+    monkeypatch.setenv("NETCHOP_HOME", str(archive))
+    assert not integration_status("netchop", check="located").located
+    with pytest.raises(FileNotFoundError, match="NETCHOP_HOME"):
+        NetChop(execution="native")
 
 
 def test_cli_versions_manual_precedence_and_rollback(store, tmp_path, monkeypatch, capsys):
