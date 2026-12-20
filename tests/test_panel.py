@@ -236,6 +236,114 @@ def test_panel_wires_upstream_kinds_into_tesla_and_fitness_without_duplicate_run
     assert wide.loc[0, "fitness_best_allele"] == "HLA-A*02:01"
 
 
+@pytest.mark.parametrize("wiring", ["auto", "name", "instance"])
+def test_protein_composites_reuse_upstream_batches_and_match_peptide_scores(wiring):
+    mut, ref = "MVMAYDHYV", "MVMAYDRYV"
+    a, b = "HLA-A*02:01", "HLA-B*07:02"
+    aff = _CountingMultiAlleleStub(
+        {(mut, a): 15., (ref, a): 900., (mut, b): 250., (ref, b): 300.},
+        Kind.pMHC_affinity)
+    stab = _CountingMultiAlleleStub({(mut, b): 5., (mut, a): 4.}, Kind.pMHC_stability)
+    iedb = _CountingIEDBForeignness(reference_peptides=[mut])
+    deps = {"auto": (None, None, None), "name": ("aff", "stab", "iedb"),
+            "instance": (aff, stab, iedb)}[wiring]
+    panel = Panel({
+        "aff": aff, "stab": stab, "iedb": iedb,
+        "tesla": TESLAClassifier(affinity_predictor=deps[0],
+                                  stability_predictor=deps[1], foreignness_predictor=deps[2]),
+        "fitness": NeoantigenFitness(affinity_predictor=deps[0], foreignness_predictor=deps[2]),
+    })
+    expected = panel.predict_dataframe([mut], reference_peptides=[ref], abundances=[60.])
+    proteins = {"first": mut, "repeat": mut}
+    for wrapped in (panel, Panel([panel])):
+        for scan in (wrapped.predict_proteins, wrapped.predict_proteins_dataframe):
+            for model in (aff, stab, iedb):
+                model.calls.clear()
+            result = scan(proteins, reference_peptides=iter([ref]), abundances=iter([60.]))
+            assert aff.calls == [[mut, ref]]
+            assert stab.calls == iedb.calls == [[mut]]
+            if isinstance(result, dict):
+                assert list(result) == list(proteins)
+                for source, rows in result.items():
+                    assert len(rows) == 1
+                    assert all(p.source_sequence_name == source and p.offset == 0
+                               for p in rows[0].preds)
+                    assert [p.score for p in rows[0].preds] == list(expected.score)
+            else:
+                pd.testing.assert_frame_equal(result, pd.concat(
+                    [expected.assign(source_sequence_name=source, offset=0)
+                     for source in proteins], ignore_index=True))
+
+
+def test_outer_composite_batches_references_only_with_nested_affinity():
+    mut, ref, allele = "MVMAYDHYV", "MVMAYDRYV", "HLA-A*02:01"
+    aff = _CountingMultiAlleleStub(
+        {(mut, allele): 15., (ref, allele): 900.}, Kind.pMHC_affinity)
+    stab = _CountingMultiAlleleStub({(mut, allele): 4.}, Kind.pMHC_stability)
+    iedb = _CountingIEDBForeignness(reference_peptides=[mut])
+    panel = Panel([Panel([Panel([aff]), stab]), iedb, TESLAClassifier(), NeoantigenFitness()])
+    scanned = panel.predict_proteins_dataframe(
+        {"s": mut, "repeat": mut}, reference_peptides=[ref], abundances=[60.])
+    assert aff.calls == [[mut, ref]]
+    assert stab.calls == iedb.calls == [[mut]]
+    assert list(scanned.loc[scanned.predictor_name == "tesla", "score"]) == [1., 1.]
+    assert set(scanned.peptide) == {mut}
+
+
+def test_protein_composites_append_only_missing_references_to_native_batch():
+    class CountingBinding(RandomBindingPredictor):
+        def predict(self, peptides):
+            self.calls.append(list(peptides))
+            return super().predict(peptides)
+
+    mut, second, ref = "MVMAYDHYV", "VMAYDHYVA", "MVMAYDRYV"
+    proteins = {"s": mut + "A", "repeat": mut}
+    binding = CountingBinding(default_peptide_lengths=[9])
+    binding.calls = []
+    state = random.getstate()
+    direct = binding.predict_proteins(proteins)
+    binding.calls.clear()
+    random.setstate(state)
+    panel = Panel([binding, IEDBForeignness(reference_peptides=[mut]), NeoantigenFitness()])
+    result = panel.predict_proteins(proteins, reference_peptides=[ref, mut])
+    assert binding.calls == [[mut, second, ref]]
+    assert list(result) == list(proteins)
+    for source, rows in result.items():
+        assert [row.affinity for row in rows] == [row.affinity for row in direct[source]]
+        assert all(row.immunogenicity is not None for row in rows)
+
+
+def test_protein_composites_reuse_native_affinities_by_window():
+    class FlankedAffinity(RandomBindingPredictor):
+        uses_flanking_sequences = True
+        flank_length = 1
+
+        def predict_with_flanks(self, peptides, n_flanks, c_flanks):
+            self.calls.append(list(zip(peptides, n_flanks, c_flanks)))
+            return [PeptideResult(preds=(Prediction(
+                kind=Kind.pMHC_affinity, peptide=pep, allele=self.alleles[0],
+                score=1., value=values[pep, n], predictor_name="flanked"),))
+                for pep, n in zip(peptides, n_flanks)]
+
+    mut, ref = "MVMAYDHYV", "MVMAYDRYV"
+    values = {(mut, ""): 15., (mut, "A"): 90., ("A" + mut[:-1], ""): 10., (ref, ""): 900.}
+    aff = FlankedAffinity(alleles=["HLA-A*02:01"], default_peptide_lengths=[9])
+    aff.calls = []
+    iedb = _CountingIEDBForeignness(reference_peptides=[mut])
+    panel = Panel([aff, iedb, NeoantigenFitness()])
+    rows = panel.predict_proteins({"start": mut, "shift": "A" + mut},
+                                  reference_peptides=[ref, ref], flank_length=1)
+    assert aff.calls == [[(mut, "", ""), ("A" + mut[:-1], "", "V"),
+                          (mut, "A", ""), (ref, "", "")]]
+    assert iedb.calls == [[mut, "A" + mut[:-1]]]
+    for row, value in [(rows["start"][0], 15.), (rows["shift"][1], 90.)]:
+        assert row.affinity.value == value
+        assert row.immunogenicity.score == pytest.approx(
+            luksza_amplitude(900., value) * iedb.score_peptide(mut))
+        assert row.immunogenicity.offset == row.offset
+        assert row.immunogenicity.n_flank == row.affinity.n_flank
+
+
 def test_panel_disambiguates_multiple_providers_and_guards_foreignness_semantics():
     aff1 = _CountingMultiAlleleStub(
         {("MVMAYDHYV", "HLA-A*02:01"): 15.0, ("MVMAYDRYV", "HLA-A*02:01"): 900.0},
@@ -383,6 +491,32 @@ def test_wrapping_a_binding_predictor_preserves_native_rows_and_scores():
         recorded.set_index(keys).sort_index().drop(columns=["n_flank", "c_flank"]),
         direct.set_index(keys).sort_index().drop(columns=["n_flank", "c_flank"]),
         check_exact=True)
+
+
+def test_empty_panel_calls_validate_options_without_running_unrelated_models():
+    binding = _CountingMultiAlleleStub({}, Kind.pMHC_affinity)
+    panel = Panel([binding, CavacoHalfLife()])
+    for wrapped in (panel, Panel([panel])):
+        for predict in (wrapped.predict, wrapped.predict_dataframe,
+                        wrapped.predict_proteins, wrapped.predict_proteins_dataframe):
+            with pytest.raises(ValueError, match="one entry per input"):
+                predict([], isoelectric_points=iter([10]))
+            assert len(predict([], isoelectric_points=[])) == 0
+    assert binding.calls == []
+
+
+@pytest.mark.parametrize("proteins", [{}, {"s": "AAA"}])
+def test_empty_panel_scans_validate_native_lengths_without_inference(proteins):
+    class NoInference(RandomBindingPredictor):
+        def predict(self, peptides):
+            pytest.fail("no windows to score")
+
+    binding = NoInference()
+    for wrapped in (Panel([binding]), Panel([Calis(), Panel([binding])])):
+        for scan in (wrapped.predict_proteins, wrapped.predict_proteins_dataframe):
+            with pytest.raises(ValueError, match="Invalid peptide length 7, shorter than min 8"):
+                scan(proteins, peptide_lengths=7)
+            assert len(scan(proteins, peptide_lengths=9)) == 0
 
 
 def test_nested_protein_options_preserve_values_provenance_and_validation():

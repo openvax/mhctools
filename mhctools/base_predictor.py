@@ -357,6 +357,28 @@ class BasePredictor:
         -------
         dict mapping sequence_name -> list of PeptideResult
         """
+        windows, _ = self.predict_proteins_with_references(
+            sequence_dict, peptide_lengths, ())
+        return windows
+
+    def predict_proteins_with_references(self, sequence_dict, peptide_lengths, reference_peptides):
+        """Score native windows and standalone references in the same model batch.
+
+        Parameters
+        ----------
+        sequence_dict : dict or str
+            Proteins to scan as in :meth:`predict_proteins`.
+        peptide_lengths : int, iterable of int or None
+            Window lengths for the proteins only.
+        reference_peptides : iterable of str
+            Additional peptides to score without protein flanks.
+
+        Returns
+        -------
+        tuple of dict, dict
+            Native results by source and reference results by peptide. References
+            do not produce extra protein windows or change their ordering.
+        """
         sequence_dict = _normalize_sequence_dict(sequence_dict)
 
         peptide_lengths = self._check_peptide_lengths(peptide_lengths)
@@ -372,9 +394,11 @@ class BasePredictor:
             # Source names and offsets describe occurrences, not model inputs.
             # Reusing one result also avoids batch-dependent numerical drift
             # between identical inputs (#626).
-            unique_inputs = list(dict.fromkeys(
+            unique_inputs = dict.fromkeys(
                 (context.peptide, context.n_flank, context.c_flank)
-                for context in contexts))
+                for context in contexts)
+            references = dict.fromkeys((pep, "", "") for pep in reference_peptides)
+            unique_inputs.update(references)
             flat_preds = self.predict_with_flanks(
                 [peptide for peptide, _, _ in unique_inputs],
                 n_flanks=[n_flank for _, n_flank, _ in unique_inputs],
@@ -395,28 +419,33 @@ class BasePredictor:
                     for p in pp.preds
                 ))
                 results[context.source_sequence_name].append(relocated)
-            return dict(results)
+            return dict(results), {key[0]: predictions_by_input[key] for key in references}
 
         peptide_set = {context.peptide for context in contexts}
         peptide_to_contexts = defaultdict(list)
         for context in contexts:
             peptide_to_contexts[context.peptide].append(context)
         peptide_list = sorted(peptide_set)
+        refs = dict.fromkeys(reference_peptides)
+        peptide_list.extend(pep for pep in refs if pep not in peptide_set)
         flat_preds = self.predict(peptide_list)
 
         # Expand: each PeptideResult may map to multiple (name, offset) positions
         results = defaultdict(list)
+        reference_results = {}
         for pp in flat_preds:
             if not pp.preds:
                 continue
             peptide = pp.preds[0].peptide
+            if peptide in refs:
+                reference_results[peptide] = pp
             for context in peptide_to_contexts.get(peptide, []):
                 relocated = PeptideResult(preds=tuple(
                     self._with_protein_location(p, context)
                     for p in pp.preds
                 ))
                 results[context.source_sequence_name].append(relocated)
-        return dict(results)
+        return dict(results), reference_results
 
     def predict_proteins_dataframe(self, sequence_dict, peptide_lengths=None, sample_name=""):
         """predict_proteins() flattened to a DataFrame."""
