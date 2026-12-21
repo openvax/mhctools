@@ -21,8 +21,8 @@ from .optional_backend import (
 from .peptide_input import coerce_peptide_inputs, sequence_only_chemistry_error
 from .peptiverse import (
     ESM2_REVISION, UPSTREAM_REVISION, PEPTIVERSE_MAX_PEPTIDE_LENGTH,
-    _PEPTIVERSE_ARTIFACTS, _esm2_artifacts, _find_esm_home,
-    _resolve_peptiverse_source,
+    _PEPTIVERSE_ARTIFACTS, esm2_artifacts, _find_esm_home,
+    _resolve_peptiverse_source, peptiverse_runtime_error,
 )
 from .pred import Kind, MeasurementContext, PeptideResult, Prediction
 from .process_helpers import resolve_sidecar_python
@@ -61,6 +61,34 @@ _SCOPE = (
 )
 
 
+def peptiverse_cpp_runtime_error(python, timeout=120):
+    """Check PeptiVerse dependencies and the CPP checkpoint's scikit-learn requirement."""
+    return peptiverse_runtime_error(python, timeout=timeout, sklearn_version=CPP_SCIKIT_VERSION)
+
+
+def peptiverse_cpp_installation(
+        peptiverse_home=None, peptiverse_esm_home=None, device=None, uncertainty=False,
+        max_peptide_length=PEPTIVERSE_MAX_PEPTIDE_LENGTH, *, esm_cache=None):
+    """Resolve the two local roots and inspect only CPP and shared embedding assets."""
+    home = _resolve_peptiverse_source(peptiverse_home)
+    esm_home = _find_esm_home(home, peptiverse_esm_home)
+    artifacts = [inspect_artifact(
+        name="peptiverse/%s" % relative, role=role,
+        path=Path(home) / relative,
+        expected_sha256=sha, serialization=serialization)
+        for relative, (role, sha, serialization) in _CPP_ARTIFACTS.items()]
+    artifacts.extend(esm2_artifacts(esm_home, esm_cache))
+    return home, esm_home, backend_inventory(
+        spec=_CPP_SPEC, artifacts=artifacts, settings={
+            "embedding_model": "facebook/esm2_t33_650M_UR50D",
+            "device": device or "auto", "uncertainty": bool(uncertainty),
+            "max_peptide_length": max_peptide_length,
+            "model_variant": "svm_gpu_wt (CPU sklearn SVC)",
+            "threshold": CPP_THRESHOLD, "scikit_learn": CPP_SCIKIT_VERSION,
+            "output_semantics": "P(CPP) class score; no physical uptake value",
+        })
+
+
 class PeptiVerseCPP(AlleleFreePredictor):
     """Offline CPP classification in a separate PeptiVerse interpreter.
 
@@ -79,27 +107,13 @@ class PeptiVerseCPP(AlleleFreePredictor):
                 not isinstance(max_peptide_length, int) or
                 not 1 <= max_peptide_length <= PEPTIVERSE_MAX_PEPTIDE_LENGTH):
             raise ValueError("max_peptide_length must be an integer in [1, 1020]")
-        self.peptiverse_home = _resolve_peptiverse_source(peptiverse_home)
-        self.peptiverse_esm_home = _find_esm_home(self.peptiverse_home, peptiverse_esm_home)
+        self.peptiverse_home, self.peptiverse_esm_home, self.artifact_inventory = (
+            peptiverse_cpp_installation(
+                peptiverse_home, peptiverse_esm_home, device, uncertainty, max_peptide_length))
         self.peptiverse_python = resolve_sidecar_python(peptiverse_python, "PEPTIVERSE_PYTHON")
         self.device, self.uncertainty = device, uncertainty
         self.max_peptide_length = max_peptide_length
         self.subprocess_timeout = subprocess_timeout
-        artifacts = [inspect_artifact(
-            name="peptiverse/%s" % relative, role=role,
-            path=Path(self.peptiverse_home) / relative,
-            expected_sha256=sha, serialization=serialization)
-            for relative, (role, sha, serialization) in _CPP_ARTIFACTS.items()]
-        artifacts.extend(_esm2_artifacts(self.peptiverse_esm_home))
-        self.artifact_inventory = backend_inventory(
-            spec=_CPP_SPEC, artifacts=artifacts, settings={
-                "embedding_model": "facebook/esm2_t33_650M_UR50D",
-                "device": device or "auto", "uncertainty": bool(uncertainty),
-                "max_peptide_length": max_peptide_length,
-                "model_variant": "svm_gpu_wt (CPU sklearn SVC)",
-                "threshold": CPP_THRESHOLD, "scikit_learn": CPP_SCIKIT_VERSION,
-                "output_semantics": "P(CPP) class score; no physical uptake value",
-            })
         self.artifact_inventory.require_usable(allow_unverified=allow_unverified_assets)
         self.last_qc = pd.DataFrame()
 

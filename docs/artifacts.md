@@ -33,10 +33,33 @@ selection. A broken [dedicated setting](env-vars.md) such as `PRIME_EXECUTABLE`,
 Correct the setting or unset it to resume discovery. An explicit Python
 constructor argument takes priority over the corresponding setting.
 
-The catalog covers a subset of the [predictor matrix](predictor-matrix.md).
-PeptiVerse, PeptiVerse CPP and PlifePred2 check their own
-[artifact inventories](optional-backends.md). Repitope checks the selected
-score table or runtime and data separately.
+### Locally provisioned models and score tables
+
+Use `ls` for offline inspection. Use `predictors` to check the selected runtime
+after the files pass inspection.
+
+```sh
+mhctools ls peptiverse peptiverse-cpp plifepred2 repitope --json
+mhctools predictors peptiverse peptiverse-cpp plifepred2 repitope --check runnable --timeout 60 --strict
+```
+
+These four entries use local files. `fetch` confirms an existing installation
+or explains how to fix it. It leaves the files and environments unchanged.
+None of the four has a registered reference reproduction check.
+
+- [PeptiVerse](optional-backends.md#peptiverse-inventory) and PeptiVerse CPP
+  verify distinct checkpoints. A listing of both hashes the shared ESM2
+  files once. A later listing checks them again.
+- [PlifePred2](optional-backends.md#plifepred2-inventory) checks the model,
+  feature list and Pfeature resources. Set `PLIFEPRED2_HOME` to the installed
+  package directory. Unset `PFEATURE_HOME` to select its bundled `comp/`.
+- [Repitope](predictors/immunogenicity.md#repitope) validates the local CSV
+  selected by `REPITOPE_SCORE_TABLE` for table lookup only. A URL stays
+  offline and requires a local copy for inventory. Without a table, both
+  required `.fst` files must exist under `REPITOPE_DATA_DIR` or its `data/in/`
+  directory. A runtime check queries the R package when `REPITOPE_RSCRIPT`
+  is set. Otherwise it inspects the selected local Docker image. Neither
+  check runs a model or validates the contents of the binary data files.
 
 ### Software and weights
 
@@ -78,6 +101,13 @@ fields above for installed versions and [prediction rows](results.md).
   An incomplete bundle or broken explicit override fails the check.
   `ls mhcflurry-affinity` and `fetch mhcflurry-affinity` still refer to
   the affinity download.
+- For PeptiVerse and PlifePred2, `version` identifies the target revision
+  or package release. `weights_sha256` identifies the selected endpoint
+  checkpoint. The full inventory digest in `detail` also covers supporting
+  files and settings. PlifePred2 reports the installed software version
+  when the selected package has adjacent distribution metadata.
+  Repitope uses the local CSV digest as its table version and leaves
+  weight fields empty.
 - NetMHCpan requires a licensed installation. Set `NETMHCPAN_EXECUTABLE` to
   select a specific executable. Otherwise MHCTools looks for `netMHCpan`,
   then supported versioned launchers such as `netMHCpan-4.2`, newest first.

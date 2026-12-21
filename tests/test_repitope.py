@@ -310,3 +310,91 @@ def test_repitope_rejects_duplicate_and_non_finite_backend_rows(tmp_path):
         predictor.predict_escape_potential(["GILGFVFTL"])
     with pytest.raises(RuntimeError, match="non-finite ImmunogenicityScore_Cluster_Average"):
         predictor.predict_cluster_average(["GILGFVFTL"])
+
+
+def test_inventory_prefers_validated_local_table(tmp_path, monkeypatch, capsys):
+    import json
+    from mhctools import artifact_status, fetch, integration_status
+    from mhctools.cli.script import main
+
+    table = _write_score_table(tmp_path / "scores.csv")
+    monkeypatch.setenv("REPITOPE_SCORE_TABLE", str(table))
+    monkeypatch.setenv("REPITOPE_DATA_DIR", str(_make_fake_data_dir(tmp_path)))
+    monkeypatch.setenv("REPITOPE_RSCRIPT", "absent")
+    monkeypatch.setattr("subprocess.run", lambda *a, **k: pytest.fail("started runtime"))
+    predictor = Repitope()
+    main(["ls", "repitope", "--json"])
+    row, = json.loads(capsys.readouterr().out)
+    assert row["model_name"] == predictor.backend == "table"
+    assert row["path"] == str(table) and row["version"] == predictor.table_sha256
+    assert row["weights_sha256"] == row["software_version"] == ""
+    assert fetch("repitope") == artifact_status("repitope")
+    report = integration_status("repitope", check="reproduced")
+    assert report.runnable and report.reproduced is None and "lookup" in report.detail
+    table.write_text("missing,columns\n")
+    assert main(["predictors", "repitope", "--check", "located", "--strict", "--json"]) == 1
+    report, = json.loads(capsys.readouterr().out)
+    assert not report["located"] and "REPITOPE_SCORE_TABLE" in report["detail"]
+    with pytest.raises(RuntimeError, match="missing required column"):
+        fetch("repitope")
+
+
+def test_inventory_never_downloads_or_exposes_remote_table(tmp_path, monkeypatch):
+    from mhctools import artifact_status, fetch, integration_status
+
+    monkeypatch.setenv("REPITOPE_SCORE_TABLE", "https://example.invalid/scores.csv?token=secret")
+    monkeypatch.setenv("REPITOPE_DATA_DIR", str(_make_fake_data_dir(tmp_path)))
+    monkeypatch.setattr("mhctools.repitope.fetch_file", lambda **k: pytest.fail("download"))
+    monkeypatch.setattr("subprocess.run", lambda *a, **k: pytest.fail("started runtime"))
+    status = artifact_status("repitope")
+    assert status.status == "missing" and "REPITOPE_SCORE_TABLE" in status.detail
+    assert "secret" not in str(status.to_dict())
+    assert not integration_status("repitope").runnable
+    with pytest.raises(RuntimeError, match="local score CSV"):
+        fetch("repitope")
+
+
+@pytest.mark.parametrize("backend", ["docker", "rscript"])
+def test_inventory_probes_selected_repitope_runtime_only_after_data_check(
+        tmp_path, monkeypatch, backend):
+    from mhctools import artifact_status, integration_status
+    from mhctools.repitope import DEFAULT_FEATURES_FILENAME, DEFAULT_MODEL_FILENAME
+
+    data_dir = _make_fake_data_dir(tmp_path)
+    (data_dir / DEFAULT_MODEL_FILENAME).unlink()  # Optional in auto mode.
+    root = tmp_path / "nested"
+    (root / "data").mkdir(parents=True)
+    data_dir.rename(root / "data" / "in")
+    monkeypatch.setenv("REPITOPE_DATA_DIR", str(root))
+    monkeypatch.delenv("REPITOPE_SCORE_TABLE", raising=False)
+    monkeypatch.delenv("REPITOPE_RSCRIPT", raising=False)
+    monkeypatch.setenv("REPITOPE_DOCKER_IMAGE", "repitope:local")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    launcher = tmp_path / ("docker" if backend == "docker" else "selected-R")
+    if backend == "rscript":
+        monkeypatch.setenv("REPITOPE_RSCRIPT", str(launcher))
+    marker = tmp_path / "invoked"
+    launcher.write_text(
+        '#!/bin/sh\necho "$*" > "' + str(marker) + '"\necho 3.1.7\n')
+    launcher.chmod(0o755)
+    status = artifact_status("repitope")
+    assert status.model_name == Repitope().backend == backend
+    assert status.path == str(root)
+    assert integration_status("repitope", check="located").located
+    assert not marker.exists()
+    report = integration_status("repitope")
+    assert report.runnable and report.reproduced is None
+    if backend == "docker":
+        assert marker.read_text().strip() == "image inspect repitope:local"
+    else:
+        assert "packageVersion" in marker.read_text()
+    marker.unlink()
+    launcher.chmod(0o644)
+    report = integration_status("repitope")
+    assert report.located and report.runnable is False
+    assert ("REPITOPE_RSCRIPT" if backend == "rscript" else "REPITOPE_DOCKER_IMAGE") in report.detail
+    launcher.chmod(0o755)
+    (root / "data" / "in" / DEFAULT_FEATURES_FILENAME).unlink()
+    report = integration_status("repitope")
+    assert not report.located and "REPITOPE_DATA_DIR" in report.detail
+    assert DEFAULT_FEATURES_FILENAME in report.detail and not marker.exists()

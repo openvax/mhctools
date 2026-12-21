@@ -213,6 +213,12 @@ Because upstream Repitope runs in R + Java (`extraTrees`, `rJava`, `fst`,
   `REPITOPE_DATA_DIR`).
 - `backend="rscript"`: invokes a local `Rscript` with `Repitope` 3.1.7 installed.
 
+In automatic mode a score table takes priority. Otherwise setting
+`rscript_executable=` or `REPITOPE_RSCRIPT` selects local R. The default
+is Docker, with the image selected by `REPITOPE_DOCKER_IMAGE`.
+Use [`mhctools ls repitope`](../artifacts.md#locally-provisioned-models-and-score-tables)
+to inspect the default selection without starting R or Docker.
+
 Set `fast_mode=False` with `docker` or `rscript` backends to run in-silico
 mutagenesis (`predict_escape_potential`) and neighbor-network clustering
 (`predict_cluster_average`).

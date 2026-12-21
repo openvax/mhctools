@@ -84,6 +84,7 @@ from .optional_backend import (
     inspect_artifact,
     prediction_cache_key,
     run_python_sidecar,
+    sidecar_import_error,
 )
 from .peptide_input import coerce_peptide_inputs, sequence_only_chemistry_error
 from .pred import Kind, MeasurementContext, PeptideResult, Prediction
@@ -233,8 +234,22 @@ def _find_esm_home(peptiverse_home, peptiverse_esm_home=None):
     return str(Path(candidate).expanduser().resolve())
 
 
-def _artifact_inventory(
-        peptiverse_home, esm_home, max_peptide_length, device=None):
+def peptiverse_runtime_error(python, timeout=120, *, sklearn_version=None):
+    """Check the selected PeptiVerse interpreter without importing checkout code."""
+    return sidecar_import_error(python, """
+import joblib, numpy, sklearn, torch, xgboost
+from transformers import EsmModel, EsmTokenizer, AutoModelForMaskedLM
+from SmilesPE.tokenizer import SPE_Tokenizer
+from lightning.pytorch import seed_everything
+""", timeout=timeout, sklearn_version=sklearn_version)
+
+
+def peptiverse_installation(
+        peptiverse_home=None, peptiverse_esm_home=None,
+        max_peptide_length=PEPTIVERSE_MAX_PEPTIDE_LENGTH, device=None, *, esm_cache=None):
+    """Resolve the two local roots and inspect the half-life assets without loading them."""
+    peptiverse_home = _find_peptiverse_home(peptiverse_home)
+    esm_home = _find_esm_home(peptiverse_home, peptiverse_esm_home)
     artifacts = []
     root = Path(peptiverse_home)
     for relative, (role, expected_sha256, serialization) in (
@@ -246,8 +261,8 @@ def _artifact_inventory(
             expected_sha256=expected_sha256,
             serialization=serialization))
 
-    artifacts.extend(_esm2_artifacts(esm_home))
-    return backend_inventory(
+    artifacts.extend(esm2_artifacts(esm_home, esm_cache))
+    return peptiverse_home, esm_home, backend_inventory(
         spec=PEPTIVERSE_BACKEND_SPEC,
         artifacts=artifacts,
         settings={
@@ -259,8 +274,10 @@ def _artifact_inventory(
         })
 
 
-def _esm2_artifacts(esm_home):
-    """Inventory the shared pinned feature model without loading it."""
+def esm2_artifacts(esm_home, cache=None):
+    """Hash shared ESM files once per listing, never across independent calls."""
+    if cache is not None and esm_home in cache:
+        return cache[esm_home]
     artifacts = []
     esm_root = Path(esm_home)
     for relative, (role, expected_sha256, serialization) in (
@@ -287,6 +304,8 @@ def _esm2_artifacts(esm_home):
         expected_sha256=expected_sha256,
         serialization=serialization))
 
+    if cache is not None:
+        cache[esm_home] = tuple(artifacts)
     return artifacts
 
 
@@ -354,19 +373,13 @@ class PeptiVerse(AlleleFreePredictor):
                 "ESM2 accepts at most %d residues; max_peptide_length cannot "
                 "exceed that (got %d)"
                 % (PEPTIVERSE_MAX_PEPTIDE_LENGTH, max_peptide_length))
-        self.peptiverse_home = _find_peptiverse_home(peptiverse_home)
-        self.peptiverse_esm_home = _find_esm_home(
-            self.peptiverse_home, peptiverse_esm_home)
+        self.peptiverse_home, self.peptiverse_esm_home, self.artifact_inventory = (
+            peptiverse_installation(peptiverse_home, peptiverse_esm_home, max_peptide_length, device))
         self.peptiverse_python = resolve_sidecar_python(peptiverse_python, "PEPTIVERSE_PYTHON")
         self.device = device
         self.uncertainty = uncertainty
         self.max_peptide_length = max_peptide_length
         self.subprocess_timeout = subprocess_timeout
-        self.artifact_inventory = _artifact_inventory(
-            self.peptiverse_home,
-            self.peptiverse_esm_home,
-            self.max_peptide_length,
-            self.device)
         self.artifact_inventory.require_usable(
             allow_unverified=allow_unverified_assets)
         self.last_qc = pd.DataFrame()
