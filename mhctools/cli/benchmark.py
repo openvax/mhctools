@@ -23,15 +23,23 @@ def make_parser():
                     "merging assay scales. Writes a JSON report.")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--input", help="JSON containing measurements and predictions or --model inputs")
+    mode.add_argument("--fetch-checkpoints", action="store_true",
+                      help="Fetch the verified checkpoint benchmark data, without downloading model weights")
+    mode.add_argument("--audit-checkpoints", action="store_true",
+                      help="Rebuild all subsets from pinned sources (about 762 MiB on the first run)")
+    mode.add_argument("--checkpoint-cohort", metavar="NAME",
+                      help="Compare installed models on human-i-ms, human-ii-ms, human-binding, "
+                           "prepibind-ic50-500 or prepibind-ic50-1000")
+    parser.add_argument("--data-dir", help="Data root for checkpoint benchmarks and model installations")
     mode.add_argument("--lineage-inventory", action="store_true",
                       help="Report the curated model/dataset relationship "
                            "inventory and exit")
     mode.add_argument("--reference-cleavage", nargs="?", const="starter", choices=tuple(REFERENCE_PANELS),
                       help="Run a source-linked reproduction panel (default: starter)")
-    parser.add_argument("--model", action="append", help="Run an exact cleavage model against site records")
-    parser.add_argument("--evaluation", choices=("external_validation", "reproduction"), default="external_validation",
+    parser.add_argument("--model", action="append", help="Choose compatible checkpoint models or cleavage models (repeatable)")
+    parser.add_argument("--evaluation", choices=("external_validation", "reproduction"), default=None,
                        help="How to label the run for --input data "
-                            "(default: %(default)s). --reference-cleavage "
+                            "(default: external_validation). --reference-cleavage "
                             "is always reproduction.")
     parser.add_argument("--out", help="Write JSON to this path instead of stdout")
     return parser
@@ -47,7 +55,20 @@ def main(argv=None):
         model_lineage_inventory, predict_cleavage_measurements,
     )
     try:
-        if args.lineage_inventory:
+        if args.data_dir is not None and not (args.fetch_checkpoints or args.audit_checkpoints or args.checkpoint_cohort):
+            parser.error("--data-dir applies to checkpoint benchmarks")
+        if args.fetch_checkpoints or args.audit_checkpoints or args.checkpoint_cohort:
+            from mhctools.checkpoint_audit import audit_checkpoint_benchmark, checkpoint_benchmark_path
+            from mhctools.checkpoint_benchmark import evaluate_checkpoint_benchmark
+            if args.evaluation or (args.model and not args.checkpoint_cohort):
+                parser.error("Checkpoint cohorts have fixed evaluations. Only --checkpoint-cohort accepts --model.")
+            if args.fetch_checkpoints:
+                result = {"path": str(checkpoint_benchmark_path(args.data_dir, download=True))}
+            elif args.audit_checkpoints:
+                result = audit_checkpoint_benchmark(args.data_dir)
+            else:
+                result = evaluate_checkpoint_benchmark(args.checkpoint_cohort, args.model, args.data_dir)
+        elif args.lineage_inventory:
             if args.model:
                 parser.error("--model cannot be combined with --lineage-inventory")
             result = model_lineage_inventory()
@@ -58,7 +79,7 @@ def main(argv=None):
                 evaluation = "reproduction"
             else:
                 data = json.loads(Path(args.input).read_text())
-                evaluation = args.evaluation
+                evaluation = args.evaluation or "external_validation"
             measurements = [AssayMeasurement(**m) for m in data["measurements"]]
             if args.model and data.get("predictions"):
                 parser.error("Choose supplied predictions or --model, not both")
@@ -75,5 +96,5 @@ def main(argv=None):
             Path(args.out).write_text(output)
         else:
             print(output, end="")
-    except (ValueError, TypeError, KeyError, OSError) as error:
+    except (ValueError, TypeError, KeyError, OSError, RuntimeError) as error:
         parser.error(str(error))

@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.36.0 · 2026-12-20**
+**MHCTools 4.37.0 · 2026-12-20**
 
 ## Validation of three checkpoint predictors
 
@@ -71,10 +71,9 @@ the main test file. **74 candidate positives** remain. The SHA-256 of the
 sorted unique sequences, each followed by a newline, is
 `cf1a90f704f99ca3a6e37e9cf2dbdfc9610fd243506a3c4ca2fac8064c13a5da`.
 
-These positives cover one allele and lack measured negatives. Check source
-proteins and sample provenance before using them. Freeze and report any
-decoy sampling procedure separately from observed ligands. We did not use
-the candidates to choose models or tune thresholds.
+These positives cover one allele and lack measured negatives. We froze
+the background sampling rule before scoring. We did not use the candidates
+to choose models or tune thresholds.
 
 ### HLAIIPred
 
@@ -162,6 +161,70 @@ measured IC50. Retain assay units and censoring and omit measurements whose
 bounds do not determine the threshold label. Freeze study IDs, assay IDs,
 split rules and file hashes before scoring. The overlap counts above alone
 cannot establish external independence.
+
+## Frozen checkpoint comparisons
+
+The [v1 data release](https://github.com/openvax/mhctools/releases/tag/checkpoint-benchmarks-v1)
+contains five cohorts, the row indices from the split audit, a frozen
+[IEDB](https://www.iedb.org/) export, 203 [UniProt](https://www.uniprot.org/)
+parent sequences and a manifest of 18 source files. The
+[benchmark commands](benchmarks.md#checkpoint-comparisons) verify the
+downloads and rebuild all five derived files without running a predictor.
+
+### Selection and controls
+
+For class I, we paired each of the 74 eligible ligands from
+[IEDB 1048681](https://www.iedb.org/reference/1048681) with a background
+peptide. We excluded exact sequences in either MHCPrime split and all
+reported human ligands in this study from the background pool.
+
+For class II, we used the [monoallelic DRB1 study](https://doi.org/10.1038/s42003-025-08692-7)
+and the PEAKS peptide table from [MassIVE MSV000094594](https://doi.org/10.25345/C5NP1WW03).
+We required positive spectrum counts in the specified cell line, unique
+protein assignment, a human source and an unmodified 15-residue sequence.
+We excluded any nine-residue window shared with the HLAIIPred or PREpiBind
+training, validation or test records, Stražar positives or previously
+benchmarked antibody sequences. One of 199 remaining pairs lacked an
+exact match in the frozen parent sequences. We retained 198 pairs across
+14 HLA-DR molecules and 128 proteins. Both models scored every pair and
+the same controls.
+
+Each MS control uses the same parent protein, length and allele as its
+observed ligand. We removed observed sequences, split overlaps and previously
+chosen controls. In record ID order, we chose the remaining window with the
+smallest SHA-256 digest of the UTF-8 string `record|peptide`. These
+background peptides may include true ligands. Matched concordance measures
+how often a ligand outscores its control, counting ties as half.
+
+For qualitative binding, we used the cellular MHC fluorescence assay in
+[IEDB 1046262](https://www.iedb.org/reference/1046262). We excluded shared
+nine-residue windows across all PREpiBind splits and both observations of
+one pair with conflicting outcomes. The 42 retained pairs include 11 peptides
+from two proteins and 13 HLA molecules. We counted low-positive calls as
+positive. The [study](https://pubmed.ncbi.nlm.nih.gov/40186192/) predates
+the IEDB export cutoff. For the two IC50 endpoints we used the same 299
+published test pairs with the respective threshold labels.
+
+### CPU results
+
+| Cohort | Predictor | Positive | Comparison rows | AUROC | Average precision | Matched concordance |
+|---|---|---:|---|---:|---:|---:|
+| `human-i-ms` | MHCPrime | 74 | 74 background | 0.7611 | 0.7930 | 0.7838 |
+| `human-ii-ms` | HLAIIPred | 198 | 198 background | 0.8773 | 0.8967 | 0.9141 |
+| `human-ii-ms` | PREpiBind MS | 198 | 198 background | 0.7192 | 0.7022 | 0.7677 |
+| `human-binding` | PREpiBind qualitative | 28 | 14 measured negatives | 0.6556 | 0.8197 | — |
+| `prepibind-ic50-500` | PREpiBind 500 nM | 193 | 106 measured negatives | 0.7190 | 0.7798 | — |
+| `prepibind-ic50-1000` | PREpiBind 1,000 nM | 208 | 91 measured negatives | 0.7096 | 0.8364 | — |
+
+Each row contributes equally. AUROC gives half credit for ties. Average
+precision uses the precision at each distinct score, weighted by its recall
+increment. Only the two class II MS runs compare different models at the
+same endpoint on identical observations. Peptides, proteins and alleles
+can recur within a cohort. These results describe ranking in each sample.
+They cannot establish specificity against true MS negatives, calibration,
+or independence from all studies, donors, source proteins and sampled training
+negatives. We found no qualifying fresh quantitative IC50 cohort. Both
+IC50 results remain checks on previously published data.
 
 ## Reproducing the split counts
 

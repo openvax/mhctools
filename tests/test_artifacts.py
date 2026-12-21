@@ -64,6 +64,7 @@ def test_curated_json_files_are_explicit_package_resources():
         if resource.name.endswith(".json")
     } == {
         "cavaco_published_model.json",
+        "checkpoint_release.json",
         "cleavage_reference.json",
         "dpp4_keane2011.json",
         "dpp4_qpisa.json",

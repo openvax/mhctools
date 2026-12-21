@@ -166,3 +166,53 @@ def test_prepare_matrix_refuses_missing_medians_and_supports_complete_or_verifie
         prepare_phagescout_classifier_matrix(
             df, enzyme="CTSG", balanced=True, imputation_medians=meds
         )
+
+
+def test_training_median_file_checks_content_booster_and_native_order(tmp_path):
+    import hashlib
+
+    from mhctools.phagescout_preprocessing import PHAGESCOUT_BOOSTERS
+
+    path = tmp_path / "medians.json"
+    source = "https://example.org/test-fixture.json"
+    # Distinct sentinels exercise column alignment. These are not fitted medians.
+    payload = {"enzyme": "CTSG", "balanced": False,
+               "booster_sha256": PHAGESCOUT_BOOSTERS["CTSG", False],
+               "feature_names": list(PHAGESCOUT_CLASSIFIER_FEATURES),
+               "train_medians": list(range(18))}
+
+    def read_file(**changes):
+        path.write_text(json.dumps({**payload, **changes}))
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        return PhageScoutImputationMedians.from_json(path, source_url=source, expected_sha256=digest)
+
+    loaded = read_file()
+    assert loaded.medians["pep_relaxed_unaligned_z"] == 17
+    assert loaded.model_version.endswith(payload["booster_sha256"])
+    path.write_bytes(path.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="SHA-256"):
+        PhageScoutImputationMedians.from_json(path, source_url=source, expected_sha256=loaded.source_sha256)
+    with pytest.raises(ValueError, match="booster digest"):
+        read_file(balanced=True)
+    with pytest.raises(ValueError, match="booster digest"):
+        read_file(enzyme="ELANE")
+    with pytest.raises(ValueError, match="order"):
+        read_file(feature_names=list(reversed(PHAGESCOUT_CLASSIFIER_FEATURES)))
+    with pytest.raises(ValueError, match="all 18"):
+        read_file(train_medians=[1.0])
+    with pytest.raises(ValueError, match="finite"):
+        read_file(train_medians=[None] * 18)
+
+
+def test_duplicate_and_infinite_features_cannot_be_imputed():
+    import pandas as pd
+
+    features = list(PHAGESCOUT_CLASSIFIER_FEATURES)
+    duplicate = pd.DataFrame([[0.0] * 19], columns=features + features[:1])
+    with pytest.raises(ValueError, match="Duplicate"):
+        prepare_phagescout_classifier_matrix(duplicate, enzyme="CTSG", balanced=True)
+    frame = duplicate.iloc[:, :18].copy()
+    frame.iloc[0, 0] = np.inf
+    with pytest.raises(ValueError, match="Infinite"):
+        prepare_phagescout_classifier_matrix(
+            frame, enzyme="CTSG", balanced=True, allow_complete_rows_only=True)
