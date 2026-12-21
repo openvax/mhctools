@@ -5,10 +5,10 @@ splits and test-set overlap of MHCPrime, HLAIIPred and PREpiBind.
 
 ## Checkpoint comparisons
 
-Get the [versioned data](https://github.com/openvax/mhctools/releases/tag/checkpoint-benchmarks-v1)
+Get the [versioned data](https://github.com/openvax/mhctools/releases/tag/checkpoint-benchmarks-v2)
 with `mhctools benchmark --fetch-checkpoints`. This verifies each file's
 size and SHA-256. The data bundle is under 0.5 MiB. Only the optional
-rebuild needs the full upstream split files (about 762 MiB).
+rebuild needs the full upstream split files (about 804 MiB).
 
 ```sh
 mhctools benchmark --audit-checkpoints --out audit.json
@@ -27,7 +27,20 @@ mhctools benchmark --fetch-checkpoints
 mhctools benchmark --checkpoint-cohort human-ii-ms --out class-ii.json
 ```
 
-Pass `--model hlaiipred` or `--model prepibind-ms` to limit this run.
+For PREpiBind alone, the new MLH1 cohort uses 13 measured IC50 values
+from [Guyer et al.](https://doi.org/10.1007/s00125-025-06458-8).
+
+```sh
+mhctools benchmark --checkpoint-cohort human-ic50-1000 --out mlh1.json
+```
+
+Two measurements fall below 1,000 nM and 11 above. All are above
+500 nM. Only the 1,000 nM cohort supports two-class metrics. The
+[published test subsets](technical-report.md#prepibind) cover both
+thresholds separately. Version 2 preserves every earlier row. Run
+`mhctools benchmark --fetch-checkpoints` once after upgrading from v1.
+
+Pass `--model hlaiipred` or `--model prepibind-ms` to limit the `human-ii-ms` run.
 Use the same `--data-dir PATH` for data and runtime commands if you override
 the default. Other cohorts are `human-i-ms` (MHCPrime), `human-binding`
 (PREpiBind qualitative), `prepibind-ic50-500` and `prepibind-ic50-1000`.
