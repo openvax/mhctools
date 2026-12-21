@@ -121,31 +121,72 @@ multiplies the accumulated sum at successive positions, rather than weighting
 each residue independently. Substituting an ordinary distance-weighted sum
 would change its released scores.
 
-All four deposited phage-only XGBoost boosters load in the official R
-XGBoost 3.2.1.1 runtime. They require 18 features: raw, within-mature-protein
-min-max (`_01`), and sample-standard-deviation Z scores (`_z`, `ddof=1`) for
-six sequence features (`PHAGESCOUT_CLASSIFIER_FEATURES`).
-`PhageScoutParentContext`, `extract_phagescout_landscape_features()`, and
-`prepare_phagescout_classifier_matrix()` implement this exact mature-protein
-normalization and parent-slice contract, support complete-row scoring without
-imputation (`allow_complete_rows_only=True`), and require verified, checksummed
-`PhageScoutImputationMedians` for sparse rows (refusing to fabricate missing
-training medians). Duplicate feature columns and infinite values are errors.
+## Phage-only classifiers
 
-The [authors’ notebook](https://github.com/YuEnoch/PhageScout/blob/663e5189d31b6ce74493f26bec27a4ec2b7d1963/PhageScout_code.Rmd#L3477-L3528)
-computes `train_medians` separately from the model written to disk. The four
-[deposited phage-only boosters](https://zenodo.org/records/21387981) omit
-these vectors. If a publisher supplies a vector and independent digest,
+The sequence profiles above work without XGBoost. `mhctools fetch phagescout`
+installs the two optional peptide tables only. The four phage-only XGBoost
+models cover ELANE and CTSG, each with balanced and unbalanced training.
+
+A [comparison of R and Python predictions](https://github.com/openvax/mhctools/issues/521#issuecomment-6026256029)
+used 16 complete rows per enzyme from the deposited score tables. Across
+64 predictions, R XGBoost 3.2.1.1 and Python XGBoost 3.4.1 agreed to within
+`5e-16` absolute difference. All rows had complete inputs.
+
+**Sites with missing features still need the original training medians.**
+Each of the four models needs its own vector of 18 values.
+
+### Preparing classifier inputs
+
+Each booster uses six sequence features in three forms for a total of 18
+columns (`PHAGESCOUT_CLASSIFIER_FEATURES`). The forms are raw values, min-max
+scores (`_01`) and Z scores using the sample standard deviation (`_z`,
+`ddof=1`). Normalization uses the full mature protein, even when evaluating
+a slice. `PhageScoutParentContext` and `extract_phagescout_landscape_features()`
+preserve that context.
+
+`prepare_phagescout_classifier_matrix()` returns the feature matrix and row
+indices. It does not run a booster. Duplicate feature columns and infinite
+values raise errors. If any features are missing, the default requires
+verified training medians for that enzyme and balancing status. With
+`allow_complete_rows_only=True` and no medians, the matrix includes only
+complete rows. `row_indices` lists retained rows and `unassessed_row_indices`
+lists omissions.
+
+### Missing training medians and reference predictions
+
+The [training notebook](https://github.com/YuEnoch/PhageScout/blob/663e5189d31b6ce74493f26bec27a4ec2b7d1963/PhageScout_code.Rmd#L3454-L3529)
+computes `train_medians` on the selected training rows after optional
+balancing. It saves the booster to the RDS file and keeps the medians in
+the in-memory result. Recomputing medians over the whole deposit or a new
+protein would change the population used for imputation.
+
+The [Zenodo deposit](https://zenodo.org/records/21387981) contains the four
+boosters and input score tables. The [paper supplement](https://pmc-oa-opendata.s3.amazonaws.com/PMC13565973.1/ijms-27-07593-s001.zip)
+reports feature importance, plots and aggregate performance (Figures S15–S17
+and Tables S4–S5). Neither source supplies the four vectors or the per-site
+classifier outputs named `xgb_site_cleavage_probabilities.csv` in the notebook.
+
+There is a separate issue in the [prediction export](https://github.com/YuEnoch/PhageScout/blob/663e5189d31b6ce74493f26bec27a4ec2b7d1963/PhageScout_code.Rmd#L3796-L3844).
+The [results list](https://github.com/YuEnoch/PhageScout/blob/663e5189d31b6ce74493f26bec27a4ec2b7d1963/PhageScout_code.Rmd#L3721-L3735)
+contains three names starting with `unbalanced`. R returns `NULL` for the
+ambiguous lookup `xgb_results[[prot]]$unbalanced`. An exact key such as
+`[["unbalanced_phage"]]` selects one result. Correcting the lookup would
+still leave the saved boosters without their training medians.
+
+[Upstream issue #1](https://github.com/YuEnoch/PhageScout/issues/1) requests
+the ordered feature names and medians for each booster, the training and
+test substrate IDs, and reference predictions for sites with missing features.
+[MHCTools #521](https://github.com/openvax/mhctools/issues/521) tracks the
+remaining integration and verification.
+
+If the authors release the missing data,
 `PhageScoutImputationMedians.from_json(path, source_url=url, expected_sha256=digest)`
 checks the file SHA-256 and requires `enzyme`, `balanced`, `booster_sha256`,
 `feature_names` and `train_medians`. The last two are arrays in the exact
 18-feature order. The loader checks the specified booster against the
-deposit and requires finite values. Callers must verify the source of the
-values. A matching checksum alone cannot identify the training set.
+deposit and requires finite medians. Verify the source of the values
+separately. A checksum alone cannot identify the training set.
 
-Automatic imputation remains open in [#521](https://github.com/openvax/mhctools/issues/521)
-and in
-[known gaps](../known-gaps.md#cleavage-validation-and-coverage).
-Structural classifiers additionally require actual applicable structure
-features. Balanced-classifier output and normalized landscape scores are
-not calibrated serum-loss probabilities.
+Structural classifiers require additional structure-derived features.
+Neither balanced-classifier outputs nor normalized landscape scores give
+calibrated serum-loss probabilities.

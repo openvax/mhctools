@@ -71,9 +71,9 @@ from a sequence or assume an injected peptide reaches circulation.
 
 Imported `evidence` and other JSON fields survive normalization, inference,
 save/reload and reporting unchanged. They do not automatically become scores
-or independent corroboration. Generalized source-file reconciliation and
-ranking are Topiary responsibilities, and construct selection is Vaxrank's; see
-[known gaps](../known-gaps.md#downstream-integration).
+or independent corroboration. [Topiary](https://github.com/openvax/topiary)
+reconciles source tables and ranks candidates.
+[Vaxrank](https://github.com/openvax/vaxrank) selects vaccine constructs.
 
 ## Scenarios and trimming
 

@@ -1,6 +1,9 @@
 # Technical report
 
-**MHCTools 4.38.0 · 2026-12-20**
+**MHCTools 4.38.1 · 2026-12-21**
+
+See [benchmark coverage](benchmarks.md#benchmark-coverage) to choose a cohort
+and check which conclusions its controls support.
 
 ## Validation of three checkpoint predictors
 
@@ -168,7 +171,7 @@ The [v2 data release](https://github.com/openvax/mhctools/releases/tag/checkpoin
 adds an MLH1 competition assay and its full-length reference protein.
 It preserves all five [v1 cohorts](https://github.com/openvax/mhctools/releases/tag/checkpoint-benchmarks-v1),
 the row indices from the split audit, a frozen
-[IEDB](https://www.iedb.org/) export, 203 [UniProt](https://www.uniprot.org/)
+[IEDB](https://www.iedb.org/) export and 203 [UniProt](https://www.uniprot.org/)
 parent sequences. The v2 manifest pins 29 source files. The
 [benchmark commands](benchmarks.md#checkpoint-comparisons) verify the
 downloads and rebuild all five derived files without running a predictor.
@@ -247,8 +250,14 @@ from the published PREpiBind test subsets.
 | `human-ii-ms` | PREpiBind MS | 198 | 198 background | 0.7192 | 0.7022 | 0.7677 |
 | `human-binding` | PREpiBind qualitative | 28 | 14 measured negatives | 0.6556 | 0.8197 | — |
 | `human-ic50-1000` | PREpiBind 1,000 nM | 2 | 11 above threshold | 0.6364 | 0.2917 | — |
-| `prepibind-ic50-500` | PREpiBind 500 nM | 193 | 106 measured negatives | 0.7190 | 0.7798 | — |
-| `prepibind-ic50-1000` | PREpiBind 1,000 nM | 208 | 91 measured negatives | 0.7096 | 0.8364 | — |
+| `prepibind-ic50-500` | PREpiBind 500 nM | 193 | 106 at or above threshold | 0.7190 | 0.7798 | — |
+| `prepibind-ic50-1000` | PREpiBind 1,000 nM | 208 | 91 at or above threshold | 0.7096 | 0.8364 | — |
+
+The [five original reports](https://github.com/openvax/mhctools/releases/tag/v4.37.0)
+and the [MLH1 report](https://github.com/openvax/mhctools/releases/tag/v4.38.0)
+include individual scores and model versions. Use each report's `release`
+and `sha256` to identify its cohort file, then match `scores_by_record`
+to the `record` column in `cohorts.csv.gz`.
 
 Each row contributes equally. AUROC gives half credit for ties. Average
 precision uses the precision at each distinct score, weighted by its recall
