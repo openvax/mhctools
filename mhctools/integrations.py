@@ -81,6 +81,9 @@ _EXECUTABLE_ARGS = {
 
 # Import predictor modules only when their runtime is actually requested.
 _SIDECAR_PROBES = {
+    "peptiverse": ("peptiverse_runtime_error", "PEPTIVERSE_PYTHON"),
+    "peptiverse-cpp": ("peptiverse_cpp_runtime_error", "PEPTIVERSE_PYTHON"),
+    "plifepred2": ("plifepred2_runtime_error", "PLIFEPRED2_PYTHON"),
     "deeptap": ("deeptap_runtime_error", "DEEPTAP_PYTHON"),
     "tlimmuno2": ("tlimmuno2_runtime_error", "TLIMMUNO2_PYTHON"),
     "mixtcrpred": ("mixtcrpred_runtime_error", "MIXTCRPRED_PYTHON"),
@@ -151,7 +154,7 @@ def _probe_python(name, timeout):
         if name in _SIDECAR_PROBES:
             function_name, variable = _SIDECAR_PROBES[name]
             python = resolve_sidecar_python(environment_variable=variable)
-            probe = getattr(import_module("." + name, __package__), function_name)
+            probe = getattr(import_module("." + name.replace("-", "_"), __package__), function_name)
             failure = probe(python, timeout=timeout)
         else:
             python = sys.executable
@@ -293,7 +296,31 @@ def _probe_deepimmuno(path):
     return _ProbeResult(True, reproduced, detail)
 
 
+def probe_repitope(status, timeout):
+    """Probe only the runtime selected for an already validated local data source."""
+    from .repitope import (
+        DEFAULT_DOCKER_IMAGE, REPITOPE_DOCKER_IMAGE_ENV, REPITOPE_RSCRIPT_ENV,
+        repitope_runtime_available,
+    )
+    if status.model_name == "table":
+        return _ProbeResult(True, None, "Validated local CSV for precomputed lookup only.")
+    available, detail = repitope_runtime_available(
+        status.model_name, timeout=timeout,
+        docker_image=os.getenv(REPITOPE_DOCKER_IMAGE_ENV, DEFAULT_DOCKER_IMAGE).strip(),
+        rscript_executable=os.getenv(REPITOPE_RSCRIPT_ENV) or "Rscript")
+    if not available:
+        if status.model_name == "rscript":
+            detail += ". Set REPITOPE_RSCRIPT to Rscript with the Repitope package installed."
+        else:
+            detail += ". Check Docker and set REPITOPE_DOCKER_IMAGE to a local Repitope image."
+    else:
+        detail += ". Data files were located. Inference was not tested."
+    return _ProbeResult(available, None, detail)
+
+
 def _run_probe(status, timeout):
+    if status.name == "repitope":
+        return probe_repitope(status, timeout)
     if status.name in _SIDECAR_PROBES or status.name in ("mhcflurry", "mhcflurry-affinity"):
         return _probe_python(status.name, timeout)
     if status.name == "deepimmuno":

@@ -30,6 +30,10 @@ mhctools runs in.
 | `NETTCR_DIR` | [NetTCR](predictors/tcr.md#nettcr) | A NetTCR checkout. |
 | `PEPTIVERSE_HOME`, `PEPTIVERSE_ESM_HOME` | [PeptiVerse half-life](predictors/peptide-pk.md#peptiverse), [CPP](predictors/uptake.md#peptiverse-cpp) | The pinned PeptiVerse snapshot and local ESM2 weights. |
 | `PLIFEPRED2_HOME`, `PFEATURE_HOME` | [PlifePred2](predictors/peptide-pk.md#plifepred2) | The `plifepred2` 1.1.0 package (`PFEATURE_HOME` optional; defaults to bundled `comp/`). |
+| `REPITOPE_SCORE_TABLE` | [Repitope](predictors/immunogenicity.md#repitope) | Precomputed score CSV. Takes precedence in automatic mode. Inventory accepts local files only. |
+| `REPITOPE_DATA_DIR` | Repitope | Directory containing Repitope data files, directly or under `data/in/`. |
+| `REPITOPE_RSCRIPT` | Repitope | Rscript executable path or command. Selects local R in automatic mode when no table is configured. |
+| `REPITOPE_DOCKER_IMAGE` | Repitope | Local image for the Docker backend. Defaults to `repitope:latest`. |
 | `TLIMMUNO2_HOME` | [TLimmuno2](predictors/immunogenicity.md#tlimmuno2) | A TLimmuno2 clone. |
 | `TULIP_HOME` | [Tulip](predictors/tcr.md#tulip) | A TULIP-TCR checkout. |
 

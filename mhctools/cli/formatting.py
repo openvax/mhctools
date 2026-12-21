@@ -35,7 +35,7 @@ def format_table(headers, rows, *, stream=None):
 def display_version(version):
     if not version:
         return "-"
-    if len(version) == 40 and all(c in string.hexdigits for c in version):
+    if len(version) in (40, 64) and all(c in string.hexdigits for c in version):
         return version[:12]
     return version
 

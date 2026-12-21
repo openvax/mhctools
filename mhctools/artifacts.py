@@ -652,7 +652,90 @@ def _smm_status():
         version="unknown" if path else "", path=path, fetchable=False, detail=detail)
 
 
+def repitope_status():
+    """Check the default Repitope data selection without downloads or runtime probes."""
+    from .repitope import Repitope, REPITOPE_DATA_DIR_ENV, REPITOPE_SCORE_TABLE_ENV
+
+    table = os.getenv(REPITOPE_SCORE_TABLE_ENV)
+    status = ArtifactStatus(name="repitope", manager="user", status="missing",
+                            version="", path="", fetchable=False, detail="")
+    if table is not None and table.startswith(("http://", "https://")):
+        return replace(status, detail=(
+            "REPITOPE_SCORE_TABLE selects a URL. Inventory is offline. Set REPITOPE_SCORE_TABLE "
+            "to a local score CSV or unset it to select REPITOPE_DATA_DIR."))
+    try:
+        predictor = Repitope()
+        if table is not None:
+            return replace(
+                status, status="ready", model_name="table", version=predictor.table_sha256,
+                path=str(Path(table).expanduser().absolute()),
+                detail=f"Validated local score table. SHA-256 {predictor.table_sha256}. "
+                       "Only precomputed scores are available.")
+        return replace(
+            status, status="ready", model_name=predictor.backend, version="unknown",
+            path=str(Path(os.environ[REPITOPE_DATA_DIR_ENV]).expanduser().resolve()),
+            detail=f"Located {predictor.fraglib_path} and {predictor.features_path}. "
+                   f"Selected {predictor.backend}. File contents and runtime are unchecked.")
+    except (OSError, ValueError, RuntimeError, TypeError) as error:
+        hint = ("Correct REPITOPE_SCORE_TABLE or unset it to use REPITOPE_DATA_DIR."
+                if table is not None else
+                "Set REPITOPE_DATA_DIR to the directory with both .fst files "
+                "or set REPITOPE_SCORE_TABLE to a local score CSV.")
+        invalid_table = table is not None and not isinstance(error, FileNotFoundError)
+        return replace(
+            status, status="invalid" if invalid_table else "missing",
+            detail=f"{str(error).rstrip('.')}. {hint}")
+
+
+_VERIFIED_INSTALLATIONS = {"peptiverse", "peptiverse-cpp", "plifepred2"}
+
+
+def verified_installation_status(name, esm_cache=None):
+    """Inspect the wrapper's default files independently of its Python interpreter."""
+    status = ArtifactStatus(
+        name=name, status="missing", manager="user", version="",
+        path="", fetchable=False, detail="")
+    try:
+        if name == "plifepred2":
+            from .plifepred2 import UPSTREAM_VERSION, plifepred2_installation
+            hint = (f"Set PLIFEPRED2_HOME to the plifepred2=={UPSTREAM_VERSION} package directory. "
+                    "Unset PFEATURE_HOME to use its bundled comp/ directory.")
+            status = replace(status, version=UPSTREAM_VERSION, path=os.getenv("PLIFEPRED2_HOME", ""))
+            # Only read metadata beside the selected package, never the host interpreter's.
+            if status.path:
+                package = Path(status.path).expanduser().resolve()
+                if package.is_dir() and package.name == "plifepred2":
+                    packages = list(metadata.distributions(
+                        name="plifepred2", path=[str(package.parent)]))
+                    if len(packages) == 1:
+                        status = replace(status, software_version=packages[0].version or "")
+            root, resources, inventory = plifepred2_installation()
+        else:
+            from .peptiverse import UPSTREAM_REVISION, peptiverse_installation
+            from .peptiverse_cpp import peptiverse_cpp_installation
+            hint = ("Set PEPTIVERSE_HOME to the pinned PeptiVerse checkout and "
+                    "PEPTIVERSE_ESM_HOME to its local ESM2 snapshot.")
+            status = replace(status, version=UPSTREAM_REVISION, path=os.getenv("PEPTIVERSE_HOME", ""))
+            inspect = peptiverse_cpp_installation if name == "peptiverse-cpp" else peptiverse_installation
+            root, resources, inventory = inspect(esm_cache=esm_cache)
+        status = replace(status, path=root)
+        inventory.require_usable()
+    except (OSError, ValueError, RuntimeError) as error:
+        return replace(
+            status, status="missing" if isinstance(error, FileNotFoundError) else "invalid",
+            detail=f"{str(error).rstrip('.?')}. {hint}")
+    # Report the endpoint checkpoint separately from the full file/settings identity.
+    checkpoint = next(item for item in inventory.artifacts if item.role in (
+        "half_life_model_weights", "cpp_classification_weights", "natural_peptide_extra_trees"))
+    return replace(
+        status, status="ready", model_name=dict(inventory.settings)["model_variant"],
+        weights_sha256=checkpoint.sha256,
+        detail=f"Verified {len(inventory.artifacts)} files in {root} and {resources}. "
+               f"Inventory SHA-256 {inventory.identity_sha256}.")
+
+
 _STATUS_FUNCTIONS = {
+    "repitope": repitope_status,
     "weirdo": _weirdo_status,
     "smm": _smm_status,
     "calis": _calis_status,
@@ -913,13 +996,15 @@ def _manual_executable_status(name):
 
 
 def _all_names():
-    return {"phagescout"} | set(_STATUS_FUNCTIONS) | set(_SNAPSHOTS) | set(
+    return {"phagescout"} | _VERIFIED_INSTALLATIONS | set(_STATUS_FUNCTIONS) | set(_SNAPSHOTS) | set(
         _MANUAL_EXECUTABLES)
 
 
 def artifact_status(name, data_dir=None):
     """Return the current status for a named predictor's artifacts."""
     canonical = _canonical_name(name)
+    if canonical in _VERIFIED_INSTALLATIONS:
+        return verified_installation_status(canonical)
     if canonical == "phagescout":
         from .phagescout_artifacts import status
         return status(data_dir)
@@ -967,8 +1052,11 @@ def list_artifacts(names=None, data_dir=None):
             canonical = _canonical_name(name)
             if canonical not in canonical_names:
                 canonical_names.append(canonical)
+    # Both PeptiVerse endpoints can share a multi-GB ESM2 checkpoint.
+    esm_cache = {}
     return [
-        artifact_status(name, data_dir=data_dir) for name in canonical_names]
+        verified_installation_status(name, esm_cache) if name in _VERIFIED_INSTALLATIONS
+        else artifact_status(name, data_dir=data_dir) for name in canonical_names]
 
 
 def _fetch_mhcflurry(name, download_name, relative_path, version=None):
@@ -1351,7 +1439,9 @@ def fetch(
 
     status = artifact_status(canonical, data_dir=data_dir)
     if status.status == "invalid" or (
-            status.status == "missing" and (canonical in _MANUAL_EXECUTABLES or canonical == "pepsickle")):
+            status.status == "missing" and (
+                canonical in _MANUAL_EXECUTABLES or canonical in _VERIFIED_INSTALLATIONS
+                or canonical in ("pepsickle", "repitope"))):
         raise RuntimeError(status.detail)
     if canonical == "pepsickle" and status.status == "configured":
         from .integrations import integration_status

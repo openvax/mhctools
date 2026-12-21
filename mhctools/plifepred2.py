@@ -100,6 +100,7 @@ from .optional_backend import (
     inspect_artifact,
     prediction_cache_key,
     run_python_sidecar,
+    sidecar_import_error,
 )
 from .peptide_input import coerce_peptide_inputs, sequence_only_chemistry_error
 from .pred import Kind, MeasurementContext, PeptideResult, Prediction
@@ -216,8 +217,8 @@ def _find_plifepred2_home(plifepred2_home=None):
     for relative in (_SEQUENCE_MODEL, _SEQUENCE_FEATURES):
         if not Path(candidate, relative).is_file():
             raise FileNotFoundError(
-                "%s not found in %r — is this an installed plifepred2 1.1.0 package?"
-                % (relative, candidate))
+                f"{relative} not found in {candidate!r}. PlifePred2 requires the "
+                f"plifepred2 {UPSTREAM_VERSION} package layout.")
     return candidate
 
 
@@ -252,8 +253,19 @@ def _find_pfeature_home(pfeature_home=None, plifepred2_home=None):
     return candidate
 
 
-def _artifact_inventory(
-        plifepred2_home, pfeature_home, assume_log10_seconds):
+def plifepred2_runtime_error(python, timeout=120):
+    """Check the isolated estimator and descriptor dependencies without loading weights."""
+    from .plifepred2_sidecar import _EXPECTED_SCIKIT_LEARN
+    return sidecar_import_error(
+        python, "import joblib, pandas, scipy, rdkit, networkx, six\n"
+        "from sklearn.exceptions import InconsistentVersionWarning",
+        timeout=timeout, sklearn_version=_EXPECTED_SCIKIT_LEARN)
+
+
+def plifepred2_installation(plifepred2_home=None, pfeature_home=None, assume_log10_seconds=False):
+    """Resolve the package and descriptor roots and inspect both sets of files."""
+    plifepred2_home = _find_plifepred2_home(plifepred2_home)
+    pfeature_home = _find_pfeature_home(pfeature_home, plifepred2_home=plifepred2_home)
     artifacts = []
     for relative, (role, expected_sha256, serialization) in (
             _PLIFEPRED2_ARTIFACTS.items()):
@@ -271,7 +283,7 @@ def _artifact_inventory(
             path=Path(pfeature_home) / relative,
             expected_sha256=expected_sha256,
             serialization=serialization))
-    return backend_inventory(
+    return plifepred2_home, pfeature_home, backend_inventory(
         spec=PLIFEPRED2_BACKEND_SPEC,
         artifacts=artifacts,
         settings={
@@ -323,16 +335,11 @@ class PlifePred2(AlleleFreePredictor):
             assume_log10_seconds=False,
             allow_unverified_assets=False,
             subprocess_timeout=300):
-        self.plifepred2_home = _find_plifepred2_home(plifepred2_home)
-        self.pfeature_home = _find_pfeature_home(
-            pfeature_home, plifepred2_home=self.plifepred2_home)
+        self.plifepred2_home, self.pfeature_home, self.artifact_inventory = (
+            plifepred2_installation(plifepred2_home, pfeature_home, assume_log10_seconds))
         self.plifepred2_python = resolve_sidecar_python(plifepred2_python, "PLIFEPRED2_PYTHON")
         self.assume_log10_seconds = assume_log10_seconds
         self.subprocess_timeout = subprocess_timeout
-        self.artifact_inventory = _artifact_inventory(
-            self.plifepred2_home,
-            self.pfeature_home,
-            self.assume_log10_seconds)
         self.artifact_inventory.require_usable(
             allow_unverified=allow_unverified_assets)
         self.last_qc = pd.DataFrame()

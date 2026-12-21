@@ -77,6 +77,7 @@ DEFAULT_MODEL_FILENAME = "Repitope_MHCI_Human_Model.rds"
 REPITOPE_DATA_DIR_ENV = "REPITOPE_DATA_DIR"
 REPITOPE_SCORE_TABLE_ENV = "REPITOPE_SCORE_TABLE"
 REPITOPE_DOCKER_IMAGE_ENV = "REPITOPE_DOCKER_IMAGE"
+REPITOPE_RSCRIPT_ENV = "REPITOPE_RSCRIPT"
 
 VALID_BACKENDS = frozenset(("auto", "table", "docker", "rscript"))
 VALID_MODES = frozenset(("auto", "score", "predict"))
@@ -405,8 +406,8 @@ class Repitope(AlleleFreePredictor):
     backend : {'auto', 'table', 'docker', 'rscript'}
         Execution backend. ``'auto'`` selects ``'table'`` when
         ``score_table_path`` (or ``REPITOPE_SCORE_TABLE``) is configured,
-        ``'rscript'`` when ``rscript_executable`` is explicitly passed, or
-        ``'docker'`` otherwise.
+        ``'rscript'`` when ``rscript_executable`` or ``REPITOPE_RSCRIPT`` is
+        configured, or ``'docker'`` otherwise.
     score_table_path : path-like or URL str, optional
         Precomputed Repitope score CSV (e.g. ``ScoreDF_MHCI_RepitopeV3.csv``)
         for fast offline table lookup.
@@ -494,6 +495,8 @@ class Repitope(AlleleFreePredictor):
         env_table = os.environ.get(REPITOPE_SCORE_TABLE_ENV)
         resolved_table = score_table_path if score_table_path is not None else env_table
 
+        if rscript_executable is None:
+            rscript_executable = os.getenv(REPITOPE_RSCRIPT_ENV) or None
         if backend == "auto":
             if resolved_table is not None:
                 resolved_backend = "table"
@@ -525,7 +528,7 @@ class Repitope(AlleleFreePredictor):
         self.rscript_executable = rscript_executable or "Rscript"
 
         self._score_table: dict[str, tuple[float, float | None]] | None = None
-        self._table_sha256: str = ""
+        self.table_sha256: str = ""
         self.fraglib_path: Path | None = None
         self.features_path: Path | None = None
         self.model_path: Path | None = None
@@ -535,7 +538,7 @@ class Repitope(AlleleFreePredictor):
                 raise ValueError(
                     "Repitope(backend='table') requires score_table_path or "
                     f"{REPITOPE_SCORE_TABLE_ENV}")
-            self._score_table, self._table_sha256 = load_repitope_score_table(
+            self._score_table, self.table_sha256 = load_repitope_score_table(
                 resolved_table, expected_sha256=score_table_sha256)
         else:
             data_dir_raw = (
@@ -582,7 +585,7 @@ class Repitope(AlleleFreePredictor):
     def predictor_version(self) -> str:
         """Exact backend, scoring mode, and artifact/table identity for caching."""
         if self.backend == "table":
-            return f"repitope-3.1.7:table:{self._table_sha256[:12]}"
+            return f"repitope-3.1.7:table:{self.table_sha256[:12]}"
         if self.backend == "docker":
             return f"repitope-3.1.7:docker:{self.docker_image}:mode={self.mode}:fast={int(self.fast_mode)}"
         return f"repitope-3.1.7:rscript:mode={self.mode}:fast={int(self.fast_mode)}"

@@ -370,7 +370,7 @@ def prediction_cache_key(peptide_input, inventory):
     return hashlib.sha256(encoded).hexdigest()
 
 
-_OFFLINE_BOOTSTRAP = """
+_DISABLE_NETWORK = """
 import runpy
 import socket
 import sys
@@ -382,9 +382,39 @@ socket.socket.connect = _network_disabled
 socket.socket.connect_ex = _network_disabled
 socket.create_connection = _network_disabled
 socket.getaddrinfo = _network_disabled
+"""
+
+_OFFLINE_BOOTSTRAP = _DISABLE_NETWORK + """
 sys.argv = sys.argv[1:]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """.strip()
+
+
+def sidecar_environment(environment=None):
+    """Set the same offline and user-site policy for probes and inference."""
+    env = dict(os.environ if environment is None else environment)
+    env.update({
+        "HF_DATASETS_OFFLINE": "1",
+        "HF_HUB_OFFLINE": "1",
+        "PYTHONNOUSERSITE": "1",
+        "TRANSFORMERS_OFFLINE": "1",
+        "WANDB_MODE": "offline",
+    })
+    return env
+
+
+def sidecar_import_error(python, imports, timeout, sklearn_version=None):
+    """Run a bounded offline import check without loading executable model files."""
+    from .process_helpers import interpreter_error
+    source = _DISABLE_NETWORK
+    if sklearn_version:
+        source += (
+            "import sklearn\n"
+            f"if sklearn.__version__ != {sklearn_version!r}:\n"
+            f"    raise RuntimeError('Requires scikit-learn=={sklearn_version}, got ' "
+            "+ sklearn.__version__)\n")
+    return interpreter_error(
+        python, source + imports, timeout=timeout, env=sidecar_environment())
 
 
 def run_python_sidecar(
@@ -396,14 +426,7 @@ def run_python_sidecar(
         timeout: Optional[float] = None,
         environment: Optional[Mapping[str, str]] = None):
     """Run a prediction-only Python sidecar with network access disabled."""
-    env = dict(os.environ if environment is None else environment)
-    env.update({
-        "HF_DATASETS_OFFLINE": "1",
-        "HF_HUB_OFFLINE": "1",
-        "PYTHONNOUSERSITE": "1",
-        "TRANSFORMERS_OFFLINE": "1",
-        "WANDB_MODE": "offline",
-    })
+    env = sidecar_environment(environment)
     command = [
         python,
         "-c",
