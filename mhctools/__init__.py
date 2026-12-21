@@ -413,6 +413,13 @@ if TYPE_CHECKING:
         BigMHC_EL as BigMHC_EL,
         BigMHC_IM as BigMHC_IM,
     )
+    from .checkpoint_audit import (
+        audit_checkpoint_benchmark as audit_checkpoint_benchmark,
+        checkpoint_benchmark_path as checkpoint_benchmark_path,
+    )
+    from .checkpoint_benchmark import (
+        evaluate_checkpoint_benchmark as evaluate_checkpoint_benchmark,
+    )
     from .checkpoint_models import (
         MHCPrime as MHCPrime,
         HLAIIPred as HLAIIPred,
@@ -695,6 +702,9 @@ _LAZY_IMPORTS = {
     "BigMHC": (".bigmhc", "BigMHC"),
     "BigMHC_EL": (".bigmhc", "BigMHC_EL"),
     "BigMHC_IM": (".bigmhc", "BigMHC_IM"),
+    "audit_checkpoint_benchmark": (".checkpoint_audit", "audit_checkpoint_benchmark"),
+    "checkpoint_benchmark_path": (".checkpoint_audit", "checkpoint_benchmark_path"),
+    "evaluate_checkpoint_benchmark": (".checkpoint_benchmark", "evaluate_checkpoint_benchmark"),
     "MHCPrime": (".checkpoint_models", "MHCPrime"),
     "HLAIIPred": (".checkpoint_models", "HLAIIPred"),
     "PREpiBind": (".checkpoint_models", "PREpiBind"),
@@ -731,7 +741,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.36.0"
+__version__ = "4.37.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

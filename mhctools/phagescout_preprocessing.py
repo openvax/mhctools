@@ -17,7 +17,10 @@ routing). Structural classifiers remain strictly separate.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
+import json
 import math
+from pathlib import Path
 import re
 from types import MappingProxyType
 from typing import Mapping, Optional, Tuple
@@ -27,6 +30,16 @@ import pandas as pd
 
 from .peptide_input import CANONICAL_AMINO_ACIDS
 from .phagescout import ENZYMES, PhageScout
+
+
+# Phage-only RDS files in Zenodo 21387981, verified against the deposit's MD5
+# values before hashing. Structural and joint boosters are different models.
+PHAGESCOUT_BOOSTERS = {
+    ("ELANE", False): "204f0f370feaf01f9097ee1ef08744b5f554c0b11bba865b530bf2d940f1e777",
+    ("ELANE", True): "713d4b42cfb7443061b93dba51bb905b7afefac78a910fd69256ffdd91df2e28",
+    ("CTSG", False): "66ad3deb68b6f7b73cbf9028df39ff9244aafd79e248e496f2f93eb7ab83b4e2",
+    ("CTSG", True): "f98247ce7b8669f90e4ac7c168091e9b18e7ad90e009c2d5daf700701a3d9a28",
+}
 
 
 PHAGESCOUT_BASE_FEATURES: Tuple[str, ...] = (
@@ -208,6 +221,48 @@ class PhageScoutImputationMedians:
             cleaned[key] = float(val)
         object.__setattr__(self, "medians", MappingProxyType(cleaned))
 
+    @classmethod
+    def from_json(cls, path, *, source_url, expected_sha256):
+        """Read a separately supplied training vector tied to a specific released booster.
+
+        Parameters
+        ----------
+        path : path-like
+            JSON with enzyme, balanced, booster_sha256, feature_names and train_medians.
+            The last two fields must be aligned arrays in the native feature order.
+        source_url : str
+            Publisher's URL for the median vector.
+        expected_sha256 : str
+            Independently obtained SHA-256 for the JSON bytes. The digest verifies
+            identity only. The caller must establish the publisher and provenance.
+
+        Returns
+        -------
+        PhageScoutImputationMedians
+            Training values bound to the named phage-only booster.
+        """
+        raw = Path(path).read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        if digest != expected_sha256:
+            raise ValueError(f"Training medians SHA-256 mismatch at {path}. Check the publisher's digest.")
+        data = json.loads(raw)
+        fields = {"enzyme", "balanced", "booster_sha256", "feature_names", "train_medians"}
+        if not isinstance(data, dict) or set(data) != fields:
+            raise ValueError(f"Expected PhageScout median fields {sorted(fields)}")
+        enzyme, balanced = data["enzyme"], data["balanced"]
+        if not isinstance(enzyme, str) or enzyme not in ENZYMES or not isinstance(balanced, bool):
+            raise ValueError("Expected ELANE or CTSG and an explicit balanced boolean")
+        booster = PHAGESCOUT_BOOSTERS[enzyme, balanced]
+        if data["booster_sha256"] != booster:
+            raise ValueError(f"Wrong Zenodo 21387981 booster digest for {enzyme}, balanced={balanced}")
+        if data["feature_names"] != list(PHAGESCOUT_CLASSIFIER_FEATURES):
+            raise ValueError("Training medians must follow the released 18-feature order")
+        values = data["train_medians"]
+        if not isinstance(values, list) or len(values) != len(PHAGESCOUT_CLASSIFIER_FEATURES):
+            raise ValueError("Expected all 18 training medians")
+        return cls(enzyme, balanced, dict(zip(PHAGESCOUT_CLASSIFIER_FEATURES, values, strict=True)),
+                   source_url, digest, f"zenodo.21387981:{booster}")
+
     @property
     def booster_identity(self) -> str:
         """Canonical booster identifier preserving enzyme and balanced/unbalanced split."""
@@ -366,6 +421,9 @@ def prepare_phagescout_classifier_matrix(
         raise ValueError("enzyme must be one of %s, got %r" % (sorted(ENZYMES), enzyme))
     if not isinstance(balanced, bool):
         raise ValueError("balanced must be a bool")
+    duplicates = set(landscape.columns[landscape.columns.duplicated()]) & set(PHAGESCOUT_CLASSIFIER_FEATURES)
+    if duplicates:
+        raise ValueError(f"Duplicate classifier features {sorted(duplicates)}")
     missing_cols = [c for c in PHAGESCOUT_CLASSIFIER_FEATURES if c not in landscape.columns]
     if missing_cols:
         raise ValueError("landscape is missing PhageScout classifier features: %s" % missing_cols)
@@ -373,7 +431,9 @@ def prepare_phagescout_classifier_matrix(
     booster_id = "phagescout-%s-phage-%s" % (
         enzyme.lower(), "balanced" if balanced else "unbalanced")
     raw_matrix = landscape.loc[:, list(PHAGESCOUT_CLASSIFIER_FEATURES)].to_numpy(dtype=float, copy=True)
-    nan_mask = ~np.isfinite(raw_matrix)
+    if np.isinf(raw_matrix).any():
+        raise ValueError("Infinite PhageScout features are invalid. Recheck the raw landscape before imputation.")
+    nan_mask = np.isnan(raw_matrix)
     has_missing = bool(np.any(nan_mask))
 
     if imputation_medians is not None:

@@ -3,6 +3,54 @@
 See the [technical report](technical-report.md) for the training and validation
 splits and test-set overlap of MHCPrime, HLAIIPred and PREpiBind.
 
+## Checkpoint comparisons
+
+Get the [versioned data](https://github.com/openvax/mhctools/releases/tag/checkpoint-benchmarks-v1)
+with `mhctools benchmark --fetch-checkpoints`. This verifies each file's
+size and SHA-256. The data bundle is under 0.5 MiB. Only the optional
+rebuild needs the full upstream split files (about 762 MiB).
+
+```sh
+mhctools benchmark --audit-checkpoints --out audit.json
+DATACACHE_OFFLINE=1 mhctools benchmark --audit-checkpoints --out offline-audit.json
+```
+
+For scoring, install the [checkpoint runtimes](artifacts.md) and fetch the
+benchmark data first. For example, to compare the two class II presentation
+models on the same 396 rows, run
+
+```sh
+python -m pip install 'mhctools[hlaiipred,prepibind]'
+mhctools fetch hlaiipred --runtime
+mhctools fetch prepibind --runtime
+mhctools benchmark --fetch-checkpoints
+mhctools benchmark --checkpoint-cohort human-ii-ms --out class-ii.json
+```
+
+Pass `--model hlaiipred` or `--model prepibind-ms` to limit this run.
+Use the same `--data-dir PATH` for data and runtime commands if you override
+the default. Other cohorts are `human-i-ms` (MHCPrime), `human-binding`
+(PREpiBind qualitative), `prepibind-ic50-500` and `prepibind-ic50-1000`.
+Each endpoint has a fixed evaluation type and eligible models.
+
+```python
+from mhctools import checkpoint_benchmark_path, evaluate_checkpoint_benchmark
+
+directory = checkpoint_benchmark_path(download=True)
+report = evaluate_checkpoint_benchmark("human-ii-ms")
+for name, run in report["models"].items():
+    print(name, run["count"], run["metrics"])
+```
+
+`audit_checkpoint_benchmark()` rebuilds and compares the tables and counts.
+The scoring report links each score to its `record` in `cohorts.csv.gz`,
+records software and weight versions separately and rejects missing or
+misaligned predictions. MS comparisons use matched background controls.
+Binding comparisons use experimental labels. The [technical report](technical-report.md#frozen-checkpoint-comparisons)
+explains the overlap screens and why full independence remains unverified.
+
+## Supplied measurements
+
 `mhctools benchmark` compares predictions with experimental measurements
 without discarding the assay context of either. It reads a JSON file of
 measurements, optional predictions and optional model lineages, and writes a

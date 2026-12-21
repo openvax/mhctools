@@ -130,9 +130,21 @@ six sequence features (`PHAGESCOUT_CLASSIFIER_FEATURES`).
 normalization and parent-slice contract, support complete-row scoring without
 imputation (`allow_complete_rows_only=True`), and require verified, checksummed
 `PhageScoutImputationMedians` for sparse rows (refusing to fabricate missing
-training medians). Because the released Zenodo 21387981 RDS boosters still omit
-the authors' `train_medians` vectors, automatic imputed new-sequence booster
-inference remains tracked in
+training medians). Duplicate feature columns and infinite values are errors.
+
+The [authors’ notebook](https://github.com/YuEnoch/PhageScout/blob/663e5189d31b6ce74493f26bec27a4ec2b7d1963/PhageScout_code.Rmd#L3477-L3528)
+computes `train_medians` separately from the model written to disk. The four
+[deposited phage-only boosters](https://zenodo.org/records/21387981) omit
+these vectors. If a publisher supplies a vector and independent digest,
+`PhageScoutImputationMedians.from_json(path, source_url=url, expected_sha256=digest)`
+checks the file SHA-256 and requires `enzyme`, `balanced`, `booster_sha256`,
+`feature_names` and `train_medians`. The last two are arrays in the exact
+18-feature order. The loader checks the specified booster against the
+deposit and requires finite values. Callers must verify the source of the
+values. A matching checksum alone cannot identify the training set.
+
+Automatic imputation remains open in [#521](https://github.com/openvax/mhctools/issues/521)
+and in
 [known gaps](../known-gaps.md#cleavage-validation-and-coverage).
 Structural classifiers additionally require actual applicable structure
 features. Balanced-classifier output and normalized landscape scores are

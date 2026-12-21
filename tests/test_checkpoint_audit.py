@@ -1,0 +1,136 @@
+"""Compact split fixtures exercise exclusions without fetching upstream corpora."""
+
+import csv
+import gzip
+import hashlib
+import json
+
+import pytest
+
+from mhctools import checkpoint_benchmark_path
+from mhctools import checkpoint_audit as audit
+from mhctools.cli.script import main
+
+
+DR = "HLA-DRB1*01:01"
+CLIP = "PVSKMRMATPLLMQA"
+
+
+def test_verify_offline_download_damage_and_repair(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "upstream.json"
+    source.write_bytes(b'{"release":1}')
+    spec = {"version": "audit-test",
+            "assets": {"audit.json": {"size": source.stat().st_size,
+                                       "sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                                       "url": source.as_uri()}}}
+    monkeypatch.setattr(audit, "load_json_resource", lambda filename: spec)
+    monkeypatch.setenv("DATACACHE_OFFLINE", "1")
+    other = tmp_path / "custom cache"
+    with pytest.raises(ValueError, match="--fetch-checkpoints"):
+        checkpoint_benchmark_path(other)
+    main(["benchmark", "--data-dir", str(other), "--fetch-checkpoints"])
+    installed = checkpoint_benchmark_path(other)
+    assert json.loads(capsys.readouterr().out)["path"] == str(installed)
+    assert installed.is_relative_to(other)
+    (installed / "audit.json").write_bytes(b'{"release":0}')
+    with pytest.raises(ValueError, match="invalid"):
+        checkpoint_benchmark_path(other)
+    repaired = checkpoint_benchmark_path(other, download=True)
+    assert (repaired / "audit.json").read_bytes() == source.read_bytes()
+
+
+def test_mhcprime_reuse_screen_is_across_alleles_and_ignores_label(tmp_path):
+    rows = {
+        "train_data": ["0,AAGIGILTV,A0201,1", "1,KLIDDQDVSI,B0702,0"],
+        "test_data": ["0,AAGIGILTV,A0301,0", "1,ERALLPLEL,A0201,1"],
+        "test_data_1_99": ["0,ERALLPLEL,A0201,1"],
+    }
+    for split, content in rows.items():
+        with gzip.open(tmp_path / f"ms_{split}.csv.gz", "wt") as stream:
+            stream.write(",seq,allele,label\n" + "\n".join(content) + "\n")
+    sequences = ["AAGIGILTV", "KLIDDQDVSI", "ERALLPLEL", "SLLMWITQC"]
+    study = [{"linear_sequence": p, "mhc_allele_name": "HLA-A*02:01", "qualitative_measure": "Positive",
+              "parent_source_antigen_iri": "UNIPROT:P18089", "elution_id": n, "structure_id": n}
+             for n, p in enumerate(sequences)]
+    background = {s.encode() for s in sequences}
+    counts, unseen = audit.mhcprime_split(tmp_path, tmp_path, {"1048681": study}, background)
+    assert counts["shared_pairs"] == 0 and counts["shared_peptides"] == 1
+    assert counts["extension_matches"] == 1 and counts["novel_positive"] == 1
+    assert unseen == [study[-1]] and background == {b"SLLMWITQC"}
+
+
+def test_class_ii_split_requires_single_allele_and_blocks_validation_windows(tmp_path):
+    header = ["peptide", "presented"] + [f"allele{i}" for i in range(1, 15)]
+    for name, peptides in {
+        "train": ["AAGIGILTV"],
+        "valid": ["PVSKMRMAT", "KRFHATISF"],
+        "test": [CLIP, "KRFHATISF", "MRMATPLLMQALPMG", "AAGIGILT", "SLLMWITQC"],
+    }.items():
+        rows = [[p, 1, "DRB1*01:01", "DRB1*03:01" if p == "SLLMWITQC" else "0"] + ["0"] * 12
+                for p in peptides]
+        audit.write_table(tmp_path / f"{name}_positive.csv", header, rows)
+    (tmp_path / "DRA_DPA_DQA_pseudosequence.fasta").write_text(">DRA*01:01:01:01\n")
+    (tmp_path / "DRB_DPB_DQB_pseudosequence.fasta").write_text(">DRB1*01:01\n")
+    audit.write_table(tmp_path / "strazar_hlaiipred_benchmark.csv", ("peptide", "allele", "presented"),
+                      [("MRMATPLLMQALPMG", DR, 1)])
+    audit.write_table(tmp_path / "ada_hlaiipred_benchmark.csv", ("VH", "VL"), [("ERALLPLEL", "GVVDGLHTV")])
+    counts, blocked, _ = audit.hlaiipred_split(tmp_path, tmp_path)
+    assert counts["valid_test"] == counts["shorter_than_nine"] == 1
+    assert counts["single_supported"] == 1
+    assert {"ERALLPLEL", "SLLMWITQC", "PVSKMRMAT"} <= blocked
+    with gzip.open(tmp_path / "hlaiipred-test-rows.csv.gz", "rt") as stream:
+        assert list(csv.reader(stream))[1:] == [["3", "1", "1"]]
+
+
+def test_binding_rejects_conflicting_labels_and_nested_sequences():
+    def measured(p, result, i):
+        return dict(elution_id=i, linear_sequence=p, mhc_allele_name=DR, qualitative_measure=result,
+                    assay_names="qualitative binding|cellular MHC/direct/fluorescence",
+                    parent_source_antigen_iri="UNIPROT:P04233")
+
+    rows = [measured(CLIP, "Positive-Low", 1), measured(CLIP, "Negative", 2),
+            measured("MRMATPLLMQALPMG", "Positive", 3), measured("KMRMATPLLMQALPM", "Negative", 4)]
+    accepted = []
+    stats = audit.human_binding(rows, {"LLMQALPMG"}, {"HLA-DRA*01:01", DR}, accepted)
+    assert stats["conflicting_rows"] == 2 and stats["shared_window"] == 1
+    assert len(accepted) == 1 and accepted[0][1] == "IEDB/4" and accepted[0][5] == "negative"
+
+
+def test_matched_controls_are_reproducible_and_exclusions_visible():
+    cases = [("row2", "ERALLPLEL", "HLA-A*02:01", "A"), ("row1", "AAGIGILTV", "HLA-A*02:01", "A"),
+             ("row3", "AAGIGILTV", "HLA-A*02:01", "B")]
+    parents = {"A": "AAGIGILTVSLLMWITQCERALLPLEL", "B": "SLLMWITQC"}
+    blocked = {c[1] for c in cases}
+    first, second = [], []
+    for batch, result in ((cases, first), (reversed(cases), second)):
+        counts = audit.matched_controls("human-i-ms", list(batch), parents, lambda p: p not in blocked, result)
+        assert counts == {"candidates": 3, "matched": 2, "parent_mismatch": 1}
+    assert first == second
+    controls = [row[2] for row in first if row[5] == "decoy"]
+    assert len(set(controls)) == 2
+    assert all(p in parents["A"] and len(p) == 9 and p not in blocked for p in controls)
+
+
+def test_prepibind_folds_and_shared_pairs_for_different_ic50_cutoffs(tmp_path):
+    key = DR + "_HLA-DRA*01:01"
+    audit.write_table(tmp_path / "HLA2_IMGT_MSA_idx_edit.csv", ["HLA_Name"], [[c] for c in key.split("_")])
+    header = ("Epi_Seq", "HLA_Name", "HLA_Name_full", "Fold", "Target", "Target_500", "Target_1000")
+    train = [(CLIP, key, DR, i, 1, 1, 1) for i in range(5)] + [(CLIP, key, DR, 2, 1, 1, 1)]
+    test = [(CLIP, key, DR, "", 1, 1, 1), ("KMRMATPLLMQALPM", key, DR, "", 1, 1, 1),
+            ("AATGAATAATGGYKV", key, DR, "", 1, 0, 1),
+            ("KRFHATISFIFSIFF", key, "HLA-DRB1*03:01", "", 1, 1, 1)]
+    for arm in ("full", "ms_ql", "ic50"):
+        (tmp_path / arm).mkdir()
+        audit.write_table(tmp_path / arm / "train.csv", header, train)
+        audit.write_table(tmp_path / arm / "test.csv", header, test)
+    accepted = []
+    stats, blocked, _ = audit.prepibind_splits(tmp_path, tmp_path, accepted)
+    assert stats["prepibind-ic50-500"]["validation"] == 2
+    assert stats["prepibind-ic50-1000"]["fit"] == 5
+    assert stats["prepibind"]["pair_reuse"] == 1
+    assert "KRFHATISF" in blocked
+    assert len(accepted) == 2 and accepted[0][1:4] == accepted[1][1:4] == (
+        "ic50/test.csv#3", "AATGAATAATGGYKV", DR)
+    assert [r[5] for r in accepted] == ["negative", "positive"]
+    with gzip.open(tmp_path / "prepibind-test-rows.csv.gz", "rt") as stream:
+        assert list(csv.reader(stream))[1:] == [["full", "3"], ["ms_ql", "3"], ["ic50", "3"]]
