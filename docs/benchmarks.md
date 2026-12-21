@@ -1,5 +1,8 @@
 # Assay-aware benchmarks
 
+See the [technical report](technical-report.md) for the training and validation
+splits and test-set overlap of MHCPrime, HLAIIPred and PREpiBind.
+
 `mhctools benchmark` compares predictions with experimental measurements
 without discarding the assay context of either. It reads a JSON file of
 measurements, optional predictions and optional model lineages, and writes a

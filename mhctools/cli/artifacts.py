@@ -298,6 +298,10 @@ def make_fetch_parser():
         "--accept-license",
         action="store_true",
         help="Confirm acceptance when an upstream license requires it")
+    parser.add_argument(
+        "--runtime", action="store_true",
+        help="Also fetch pinned Python inference code for mhcprime, hlaiipred or prepibind. "
+             "Install the matching Python extra separately.")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument(
         "--model", dest="models", action="append", metavar="NAME",
@@ -333,6 +337,8 @@ def fetch_main(args_list=None):
             all_models=args.all_models,
             high_confidence=args.high_confidence,
         )
+        if args.runtime:
+            fetch_kwargs["runtime"] = True
         if args.allow_non_specific:
             fetch_kwargs["include_non_specific"] = True
         with _configure_fetch_logging():

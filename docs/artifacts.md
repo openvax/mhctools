@@ -157,11 +157,29 @@ The alignment runtime check uses a short control after file verification.
 Indexing the full human reference during prediction needs substantially more
 memory than its compressed size.
 
-MHCPrime, HLAIIPred and PREpiBind provide **model files only**. The installer
-does not execute downloaded code, deserialize weights or install inference
-dependencies. Use `--check located` for these entries. The separate
-[PRIME](predictors/immunogenicity.md#prime) immunogenicity wrapper uses the
-Gfeller lab executable.
+For [MHCPrime](predictors/binding.md#mhcprime), [HLAIIPred](predictors/binding.md#hlaiipred)
+and [PREpiBind](predictors/binding.md#prepibind), plain `fetch` installs the
+model files. Add `--runtime` to get the pinned upstream inference source.
+Install the matching extras in the interpreter that will run inference.
+
+```sh
+python -m pip install 'mhctools[mhcprime,hlaiipred,prepibind]'
+for name in mhcprime hlaiipred prepibind
+do
+    mhctools fetch "$name" --runtime
+done
+mhctools predictors mhcprime hlaiipred prepibind --check reproduced --timeout 120 --strict
+```
+
+The Python equivalent is `MHCPrime.fetch()`, `HLAIIPred.fetch()` or
+`PREpiBind.fetch()`. Installation verifies files without executing them.
+Prediction runs the verified modules in an offline CPU subprocess. Inventory
+reports the source revision separately from the model revision and weights
+digest. The reproduction check compares one human control per default model
+against direct upstream inference, including PREpiBind qualitative only.
+See the [validation report](technical-report.md) for all four PREpiBind modes.
+For an offline machine, transfer the model and source directories under
+`artifacts/<name>/` together and install the dependencies separately.
 
 For offline installation, copy the directory shown by `mhctools ls` from a
 connected machine or supply the matching pinned FASTA. Keep relative paths

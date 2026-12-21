@@ -1,8 +1,8 @@
 """Immutable releases of reference corpora and external predictor data.
 
 Each manifest is consumed directly by datacache for online installation,
-offline import and verification. The files are data, never imported or
-deserialized by the installer.
+offline import and verification. The installer never imports upstream source or
+deserializes model weights. Only the inference subprocess runs those modules.
 """
 
 from dataclasses import dataclass
@@ -110,4 +110,109 @@ BUNDLES = {
             "e94fe6c542c242d69db64c087926a1e727bbffd5",
             ("emb_hla_esmc_small_0430.h5", 133104384,
              "6d1891a488fc1616d29e816e83b5ca44eeb152ed9a60df892710f20df6b9fa86"))),
+}
+
+
+# Executable sources are acquired only on explicit request and pinned separately
+# from weights. No training data or benchmark outputs enter a runtime.
+PREPIBIND_SOURCE = "646390a5db6fb6081d500fbcb10740f5ea3c9917"
+SOURCES = {
+    "mhcprime": ModelBundle(
+        "ntranoslab/MHCPrime", MHCPRIME,
+        release_files(
+            f"{GITHUB}/ntranoslab/MHCPrime/{MHCPRIME}",
+            ("LICENSE", 1080,
+             "f6fc6fc52970791f12eb0a01a6ea648daf65e751f192c61ed9b4a9612e9064e7"),
+            ("src/mhcprime/__init__.py", 1802,
+             "f3a3978dac87a1bfaa83b353a0be3cd8eaf27a225bff5222b311252563db2dac"),
+            ("src/mhcprime/checkpointing.py", 7108,
+             "5754ca3cf2b231dca0cca902ef471720693f01e71cc69bff0866ed1c317674ad"),
+            ("src/mhcprime/conformer_block.py", 5237,
+             "a120370cca8d47ac3e00391a07ef7b2d1adfeaa58be60fb601622e86a36485b3"),
+            ("src/mhcprime/datasets.py", 791,
+             "7de53dc9b365d7520ec7f638b10b500a628c942508f8b265ef6cda5a573a554e"),
+            ("src/mhcprime/features.py", 16300,
+             "dbc5ca9c6eb50ce0ada78a37c3ba0b1535aab2a9bfa8ffdc596effcab45dbf1c"),
+            ("src/mhcprime/ffnn_and_activations.py", 9013,
+             "35b65713f352470348fd03348b40d30e7ed10769b29325ea396301243ab14fce"),
+            ("src/mhcprime/inference.py", 24624,
+             "ea7cda289bb21422e34af0d45724d4c8c45a35d9c73bc260305ef6b91702198a"),
+            ("src/mhcprime/losses.py", 1959,
+             "8a676d01464bcf513f763ec162110eabd026d3741a7db6b953a2a1e84134a53b"),
+            ("src/mhcprime/model.py", 26489,
+             "2e28b891fa7343ae4e22020785415c89a9257dc5c08d9870ff79cea1a1cfeb7a"),
+            ("src/mhcprime/model_utils.py", 12861,
+             "fe93c4837364550dec9bcf374d247ace0e541c071de69de172c31e4ffbe76cd0"),
+            ("src/mhcprime/preprocessing.py", 16069,
+             "d770f14fa324131a95e47101b4dad560484291e9b0fa2ea35c1151d64012af7c"),
+            ("src/mhcprime/ranking.py", 11760,
+             "3e58cb7b2bf1e6676a24b9236da5afe81cb2eae734b6a88c79473167126153ed"),
+            ("src/mhcprime/segment_embedder.py", 2401,
+             "4d670872fc9bcb214813097f73791e1392f67b831a100dba8aada51af88c5e74"),
+            ("src/mhcprime/sequence_embedders.py", 22758,
+             "ecf0720605623fbe0d9f2c49c65e84eb073a6b3c3de805faa4e7f48ead3d95d6"),
+            ("src/mhcprime/transformer_layer.py", 2706,
+             "49978da4e745f1346f199cf3157bf7243329294be2820f449d63976f4007ead5"),
+            ("src/mhcprime/utils.py", 3496,
+             "1a2417f9f8db2b6a8f3148b4c7d47b0fdc2571bca64901ffd33b677f5c46d89b"))),
+    "hlaiipred": ModelBundle(
+        "pfizer-opensource/HLAIIPred", HLAIIPRED,
+        release_files(
+            f"{GITHUB}/pfizer-opensource/HLAIIPred/{HLAIIPRED}",
+            ("LICENSE", 11357,
+             "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"),
+            ("hlapred/__init__.py", 154,
+             "16fb6104e2efaafcd663ae8a36ce289f0e7021dbe9e501f94dd63e3dffb5eb81"),
+            ("hlapred/dataset.py", 2678,
+             "aa92225f7ca261d30764869e7a42e576c31d59252551de6e09338273ee7bb626"),
+            ("hlapred/model_modules.py", 11889,
+             "2ae258aa05737daf371cb6eac8972a423f9d7966bde4a39fc7a5041417021fe3"),
+            ("hlapred/predict.py", 5389,
+             "4bb864eb46bfe0bbbbf7f0d3c118dfe678d9fe5b3739a0571708944136feeb49"),
+            ("hlapred/utils.py", 2784,
+             "9a93355b3a50afa348bdf8d32f20151b22711b6b1c9d551b60becf8696f2e82b"))),
+    "prepibind": ModelBundle(
+        "daylight-00/PREpiBind", PREPIBIND_SOURCE,
+        release_files(
+            f"{GITHUB}/daylight-00/PREpiBind/{PREPIBIND_SOURCE}",
+            ("LICENSE", 1075,
+             "f50998fc7a616ed9734fb3c2980a577e77683bc7796fdc7ce9186514b1ea8002"),
+            ("THIRD_PARTY_NOTICES.md", 7706,
+             "7f94c64c6f75a9f7a1f37176456e891c645f5af0b53ecff2972ac79b771fed62"),
+            ("configs/predict/config_demo.py", 1815,
+             "50b019c2fd70b656698c1dd13d5cd69fbd9cdd7989913829f61a7f7486d558a1"),
+            ("data/LICENSE.md", 1455,
+             "074baeb9f030a5c08756dcb30f7d988c02e5f8c230532a7dbcdcae85b83f70a8"),
+            ("data/mhc_mapping/HLA2_IMGT_MSA_idx_edit.csv", 37612,
+             "9ab30a9ba34dc4cdf91263f541c5bb0a20a17083eaf911cbcd94673c4b2abe49"),
+            ("prepibind/__init__.py", 444,
+             "810a79e523ed30176636098a24c9dea82ed1d4a47be0ec8e612ca80449b44735"),
+            ("prepibind/collate.py", 5778,
+             "0e0fcb11e49add6b3df207ae0384e194b857ff6eb45ceb3fcfd9b20ce1f44801"),
+            ("prepibind/dataprovider.py", 4563,
+             "424b33dbda622fd12a1e60e0d9e29a4dfeb8630ded722fef789413319339fd7d"),
+            ("prepibind/encoder.py", 9416,
+             "7e870439383613f6d2338c70b6456b3c26b618663ee154c6eecd3cd57cb501e9"),
+            ("prepibind/esmc/LICENSE-esm.md", 1095,
+             "b63df9ca1dd96b3b21eec226b51b236d0bd152ac20eafc43aad46bf832b48d8a"),
+            ("prepibind/esmc/__init__.py", 3129,
+             "2eb838023770909bfe39c8fb5845927a198d4aac4e56da95d2f66858cb676a53"),
+            ("prepibind/esmc/attention.py", 5874,
+             "b940761a609cffb3f51618b99eb4ec775eddc4f96626039171e16732c055aeb8"),
+            ("prepibind/esmc/blocks.py", 2996,
+             "7eff2e2d8b6dbc76755cf2ff2d89a4721c98a84acff3050dca0304aadd52775d"),
+            ("prepibind/esmc/model.py", 5127,
+             "f43939bcfdad142534006348d9dc5f3271be3d1a3ea42bf8fcae902f8aedb745"),
+            ("prepibind/esmc/regression_head.py", 878,
+             "14598aeea5c6b335aa3a24baa7d70858967adf08e5ed9e4edfc0f24853072532"),
+            ("prepibind/esmc/rotary.py", 6928,
+             "54b60e848a7d3faad06366ca1e5373d77a68afc25f97cec7849bc34a87300ebb"),
+            ("prepibind/esmc/tokenizer.py", 5039,
+             "dcdc9acb277eb50ff74217e774d71ae6ec31e093e6d1f07eaedc056b3e407cb5"),
+            ("prepibind/esmc/transformer_stack.py", 2620,
+             "6312b25f60ffd2c3184634cbdca6c9fc9f58d9f1a29eaae7c5ac7305ed35e553"),
+            ("prepibind/inference.py", 8195,
+             "35bac18739475a75db0dc11de84809138b82d8a5db437bed5b1d5190b9388667"),
+            ("prepibind/model.py", 6560,
+             "d1b10519ae8088cb7840b2b8fbcb74fc03467b13d3fe8979a66918cb29809576"))),
 }

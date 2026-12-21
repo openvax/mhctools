@@ -175,6 +175,67 @@ active default release. The modern prediction and DataFrame APIs retain the
 version; legacy `BindingPrediction` objects keep their original unversioned
 schema.
 
+## MHCPrime
+
+[MHCPrime](https://github.com/ntranoslab/MHCPrime) scores class I presentation
+for 8–14 residues and two-field HLA-A, B or C alleles. The base checkpoint
+uses no flanks. Its raw score can be negative. MHCTools reports the global
+percentile rank as 100 minus the upstream percentile so lower ranks are
+better. [PRIME](immunogenicity.md#prime) is a separate immunogenicity predictor.
+
+Install the [runtime and weights](../artifacts.md) before prediction.
+
+```python
+from mhctools import MHCPrime
+
+model = MHCPrime("HLA-A*02:01")
+rows = model.predict_dataframe(["AAGIGILTV", "SLLMWITQC"])
+```
+
+## HLAIIPred
+
+[HLAIIPred](https://github.com/pfizer-opensource/HLAIIPred) returns the
+mean presentation probability from its two released models. The wrapper
+scores one peptide and one HLA molecule at a time within each batch. An
+allele list produces separate scores for each molecule. The upstream
+runtime accepts 8–30 residues. The published training data cover 8–26.
+
+Both class II wrappers accept two-field HLA names. A DR beta chain alone
+uses DRA*01:01. For DP and DQ provide both chains. Unknown chains and
+unsupported peptides raise errors. Use `predict_pairs` for aligned inputs.
+
+```python
+from mhctools import HLAIIPred
+
+model = HLAIIPred(["HLA-DRB1*01:01", "HLA-DQA1*05:01/DQB1*02:01"])
+rows = model.predict_pairs_dataframe(["PVSKMRMATPLLMQA", "MRMATPLLMQALPMG"], model.alleles)
+```
+
+## PREpiBind
+
+[PREpiBind](https://huggingface.co/daylight-00/prepibind) uses the released
+research heads, full HLA embedding store and on-demand ESMC peptide encoding
+on CPU. MHCTools accepts the 15-residue inputs used in the released datasets.
+Choose the mode by the experimental endpoint.
+
+| Python mode | CLI name | Score |
+|---|---|---|
+| `qualitative` (default) | `prepibind` | Qualitative binding classifier |
+| `ms` | `prepibind-ms` | Mass spectrometry presentation classifier |
+| `ic50_500` | `prepibind-ic50-500` | Binding below 500 nM |
+| `ic50_1000` | `prepibind-ic50-1000` | Binding below 1,000 nM |
+
+Each mode returns a dimensionless score. The classifiers provide no
+continuous IC50 estimate. See the [technical report](../technical-report.md)
+for checkpoint selection and the limits of comparisons to published results.
+
+```python
+from mhctools import PREpiBind
+
+model = PREpiBind("HLA-DRB1*01:01", mode="ms")
+rows = model.predict_dataframe(["PVSKMRMATPLLMQA", "MRMATPLLMQALPMG"])
+```
+
 ## BigMHC
 
 [BigMHC](#bigmhc) wraps two class I models behind one constructor: `BigMHC_EL`
