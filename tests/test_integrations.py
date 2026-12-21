@@ -447,6 +447,7 @@ def test_pepsickle_shared_interpreter_is_probed_once(monkeypatch):
 def test_every_artifact_has_a_probe_or_explicit_gap():
     names = {status.name for status in integrations.list_artifacts()}
     registered = set(integrations._EXECUTABLE_ARGS) | set(integrations._SIDECAR_PROBES) | {
+        *integrations.CHECKPOINT_CONTROLS,
         "neoag-gbm", "itcell", "iedb-foreignness", "self-dissimilarity",
         "repitope", "weirdo", "calis", "deepimmuno", "netchop", "mhcflurry", "mhcflurry-affinity", "pepsickle"}
     assert not registered.intersection(integrations._NO_RUNTIME_PROBE)

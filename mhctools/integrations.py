@@ -93,9 +93,6 @@ _SIDECAR_PROBES = {
 # Files can be located for these integrations, but no bounded runtime probe
 # has been implemented. Keep that gap explicit when adding a new artifact.
 _NO_RUNTIME_PROBE = {
-    "mhcprime": "MHCPrime has a checkpoint installer only. PRIME is a separate predictor",
-    "hlaiipred": "HLAIIPred has a checkpoint installer only",
-    "prepibind": "PREpiBind has a checkpoint installer only",
     "bigmhc": "BigMHC model import and runtime compatibility are not probed",
     "caphla": "CapHLA model import and runtime compatibility are not probed",
     "cleavenet": "CleaveNet's isolated TensorFlow runtime is not probed",
@@ -347,7 +344,39 @@ def probe_native_model(status):
         return _ProbeResult(False, None, f"Failed to load {status.name} ({error}). Check mhctools ls.")
 
 
-def _run_probe(status, timeout):
+# CPU predictions measured with the pinned authors' inference entry points.
+# Compare native scores, never percentile ranks or benchmark accuracy.
+CHECKPOINT_CONTROLS = {
+    "mhcprime": ("AAGIGILTV", "HLA-A*02:01", -86.08187866),
+    "hlaiipred": ("PVSKMRMATPLLMQA", "HLA-DRB1*01:01", 0.27182943),
+    "prepibind": ("PVSKMRMATPLLMQA", "HLA-DRB1*01:01", 0.88927253),
+}
+
+
+def probe_checkpoint(status, timeout, data_dir):
+    """Check a real CPU control through the same offline batch path as prediction."""
+    from .checkpoint_models import HLAIIPred, MHCPrime, PREpiBind, run_checkpoint
+    peptide, allele, expected = CHECKPOINT_CONTROLS[status.name]
+    cls = {"mhcprime": MHCPrime, "hlaiipred": HLAIIPred, "prepibind": PREpiBind}[status.name]
+    predictor = cls(allele)
+    try:
+        native = predictor.allele(allele)[1]
+        [(score, _)] = run_checkpoint(
+            status, [(peptide, native)], predictor.checkpoint, timeout=timeout, data_dir=data_dir)
+    except (OSError, ValueError, RuntimeError) as error:
+        message = str(error)
+        if "timed out" in message:
+            message += " Try --timeout 120 for a cold CPU runtime."
+        return _ProbeResult(False, False, message)
+    match = math.isclose(score, expected, rel_tol=1e-5, abs_tol=1e-5)
+    detail = (f"Reproduced {predictor.prediction_method_name} control ({score:.7g})" if match
+              else f"Control score {score:.7g} differs from the upstream score {expected:.7g}")
+    return _ProbeResult(True, match, detail)
+
+
+def _run_probe(status, timeout, data_dir=None):
+    if status.name in CHECKPOINT_CONTROLS:
+        return probe_checkpoint(status, timeout, data_dir)
     if status.name in {"neoag-gbm", "itcell", "iedb-foreignness", "self-dissimilarity"}:
         return probe_native_model(status)
     if status.name == "repitope":
@@ -431,7 +460,7 @@ def integration_status(name, check="runnable", data_dir=None, timeout=10):
         if check == "reproduced":
             reproduced = False
     elif check != "located":
-        result = _run_probe(status, timeout)
+        result = _run_probe(status, timeout, data_dir)
         if result is None:
             detail = (
                 "No bounded runtime probe is registered; files are located "
@@ -469,6 +498,6 @@ def list_integrations(
     statuses = list_artifacts(names, data_dir=data_dir)
     return [
         integration_status(
-            status, check=check, timeout=timeout)
+            status, check=check, timeout=timeout, data_dir=data_dir)
         for status in statuses
     ]

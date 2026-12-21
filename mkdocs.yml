@@ -95,6 +95,7 @@ nav:
           - Allele names: alleles.md
           - Command line: cli.md
           - Benchmarks: benchmarks.md
+          - Technical report: technical-report.md
       - Vaccine and exposure modeling:
           - Target-preserving degradation: target-degradation.md
           - Serum peptidase contributions: serum-contributions.md

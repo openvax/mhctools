@@ -1,0 +1,194 @@
+# Technical report
+
+**MHCTools 4.36.0 · 2026-12-20**
+
+## Validation of three checkpoint predictors
+
+We compared CPU results with the authors’ inference code on two human peptides
+per predictor. The tests use the same HLA identity and weights on both sides.
+These controls measure implementation agreement. Evaluating predictive
+accuracy requires different data.
+
+| Model | Human control | Direct score | MHCTools score |
+|---|---|---:|---:|
+| MHCPrime | AAGIGILTV, HLA-A*02:01 | −86.08188 | −86.08188 |
+| HLAIIPred | PVSKMRMATPLLMQA, HLA-DRB1*01:01 | 0.27183 | 0.27183 |
+| PREpiBind qualitative | Same class II control | 0.88927 | 0.88927 |
+| PREpiBind MS | Same class II control | 0.99768 | 0.99768 |
+| PREpiBind IC50 < 500 nM | Same class II control | 0.97405 | 0.97405 |
+| PREpiBind IC50 < 1,000 nM | Same class II control | 0.98923 | 0.98923 |
+
+The [adapters](predictors/binding.md#mhcprime) deduplicate native input
+pairs within each call and restore the original order and requested allele
+identities. An offline subprocess loads verified upstream code and weights.
+The MHCPrime head now preserves a batch dimension for a single pair, including
+a final partial batch. The HLAIIPred score averages the two sigmoid outputs.
+PREpiBind encodes peptides on demand in float32 on CPU. The published
+evaluation used precomputed embeddings and averaged 15 runs per endpoint.
+A single released head can give different results.
+
+With [the three runtimes installed](artifacts.md), run
+`pytest tests/test_installed_checkpoints.py` to repeat the comparison
+against recorded direct outputs. The absolute score tolerances are 0.001
+for MHCPrime and 0.00001 for the class II models.
+
+## Training, validation and test data
+
+All counts below come from the released files, except the MHCPrime
+ablation counts reported in the authors’ notebook. A row can repeat a
+peptide under another allele. For a new benchmark, exclude every row used
+in fitting or model selection. Reserve the existing test sets for reproducing
+published evaluations.
+
+### MHCPrime
+
+The [base trainer](https://github.com/ntranoslab/MHCPrime/blob/ec46830290a72d55875292e8c7f56e29c2d21145/scripts/train_mhcprime_base.py)
+reads the full `ms_train_data.csv.gz` from the
+[authors’ data release](https://drive.google.com/drive/folders/1375azHSVJdbXN9qm6U_ht0mbhFbXDJBJ).
+It contains **37,988,523 rows**, including 744,873 positives across 192
+allele names. The public trainer specifies no separate validation file.
+The [companion notebook](https://github.com/ntranoslab/CLSBN26/blob/f3ef5717bc8759fc70555e5d5ae610fa25f3fecf/Analysis/data_collection_and_processing.ipynb)
+uses IEDB, MHC Motif Atlas, HLAthena, NetMHCpan 4.1, MHCflurry 2.0 and
+HLApollo single-allele mass spectrometry (MS) data with synthetic negatives.
+It sets aside 2,075,300 rows from that pool for ablations, leaving 35,913,223.
+Both subsets belong on the exclusion list for the base checkpoint.
+
+The 3,214,300 rows of `ms_test_data.csv.gz` share zero exact peptide–allele
+pairs with the training pool. But **1,582,653 of 3,104,334 distinct test
+peptides** recur under other alleles. Excluding them leaves 1,558,174 rows
+(8,584 positives and 1,549,590 synthetic negatives). All 272,100 distinct
+peptide, allele and label triples in `ms_test_data_1_99.csv.gz` occur in the
+main test file. Neither file establishes study independence.
+
+A [2026 HLA-A*02:01 study](https://pubmed.ncbi.nlm.nih.gov/42069060/)
+provides a candidate external check. On 2026-12-20 we queried the
+[IEDB MHC assays](https://query-api.iedb.org/docs/swagger/) for
+[reference 1048681](https://www.iedb.org/reference/1048681). We kept
+positive human ligands with `Single allele present` evidence, no recorded
+modification and 8–14 standard residues. Of 2,469 distinct peptides,
+2,389 occurred in training at some allele and another six occurred in
+the main test file. **74 candidate positives** remain. The SHA-256 of the
+sorted unique sequences, each followed by a newline, is
+`cf1a90f704f99ca3a6e37e9cf2dbdfc9610fd243506a3c4ca2fac8064c13a5da`.
+
+These positives cover one allele and lack measured negatives. Check source
+proteins and sample provenance before using them. Freeze and report any
+decoy sampling procedure separately from observed ligands. We did not use
+the candidates to choose models or tune thresholds.
+
+### HLAIIPred
+
+The [paper](https://www.nature.com/articles/s42003-025-08500-2) describes
+one split of Racle and HLA Ligand Atlas data and two models trained with
+different negative sampling rules. The [Zenodo release](https://zenodo.org/records/15299217)
+also references the Stražar monoallelic data. The released files contain
+positive observations only. We counted the files directly because their
+totals differ from the cohort totals described in the paper.
+
+| File | Rows | Distinct peptides |
+|---|---:|---:|
+| `train_positive.csv` | 1,388,555 | 586,558 |
+| `valid_positive.csv` | 113,479 | 51,450 |
+| `test_positive.csv` | 163,670 | 66,736 |
+
+Training shares no exact peptide sequence with either other split.
+Validation and test share 29 distinct peptides. Among distinct test peptides,
+1,344 have fewer than nine residues and 2,083 share a contiguous nine-residue
+sequence with training or validation. This leaves 63,309 distinct sequences.
+A shared nine-residue window is a conservative overlap check. It does not
+identify a measured binding core.
+
+A sample can list up to 14 molecules. Assigning a positive label to each
+would create unsupported individual labels. Requiring one molecule, a
+supported HLA identity, standard residues and no shared nine-residue window
+leaves **48,539 positive test rows**. Of these, 24,752 also appear in the
+[authors’ Stražar benchmark](https://github.com/pfizer-opensource/HLAIIPred/blob/abe39f4fb0738faa7fd7bf0c8ae33c836aba2139/data/strazar_hlaiipred_benchmark.csv).
+Those data and the authors’ antibody benchmark have already been evaluated.
+
+Use an independent human monoallelic class II MS cohort with new studies
+and donors. Screen source proteins and shared windows against all three
+files and prior benchmarks. The authors resampled human-proteome decoys
+each epoch and did not publish their full identities. Negative overlap
+cannot be ruled out from the released files.
+
+Two examples illustrate why a publication date alone is insufficient.
+[IEDB 1049122](https://www.iedb.org/reference/1049122) assigns the specific
+human HLA-DR labels by motif or genotype inference. The class II MS records
+in [IEDB 1047619](https://www.iedb.org/reference/1047619) specify human
+DR or DQ only at the locus level. Neither establishes individual human
+allele labels for an independent comparison.
+
+### PREpiBind
+
+The [data provenance](https://github.com/daylight-00/PREpiBind/blob/646390a5db6fb6081d500fbcb10740f5ea3c9917/data/LICENSE.md)
+identifies IEDB ligand and T-cell exports dated 2025-04-21 and 2025-04-01.
+The [model card](https://huggingface.co/daylight-00/prepibind) identifies
+the selected seed and fold for each checkpoint. In each
+[dataset directory](https://github.com/daylight-00/PREpiBind/tree/646390a5db6fb6081d500fbcb10740f5ea3c9917/data/dataset),
+validation uses the rows of `train.csv` whose zero-based `Fold` equals
+the selected fold. The other four folds supply the fit. Selection compared
+validation losses across three seeds and five folds. Exclude all of
+`train.csv` for each endpoint.
+
+| Endpoint | Directory and label | Seed / fold | Fit | Validation | Test |
+|---|---|---:|---:|---:|---:|
+| Qualitative | `full/Target` | 100 / 0 | 90,328 | 22,543 | 48,352 |
+| MS | `ms_ql/Target` | 128 / 3 | 62,354 | 15,600 | 33,490 |
+| IC50 < 500 nM | `ic50/Target_500` | 128 / 2 | 26,401 | 6,603 | 14,150 |
+| IC50 < 1,000 nM | `ic50/Target_1000` | 42 / 1 | 26,404 | 6,600 | 14,150 |
+
+No test row repeats a peptide–MHC pair in the corresponding training file.
+The next table counts test **rows**. The window screen excludes any shared
+contiguous nine residues against that endpoint’s full training file,
+regardless of allele. The last column also requires a supported human HLA
+pair and a standard 15-residue peptide. Some released records are mouse data.
+
+| Endpoint | Peptide reused | Pass window screen | Supported positives / negatives |
+|---|---:|---:|---:|
+| Qualitative | 36,146 | 5,228 | 4,810 / 101 |
+| MS | 22,977 | 5,015 | 4,380 / 291 |
+| IC50 < 500 nM | 12,182 | 358 | 193 / 106 |
+| IC50 < 1,000 nM | 12,182 | 358 | 208 / 91 |
+
+The two IC50 endpoints use the same test pairs. The filtered qualitative
+and MS subsets are heavily skewed toward positives. Use them as sensitivity
+checks and report class counts alongside any metrics.
+
+For independent tests, start with human IEDB records first released after
+2025-04-21. Verify the underlying studies are new and remove duplicates,
+shared windows and reused source proteins across all four released endpoints,
+including their test sets. Separate MS presentation, qualitative binding and
+measured IC50. Retain assay units and censoring and omit measurements whose
+bounds do not determine the threshold label. Freeze study IDs, assay IDs,
+split rules and file hashes before scoring. The overlap counts above alone
+cannot establish external independence.
+
+## Reproducing the split counts
+
+Use the source releases linked above. Compare the literal `seq` and
+`allele` columns for MHCPrime and the `Epi_Seq` and `HLA_Name` columns for
+PREpiBind. For HLAIIPred, use `peptide` and count distinct nonzero entries
+in `allele1` through `allele14`. Match single molecules to the released
+chain tables. Remove unsupported residues before counting usable inputs.
+All overlap comparisons ignore the outcome label. The one exception is the
+MHCPrime subset check, which also compares the labels.
+
+SHA-256 digests below identify the source files used for the audit. The
+MHCPrime hashes cover compressed bytes. The PREpiBind paths are relative
+to `data/dataset/`.
+
+```text
+997444670c0a758054975f57f2391c082442f75f9872d7829009aea30ecb0715  ms_train_data.csv.gz
+3c0865cb8e2378d2b0d4fcbc44569763d068d245e601092996c1f2bb69914262  ms_test_data.csv.gz
+3e2e5f0f8e34b3f2ca3b6e39bc6fd53c0ee13db2cd7441eb353827f6a64cfb4f  ms_test_data_1_99.csv.gz
+ee52c262cd236b227c7c4adc6476309b73e0d73c27b080bf14973a7783221f0e  train_positive.csv
+d1fb245d1882164c05d3bf8136f25455e25a943fb4bc11c2bd531cda85f10861  valid_positive.csv
+e2d3ee8a879b4ab300dddd31425df3386cdb1c3c49202344dee5c872080a13f6  test_positive.csv
+393eabf79765dfb35b93a80f5fcefd5b817bff5c1d47341b338f180dd3ae6fee  strazar_hlaiipred_benchmark.csv
+9d8e8d7ada4d94e2b7f6199577a3870c7b346f3768c20e1ae86bca3e34a5ca3c  full/train.csv
+6afa766bd86a614d53eea3fad9387ecc72c91b3d7bd21ef73af5b9c276a07f2a  full/test.csv
+7c82e955dda939cb025084b3bf44b1fd967da2c887092f4fb38b21f4a3411f4c  ms_ql/train.csv
+f95b5dda809f80ac69c41f0b809c4776087e8aecf16ba6d073bd6d18fa29e31b  ms_ql/test.csv
+dec41abbe6ae01d0aa470c5aea76367460a6b0c1a35c084623b1ded8695a7121  ic50/train.csv
+d6a32d7440258efca3fd0aafe215fc2d95fb05cd83778d4e4189683fe336e022  ic50/test.csv
+```

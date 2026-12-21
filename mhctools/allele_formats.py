@@ -45,6 +45,7 @@ __all__ = [
     "netmhc4_allele_name",
     "netmhciipan_allele_name",
     "deepimmuno_allele_name",
+    "checkpoint_allele_key",
     "caphla_allele_key",
     "prefer_allele_spelling",
 ]
@@ -245,6 +246,32 @@ def deepimmuno_allele_name(parsed):
 #: CapHLA keeps the historical names for two non-classical mouse genes that
 #: mhcgnomes resolves to their official names.
 _CAPHLA_GENE_KEYS = {"H2-T23": "H2-Qa1", "H2-Q7": "H2-Qa2"}
+
+
+def checkpoint_allele_key(parsed, name):
+    """Format a two-field human identity without collapsing any explicit chain."""
+    validate_allele_identity(parsed)
+    chains = (parsed.alpha, parsed.beta) if isinstance(parsed, Pair) else (parsed,)
+    for chain in chains:
+        if (not isinstance(chain, Allele) or _species(chain) != "HLA" or
+                len(_fields(chain)) != 2 or chain.annotations):
+            raise ParseError(f"{name} requires two-field HLA alleles, got {parsed.to_string()}")
+    if name == "mhcprime":
+        if not isinstance(parsed, Allele) or _gene(parsed) not in ("A", "B", "C"):
+            raise ParseError("MHCPrime requires a class I HLA-A, B or C allele")
+        return _body(parsed, _fields(parsed), sep="", star="")
+    if isinstance(parsed, Pair):
+        alpha, beta = parsed.alpha, parsed.beta
+    elif _gene(parsed) in ("DRB1", "DRB3", "DRB4", "DRB5"):
+        # Both releases use DRA*01:01 for isolated DR beta-chain names.
+        alpha, beta = parse_allele("HLA-DRA*01:01"), parsed
+    else:
+        raise ParseError(f"{name} requires a class II DRB allele or an explicit HLA alpha/beta pair")
+    if name == "prepibind":
+        return f"{beta.to_string()}_{alpha.to_string()}"
+    if name == "hlaiipred":
+        return "-".join(_body(chain, _fields(chain)) for chain in (alpha, beta))
+    raise ParseError(f"Unknown checkpoint model {name}")
 
 
 def caphla_allele_key(parsed):

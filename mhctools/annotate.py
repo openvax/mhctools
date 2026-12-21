@@ -336,6 +336,10 @@ def _predictor_column_prefix(predictor):
 
 
 def _default_fields_from_instance(predictor):
+    from .checkpoint_models import PREpiBind
+
+    if isinstance(predictor, PREpiBind):
+        return default_fields_for_predictor(predictor.prediction_method_name)
     if predictor.__class__.__name__ == "PlifePred2":
         return ("score",)
     support = predictor.kind_support()

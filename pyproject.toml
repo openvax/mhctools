@@ -43,6 +43,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+mhcprime = ["torch>=2.6", "peptides>=0.5", "scikit-learn", "tqdm"]
+hlaiipred = ["torch>=2.6", "biopython", "pyyaml", "tqdm"]
+prepibind = ["torch>=2.6", "h5py", "seaborn", "tqdm"]
 mixtcrpred = [
   # Runtime for the separately licensed upstream checkout. MixTCRpred's
   # checkpoints were created with Lightning 1.6 but are exercised in CI on a

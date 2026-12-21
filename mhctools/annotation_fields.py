@@ -89,6 +89,13 @@ PREDICTOR_DEFAULT_FIELDS = {
     "bigmhc": ("presentation",),
     "bigmhc-el": ("presentation",),
     "caphla-el": ("presentation",),
+    "mhcprime": ("presentation",),
+    "hlaiipred": ("presentation",),
+    "prepibind-ms": ("presentation",),
+    # PREpiBind binding classifiers have no physical affinity value.
+    "prepibind": ("score",),
+    "prepibind-ic50-500": ("score",),
+    "prepibind-ic50-1000": ("score",),
     "mixmhcpred": ("presentation",),
     "mixmhc2pred": ("presentation",),
     # Multi-kind MHC predictors (emit all natural outputs in one run)

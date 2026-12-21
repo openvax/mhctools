@@ -154,6 +154,28 @@ ROWS = [
          inputs="peptides + alleles", lengths="15",
          artifact="mixmhc2pred", install="upstream release (with `PWMdef/`)",
          license="academic", page="predictors/binding.md#mixmhc2pred"),
+    dict(family="binding", name="MHCPrime",
+         classes=["MHCPrime"], cli=["mhcprime"], kinds=["pMHC_presentation"], mhc_class="I",
+         inputs="peptides + HLA-A, B or C", lengths="8-14", artifact="mhcprime",
+         install="`mhctools fetch mhcprime --runtime` and the `mhcprime` extra",
+         license="open", page="predictors/binding.md#mhcprime"),
+    dict(family="binding", name="HLAIIPred",
+         classes=["HLAIIPred"], cli=["hlaiipred"], kinds=["pMHC_presentation"], mhc_class="II",
+         inputs="peptides + DR beta chains or explicit alpha/beta pairs", lengths="15 (8-30 supported)",
+         artifact="hlaiipred", install="`mhctools fetch hlaiipred --runtime` and the `hlaiipred` extra",
+         license="open", page="predictors/binding.md#hlaiipred"),
+    dict(family="binding", name="PREpiBind",
+         classes=["PREpiBind"], cli=["prepibind", "prepibind-ic50-500", "prepibind-ic50-1000"],
+         kinds=["pMHC_affinity"], mhc_class="II",
+         inputs="peptides + DR beta chains or explicit alpha/beta pairs, classification scores only",
+         lengths="15", artifact="prepibind",
+         install="`mhctools fetch prepibind --runtime` and the `prepibind` extra",
+         license="open", page="predictors/binding.md#prepibind"),
+    dict(family="binding", name="PREpiBind MS",
+         classes=["PREpiBind"], cli=["prepibind-ms"], kinds=["pMHC_presentation"], mhc_class="II",
+         inputs="peptides + DR beta chains or explicit alpha/beta pairs", lengths="15", artifact="prepibind",
+         install="`mhctools fetch prepibind --runtime` and the `prepibind` extra",
+         license="open", page="predictors/binding.md#prepibind"),
     dict(family="binding", name="SMM / SMM-PMBEC",
          classes=["SMM", "SMMPMBEC"], cli=["smm", "smm-pmbec"],
          kinds=["pMHC_affinity"], mhc_class="I",
@@ -349,11 +371,8 @@ def covered_cli_names():
     return {c for row in ROWS for c in row["cli"]}
 
 
-CHECKPOINTS = {"mhcprime": "MHCPrime", "hlaiipred": "HLAIIPred", "prepibind": "PREpiBind"}
-
-
 def covered_artifacts():
-    names = set(CHECKPOINTS)
+    names = set()
     for row in ROWS:
         artifact = row["artifact"]
         if isinstance(artifact, str):
@@ -411,12 +430,6 @@ def render():
                 "- License: %s" % r["license"],
                 "",
             ]
-    out += ["## Checkpoint downloads", "",
-            "These [model files](artifacts.md#references-and-checkpoints) have installers. "
-            "Prediction wrappers are pending.", ""]
-    for name, label in CHECKPOINTS.items():
-        out.append(f"- {label} via `mhctools fetch {name}`")
-    out.append("")
     out += ["## License tiers", "", "| Tier | Meaning |", "|---|---|"]
     for tier, meaning in LICENSE_TIERS.items():
         out.append("| %s | %s |" % (tier, meaning))

@@ -43,6 +43,9 @@ mhctools runs in.
 
 | Variable | Used by | Needs |
 |---|---|---|
+| `MHCPRIME_PYTHON` | [MHCPrime](predictors/binding.md#mhcprime) | Python with the `mhcprime` extra |
+| `HLAIIPRED_PYTHON` | [HLAIIPred](predictors/binding.md#hlaiipred) | Python with the `hlaiipred` extra |
+| `PREPIBIND_PYTHON` | [PREpiBind](predictors/binding.md#prepibind) | Python with the `prepibind` extra |
 | `DEEPIMMUNO_PYTHON` | [DeepImmuno](predictors/immunogenicity.md#deepimmuno) | Optional legacy TensorFlow / `tf-keras` interpreter (unused by default; native NumPy inference needs no sidecar) |
 | `TLIMMUNO2_PYTHON` | [TLimmuno2](predictors/immunogenicity.md#tlimmuno2) | TensorFlow with Keras 2, or newer TensorFlow plus `tf-keras` |
 | `DEEPTAP_PYTHON` | [DeepTAP](predictors/processing.md#deeptap) | `torch`, `pytorch_lightning`, `numpy`, `pandas` |

@@ -13,7 +13,8 @@ from mhctools import (
     integration_status, load_reference_sequences, managed_path,
 )
 from mhctools.cli.script import main
-from mhctools.model_bundles import BUNDLES
+from mhctools.artifacts import inference_source
+from mhctools.model_bundles import BUNDLES, SOURCES
 
 
 REFERENCES = {"iedb-foreignness": IEDBForeignness, "self-dissimilarity": SelfDissimilarity}
@@ -29,10 +30,10 @@ def isolated_store(tmp_path, monkeypatch):
         monkeypatch.delenv(BUNDLES[name].reference_env, raising=False)
 
 
-def local_release(name, tmp_path, monkeypatch):
+def local_release(name, tmp_path, monkeypatch, registry=BUNDLES):
     """Keep the publisher's full file layout while serving tiny local payloads."""
-    spec = BUNDLES[name]
-    root = tmp_path / "release"
+    spec = registry[name]
+    root = tmp_path / ("release" if registry is BUNDLES else "source")
     assets = {}
     digest = ""
     for filename in spec.assets:
@@ -46,7 +47,7 @@ def local_release(name, tmp_path, monkeypatch):
             body = filename.encode()
         path.write_bytes(body)
         assets[filename] = dict(url=path.as_uri(), size=len(body), sha256=hashlib.sha256(body).hexdigest())
-    monkeypatch.setitem(BUNDLES, name, replace(spec, assets=assets, reference_sha256=digest))
+    monkeypatch.setitem(registry, name, replace(spec, assets=assets, reference_sha256=digest))
     return root
 
 
@@ -62,7 +63,7 @@ def test_download_verify_detect_damage_and_repair(name, tmp_path, monkeypatch):
     assert ready.status == "ready" and ready.fetchable
     assert ready == artifact_status(name) == fetch(name)
     observed = integration_status(name)
-    assert observed.located and observed.reproduced is None
+    assert observed.located
     path = Path(ready.path)
     if name in REFERENCES:
         assert ready.reference_sha256 == REFERENCES[name]().reference_sha256
@@ -70,8 +71,8 @@ def test_download_verify_detect_damage_and_repair(name, tmp_path, monkeypatch):
         assert observed.runnable and not observed.weights_sha256 and not observed.weights_version
         victim = path
     else:
-        assert observed.runnable is None and not observed.software_version
-        assert "installer only" in observed.detail
+        assert observed.runnable is False and not observed.software_version
+        assert f"mhctools fetch {name} --runtime" in observed.detail
         assert observed.weights_version == spec.revision
         assert len(observed.weights_sha256) == 64 and not ready.reference_sha256
         for filename in spec.assets:
@@ -197,3 +198,31 @@ def test_truncated_gzip_does_not_break_inventory(tmp_path, monkeypatch):
     status = artifact_status("self-dissimilarity")
     assert status.status == "invalid" and not status.reference_sha256
     assert "MHCTOOLS_SELF_PROTEOME_FASTA" in status.detail
+
+
+@pytest.mark.parametrize("name", CHECKPOINTS)
+def test_runtime_is_opt_in_and_source_repair_preserves_weights(name, tmp_path, monkeypatch, capsys):
+    local_release(name, tmp_path, monkeypatch)
+    local_release(name, tmp_path, monkeypatch, registry=SOURCES)
+    other = tmp_path / "selected store"
+    status = fetch(name, data_dir=other)
+    assert not status.software_version
+    with pytest.raises(ValueError, match="--runtime"):
+        inference_source(name, other)
+    main(["fetch", name, "--runtime", "--data-dir", str(other), "--json"])
+    row = json.loads(capsys.readouterr().out)
+    assert row["software_version"] == SOURCES[name].revision
+    assert row["weights_sha256"] == status.weights_sha256
+    assert artifact_status(name).status == "missing"
+    source = inference_source(name, other)
+    victim = next(source / f for f in SOURCES[name].assets if f.endswith(".py"))
+    victim.write_bytes(b"!" * victim.stat().st_size)
+    damaged = artifact_status(name, other)
+    assert damaged.status == "ready" and not damaged.software_version
+    assert "--runtime" in damaged.detail and str(other) in damaged.detail
+    assert fetch(name, runtime=True, data_dir=other).to_dict() == row
+
+
+def test_runtime_rejected_for_other_artifacts():
+    with pytest.raises(ValueError, match="--runtime"):
+        fetch("itcell", runtime=True)

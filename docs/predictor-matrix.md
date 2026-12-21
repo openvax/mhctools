@@ -27,6 +27,10 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 | [CapHLA](predictors/binding.md#caphla) | I and II | peptides + alleles |
 | [MixMHCpred](predictors/binding.md#mixmhcpred) | I | peptides + alleles |
 | [MixMHC2pred](predictors/binding.md#mixmhc2pred) | II | peptides + alleles |
+| [MHCPrime](predictors/binding.md#mhcprime) | I | peptides + HLA-A, B or C |
+| [HLAIIPred](predictors/binding.md#hlaiipred) | II | peptides + DR beta chains or explicit alpha/beta pairs |
+| [PREpiBind](predictors/binding.md#prepibind) | II | peptides + DR beta chains or explicit alpha/beta pairs, classification scores only |
+| [PREpiBind MS](predictors/binding.md#prepibind) | II | peptides + DR beta chains or explicit alpha/beta pairs |
 | [SMM / SMM-PMBEC](predictors/binding.md#smm-and-smm-pmbec) | I | peptides + alleles |
 | [Historical IEDB names](predictors/binding.md#compatibility-names-for-the-old-iedb-predictors) | I and II | peptides + alleles |
 | [RandomBindingPredictor](predictors/binding.md#randombindingpredictor) | I | peptides + alleles |
@@ -138,6 +142,42 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 - Default scanning lengths: 15
 - Installation: upstream release (with `PWMdef/`)
 - License: academic
+
+### MHCPrime
+
+- Python classes: `MHCPrime`
+- CLI names: `mhcprime`
+- Prediction kinds: `pMHC_presentation`
+- Default scanning lengths: 8-14
+- Installation: `mhctools fetch mhcprime --runtime` and the `mhcprime` extra
+- License: open
+
+### HLAIIPred
+
+- Python classes: `HLAIIPred`
+- CLI names: `hlaiipred`
+- Prediction kinds: `pMHC_presentation`
+- Default scanning lengths: 15 (8-30 supported)
+- Installation: `mhctools fetch hlaiipred --runtime` and the `hlaiipred` extra
+- License: open
+
+### PREpiBind
+
+- Python classes: `PREpiBind`
+- CLI names: `prepibind`, `prepibind-ic50-500`, `prepibind-ic50-1000`
+- Prediction kinds: `pMHC_affinity`
+- Default scanning lengths: 15
+- Installation: `mhctools fetch prepibind --runtime` and the `prepibind` extra
+- License: open
+
+### PREpiBind MS
+
+- Python classes: `PREpiBind`
+- CLI names: `prepibind-ms`
+- Prediction kinds: `pMHC_presentation`
+- Default scanning lengths: 15
+- Installation: `mhctools fetch prepibind --runtime` and the `prepibind` extra
+- License: open
 
 ### SMM / SMM-PMBEC
 
@@ -467,14 +507,6 @@ See the [cell penetration classification guide](predictors/uptake.md) for exampl
 - Default scanning lengths: 1-1020 computational capacity; source training lengths 3-61
 - Installation: pinned PeptiVerse/ESM2 snapshots + isolated scikit-learn 1.7.2
 - License: open
-
-## Checkpoint downloads
-
-These [model files](artifacts.md#references-and-checkpoints) have installers. Prediction wrappers are pending.
-
-- MHCPrime via `mhctools fetch mhcprime`
-- HLAIIPred via `mhctools fetch hlaiipred`
-- PREpiBind via `mhctools fetch prepibind`
 
 ## License tiers
 

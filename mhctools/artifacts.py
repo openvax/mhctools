@@ -50,7 +50,7 @@ from datacache.retries import (
 )
 from platformdirs import user_data_path
 
-from .model_bundles import BUNDLES
+from .model_bundles import BUNDLES, SOURCES
 from .optional_backend import ModelIdentity, common_checkout_paths, sha256_file
 
 logger = logging.getLogger(__name__)
@@ -804,6 +804,32 @@ def reference_status(name, source):
         path=path, fetchable=False, detail=detail)
 
 
+def inference_source(name, data_dir=None, *, download=False):
+    """Resolve the verified inference sources separately from model weights."""
+    spec = SOURCES[name]
+    store = data_path(data_dir) / "artifacts" / name / "source" / spec.revision
+    inspection = inspect_bundle(store, spec.assets)
+    command = ["mhctools", "fetch", name, "--runtime"]
+    if data_dir is not None:
+        command.extend(["--data-dir", str(data_path(data_dir))])
+    if download and not inspection.verified:
+        logger.info("Installing %s inference code (%s)", spec.model, format_bytes(spec.size))
+        try:
+            install_bundle(store, spec.assets, force=inspection.status == "invalid",
+                           download_options={"timeout": 60})
+        except (OSError, ValueError) as error:
+            raise RuntimeError(
+                f"Could not install {name} inference source ({error}). "
+                f"Retry `{shlex.join(command)}` or copy the verified source directory to {store}."
+            ) from error
+        inspection = inspect_bundle(store, spec.assets)
+    if not inspection.verified:
+        raise ValueError(f"{name} inference source is {inspection.status} at {store}. "
+                         f"{inspection.error or ''} Run `{shlex.join(command)}` and "
+                         f"`python -m pip install 'mhctools[{name}]'`.")
+    return Path(inspection.bundle)
+
+
 def bundle_status(name, data_dir=None):
     """Check an immutable file set against its trusted manifest, entirely offline."""
     from . import __version__
@@ -813,6 +839,7 @@ def bundle_status(name, data_dir=None):
     if source:
         return reference_status(name, source)
     root = managed_path(name, data_dir)
+    software = __version__ if spec.reference_env else ""
     result = inspect_bundle(root, spec.assets)
     ready = result.verified
     path = root
@@ -823,7 +850,14 @@ def bundle_status(name, data_dir=None):
             path /= next(iter(spec.assets))
             detail = f"Verified {spec.model} reference"
         else:
-            detail = f"Verified {spec.model} files. No prediction wrapper is installed by this command."
+            detail = f"Verified {spec.model} files."
+            try:
+                inference_source(name, data_dir)
+            except ValueError as error:
+                detail += f" {error}"
+            else:
+                software = SOURCES[name].revision
+                detail += " Verified inference source."
     else:
         state = "missing" if result.status == "missing" else "invalid"
         reason = result.error or "No installation found"
@@ -837,7 +871,7 @@ def bundle_status(name, data_dir=None):
     return ArtifactStatus(
         name=name, status=state, manager="mhctools", version=spec.revision,
         path=str(path), fetchable=True, detail=detail, model_name=spec.model,
-        software_version=__version__ if spec.reference_env else "",
+        software_version=software,
         reference_sha256=spec.reference_sha256 if ready else "",
         weights_version=spec.revision if ready and not spec.reference_env else "",
         weights_sha256=spec.weights_sha256 if ready else "")
@@ -1576,14 +1610,18 @@ def fetch(
         models=None,
         all_models=False,
         high_confidence=False,
-        include_non_specific=False):
+        include_non_specific=False,
+        runtime=False):
     """Fetch a predictor's external artifacts and return their status.
 
     Native download managers retain ownership of their files. Tested upstream
     snapshots are installed under :func:`data_path`. Predictors whose
-    parameters are already packaged are successful no-ops.
+    parameters are already packaged are successful no-ops. Pass ``runtime=True``
+    to include verified MHCPrime, HLAIIPred or PREpiBind inference source.
     """
     canonical = _canonical_name(name)
+    if runtime and canonical not in SOURCES:
+        raise ValueError("--runtime applies only to mhcprime, hlaiipred and prepibind")
     model_selection = bool(models or all_models or high_confidence)
     if (model_selection or include_non_specific) and canonical != "mixtcrpred":
         raise ValueError(
@@ -1592,7 +1630,11 @@ def fetch(
         from .phagescout_artifacts import fetch_profiles
         return fetch_profiles(version=version, data_dir=data_dir)
     if canonical in BUNDLES:
-        return install_model_bundle(canonical, version=version, data_dir=data_dir)
+        status = install_model_bundle(canonical, version=version, data_dir=data_dir)
+        if runtime and not status.software_version:
+            inference_source(canonical, data_dir, download=True)
+            return bundle_status(canonical, data_dir)
+        return status
     if canonical in ("mhcflurry", "mhcflurry-affinity"):
         # Ready is a no-op here too. Re-running otherwise restarted
         # MHCflurry's downloader, which then tells the user to delete the
