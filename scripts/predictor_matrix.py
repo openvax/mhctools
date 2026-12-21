@@ -53,8 +53,8 @@ ROWS = [
     dict(family="processing", name="ITCell cathepsin profiles",
          classes=["ITCellCleavage"], cli=[], kinds=["endolysosomal_cleavage"], mhc_class="none",
          inputs="canonical sequence; B/S internal, H initial N-terminal trimming",
-         lengths="2+; missing flanks contribute zero as in author code", artifact=None,
-         install="bundled human B/S/H profiles; no external runtime",
+         lengths="2+; missing flanks contribute zero as in author code", artifact="itcell",
+         install="bundled human B/S/H profiles, verified with `mhctools fetch itcell`",
          license="open", page="cleavage/itcell.md"),
     dict(family="processing", name="CleaveNet",
          classes=["CleaveNet"], cli=[], kinds=["substrate_cleavage"], mhc_class="none",
@@ -223,13 +223,13 @@ ROWS = [
          classes=["IEDBForeignness"], cli=[],
          kinds=["foreignness"], mhc_class="I",
          inputs="peptides + positive IEDB epitope reference corpus", lengths="8-11",
-         artifact=None, install="built in (pure Python/NumPy Smith-Waterman; user/datacache reference FASTA)",
+         artifact="iedb-foreignness", install="`mhctools fetch iedb-foreignness` or supply a reference FASTA",
          license="builtin", page="predictors/foreignness.md#iedbforeignness"),
     dict(family="foreignness", name="SelfDissimilarity (Richman et al. 2019)",
          classes=["SelfDissimilarity"], cli=[],
          kinds=["foreignness"], mhc_class="I",
          inputs="peptides + self-proteome reference FASTA", lengths="8-14",
-         artifact=None, install="built in (pure Python/NumPy seed-indexed Smith-Waterman; user/datacache proteome FASTA)",
+         artifact="self-dissimilarity", install="`mhctools fetch self-dissimilarity` or supply a proteome FASTA",
          license="builtin", page="predictors/foreignness.md#selfdissimilarity"),
 
     dict(family="immunogenicity", name="Calis",
@@ -243,7 +243,7 @@ ROWS = [
          kinds=["immunogenicity"], mhc_class="I",
          inputs="(mut_peptide, ref_peptide[, variant_position]) SNV pairs",
          lengths="8-11",
-         artifact=None, install="built in (pure Python/NumPy; Apache-2.0 weights)",
+         artifact="neoag-gbm", install="bundled Apache-2.0 weights, verified with `mhctools fetch neoag-gbm`",
          license="open", page="predictors/immunogenicity.md#neoag-gbm"),
     dict(family="immunogenicity", name="TESLA (Wells et al. 2020)",
          classes=["TESLAClassifier"], cli=[],
@@ -349,8 +349,11 @@ def covered_cli_names():
     return {c for row in ROWS for c in row["cli"]}
 
 
+CHECKPOINTS = {"mhcprime": "MHCPrime", "hlaiipred": "HLAIIPred", "prepibind": "PREpiBind"}
+
+
 def covered_artifacts():
-    names = set()
+    names = set(CHECKPOINTS)
     for row in ROWS:
         artifact = row["artifact"]
         if isinstance(artifact, str):
@@ -408,6 +411,12 @@ def render():
                 "- License: %s" % r["license"],
                 "",
             ]
+    out += ["## Checkpoint downloads", "",
+            "These [model files](artifacts.md#references-and-checkpoints) have installers. "
+            "Prediction wrappers are pending.", ""]
+    for name, label in CHECKPOINTS.items():
+        out.append(f"- {label} via `mhctools fetch {name}`")
+    out.append("")
     out += ["## License tiers", "", "| Tier | Meaning |", "|---|---|"]
     for tier, meaning in LICENSE_TIERS.items():
         out.append("| %s | %s |" % (tier, meaning))

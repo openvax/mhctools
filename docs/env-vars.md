@@ -16,6 +16,8 @@ mhctools runs in.
 | `OPENVAX_OFFLINE`, `DATACACHE_OFFLINE` | `fetch`, PhageScout, MixTCRpred | Set to `1` / `true` to forbid remote artifact downloads while still allowing verified cache hits. |
 | `NETMHC_BUNDLE_HOME` | [NetChop](predictors/processing.md#netchop), NetMHCpan | Shared DTU bundle directory. NetChop looks for `netchop-3.1/bin/netChop` here. NetMHCpan checks `bin/`. |
 | `NETCHOP_HOME` | NetChop | Installation directory containing an executable `bin/netChop`. |
+| `MHCTOOLS_IEDB_EPITOPES_FASTA` | [IEDBForeignness](predictors/foreignness.md#iedbforeignness) | Reference FASTA overriding the installed IEDB subset. |
+| `MHCTOOLS_SELF_PROTEOME_FASTA` | [SelfDissimilarity](predictors/foreignness.md#selfdissimilarity) | Reference FASTA overriding the installed human proteome. |
 | `IEDB_MHCI_EXECUTABLE` | [SMM](predictors/binding.md#smm-and-smm-pmbec), [SMM-PMBEC](predictors/binding.md#smm-and-smm-pmbec) | Launcher that runs IEDB's `predict_binding.py`. |
 | `MIXMHCPRED_PATH` | [MixMHCpred](predictors/binding.md#mixmhcpred), PRIME | Checkout directory, executable path or command on `PATH`. MixMHCpred 3.0 requires an installation path without spaces. |
 | `MIXMHC2PRED_EXECUTABLE` | [MixMHC2pred](predictors/binding.md#mixmhc2pred) | Executable path or command on `PATH`. Defaults to `MixMHC2pred`, then `MixMHC2pred_unix`. |

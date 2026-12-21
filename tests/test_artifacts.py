@@ -88,7 +88,8 @@ def test_list_includes_native_and_packaged_artifacts(no_user_installs):
     assert set(statuses) == {
         "bigmhc", "calis", "caphla", "cleavenet", "deepimmuno", "deeptap", "eramer",
         "mhcflurry", "mhcflurry-affinity", "mixmhc2pred", "mixmhcpred",
-        "mixtcrpred",
+        "hlaiipred", "iedb-foreignness", "itcell", "mhcprime", "mixtcrpred",
+        "neoag-gbm", "prepibind", "self-dissimilarity",
         "netchop", "netcleave", "netmhc", "netmhccons", "netmhciipan",
         "netmhcpan", "netmhcstabpan", "nettcr", "pepsickle", "phagescout", "prime",
         "peptiverse", "peptiverse-cpp", "plifepred2", "repitope",

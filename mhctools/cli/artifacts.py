@@ -223,15 +223,18 @@ def ls_main(args_list=None):
 
 
 def make_install_parser():
-    """Build the local archive installation parser."""
+    """Build the offline installation parser."""
     parser = ArgumentParser(
         prog="mhctools install",
-        description="Install a licensed DTU tar archive you have already downloaded. "
-                    "No registration, network access or program execution occurs.")
-    parser.add_argument("name", help="netmhc, netmhcpan, netmhciipan, netmhccons, netmhcstabpan or netchop")
-    parser.add_argument("archive", help="Local DTU software tar archive")
+        description="Install local files without network access or program execution.")
+    parser.add_argument("name", help="iedb-foreignness, self-dissimilarity, mhcprime, hlaiipred, "
+                        "prepibind, neoag-gbm, itcell, netmhc, netmhcpan, netmhciipan, netmhccons, "
+                        "netmhcstabpan or netchop")
+    parser.add_argument("archive", nargs="?", metavar="SOURCE",
+                        help="Pinned FASTA, model directory or DTU tar archive. "
+                        "Omit for the bundled neoag-gbm and itcell models.")
     parser.add_argument("--data-archive", help="Matching tar archive for a separate data/ directory")
-    parser.add_argument("--version", help="Require this exact release, including its letter suffix")
+    parser.add_argument("--version", help="Require this exact revision or DTU release including its letter suffix")
     parser.add_argument("--data-dir", help="Override the MHCTools data directory")
     parser.add_argument("--json", action="store_true", help="Emit a JSON installation record")
     return parser
@@ -240,7 +243,7 @@ def make_install_parser():
 def install_main(args_list=None):
     parser = make_install_parser()
     args = parser.parse_args(args_list)
-    from ..dtu import install
+    from ..artifacts import install
     try:
         status = install(args.name, args.archive, version=args.version,
                          data_archive=args.data_archive, data_dir=args.data_dir)
@@ -278,7 +281,7 @@ def make_fetch_parser():
     """Build the command parser without running predictions or probing assets."""
     parser = ArgumentParser(
         prog="mhctools fetch",
-        description="Fetch artifacts required by a predictor wrapper.",
+        description="Install pinned predictor data or verify a packaged model.",
     )
     parser.add_argument("name", help="Artifact or predictor name")
     parser.add_argument(

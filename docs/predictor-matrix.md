@@ -196,7 +196,7 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 - CLI names: (none)
 - Prediction kinds: `endolysosomal_cleavage`
 - Default scanning lengths: 2+; missing flanks contribute zero as in author code
-- Installation: bundled human B/S/H profiles; no external runtime
+- Installation: bundled human B/S/H profiles, verified with `mhctools fetch itcell`
 - License: open
 
 ### CleaveNet
@@ -283,7 +283,7 @@ See the [immunogenicity guide](predictors/immunogenicity.md) for examples and mo
 - CLI names: (none)
 - Prediction kinds: `immunogenicity`
 - Default scanning lengths: 8-11
-- Installation: built in (pure Python/NumPy; Apache-2.0 weights)
+- Installation: bundled Apache-2.0 weights, verified with `mhctools fetch neoag-gbm`
 - License: open
 
 ### TESLA (Wells et al. 2020)
@@ -365,7 +365,7 @@ See the [descriptive foreignness guide](predictors/foreignness.md) for examples 
 - CLI names: (none)
 - Prediction kinds: `foreignness`
 - Default scanning lengths: 8-11
-- Installation: built in (pure Python/NumPy Smith-Waterman; user/datacache reference FASTA)
+- Installation: `mhctools fetch iedb-foreignness` or supply a reference FASTA
 - License: builtin
 
 ### SelfDissimilarity (Richman et al. 2019)
@@ -374,7 +374,7 @@ See the [descriptive foreignness guide](predictors/foreignness.md) for examples 
 - CLI names: (none)
 - Prediction kinds: `foreignness`
 - Default scanning lengths: 8-14
-- Installation: built in (pure Python/NumPy seed-indexed Smith-Waterman; user/datacache proteome FASTA)
+- Installation: `mhctools fetch self-dissimilarity` or supply a proteome FASTA
 - License: builtin
 
 ## TCR specificity
@@ -467,6 +467,14 @@ See the [cell penetration classification guide](predictors/uptake.md) for exampl
 - Default scanning lengths: 1-1020 computational capacity; source training lengths 3-61
 - Installation: pinned PeptiVerse/ESM2 snapshots + isolated scikit-learn 1.7.2
 - License: open
+
+## Checkpoint downloads
+
+These [model files](artifacts.md#references-and-checkpoints) have installers. Prediction wrappers are pending.
+
+- MHCPrime via `mhctools fetch mhcprime`
+- HLAIIPred via `mhctools fetch hlaiipred`
+- PREpiBind via `mhctools fetch prepibind`
 
 ## License tiers
 

@@ -79,7 +79,8 @@ empty string means the field is unknown or inapplicable.
 | `software_version` | Installed package, executable version or managed source revision |
 | `model_name` | Selected model or bundle |
 | `weights_version` | Independently published weight release, when available |
-| `weights_sha256` | SHA-256 of the selected file or [MHCflurry bundle](predictors/binding.md#mhcflurry) |
+| `weights_sha256` | SHA-256 of the selected file, [MHCflurry bundle](predictors/binding.md#mhcflurry) or verified checkpoint bundle |
+| `reference_sha256` | SHA-256 of the normalized sequence corpus used by the alignment wrapper |
 
 The artifact manager's `version` field remains available for `fetch --version`.
 It can identify a target revision even before installation. Use the separate
@@ -116,6 +117,73 @@ fields above for installed versions and [prediction rows](results.md).
   explicit override fails discovery. Inventory reads the adjacent
   `data/version` when available. A runnable check also probes the banner.
   The executable version alone establishes no independent weight release.
+
+## References and checkpoints
+
+Install one named release at a time. The following commands download about
+1.70 GiB in total. Repeating them verifies the installed copies offline.
+
+```sh
+for name in iedb-foreignness self-dissimilarity mhcprime hlaiipred prepibind neoag-gbm itcell
+do
+    mhctools fetch "$name"
+done
+mhctools predictors iedb-foreignness self-dissimilarity neoag-gbm itcell --check runnable --strict
+mhctools predictors mhcprime hlaiipred prepibind --check located --strict
+```
+
+| Name | Installed data | Download |
+|---|---|---:|
+| `iedb-foreignness` | [NeoantigenEditing](https://github.com/LukszaLab/NeoantigenEditing/tree/0126b82b1b4c0d44b6e3f5559c43e6022b8cdbd3/data) January 2022 IEDB subset, 4,103 entries | 394 KiB |
+| `self-dissimilarity` | [Ensembl 115](https://ftp.ensembl.org/pub/release-115/fasta/homo_sapiens/pep/) human GRCh38 all translations, 245,535 entries, 178.8 MiB uncompressed | 18.7 MiB |
+| `mhcprime` | [MHCPrime](https://github.com/ntranoslab/MHCPrime) class I base checkpoint, pseudosequences, feature table and background scores | 98.9 MiB |
+| `hlaiipred` | [HLAIIPred](https://github.com/pfizer-opensource/HLAIIPred) class II checkpoints, configuration and both chain references | 8.7 MiB |
+| `prepibind` | [PREpiBind](https://huggingface.co/daylight-00/prepibind) four FP32 research checkpoints, [FP16 ESMC backbone](https://huggingface.co/daylight-00/esmc-300m-2024-12) and [full-length HLA embeddings](https://huggingface.co/datasets/daylight-00/prepibind-embeddings) | 1.58 GiB |
+| `neoag-gbm` | [NeoAgGBM](predictors/immunogenicity.md#neoag-gbm) ensemble shipped in the wheel | None |
+| `itcell` | All nine [ITCell](cleavage/itcell.md) profiles shipped in the wheel | None |
+
+After installing the five public releases, run
+`python -m pytest tests/test_installed_model_bundles.py --require-all`
+from a development checkout to verify the real reference counts, sequence
+digests and checkpoint containers without executing model code.
+
+The [foreignness predictors](predictors/foreignness.md) use an explicit Python
+reference first, then the corresponding [environment variable](env-vars.md),
+then an installed reference. No managed download starts during construction.
+A broken override blocks fallback. Inventory checks local files only and
+withholds remote URLs. Each reference digest covers uppercase sequences in
+file order, each followed by a newline. Headers and compression have no effect.
+The alignment runtime check uses a short control after file verification.
+Indexing the full human reference during prediction needs substantially more
+memory than its compressed size.
+
+MHCPrime, HLAIIPred and PREpiBind provide **model files only**. The installer
+does not execute downloaded code, deserialize weights or install inference
+dependencies. Use `--check located` for these entries. The separate
+[PRIME](predictors/immunogenicity.md#prime) immunogenicity wrapper uses the
+Gfeller lab executable.
+
+For offline installation, copy the directory shown by `mhctools ls` from a
+connected machine or supply the matching pinned FASTA. Keep relative paths
+inside each model directory. Both `install` and `fetch` verify byte counts and
+SHA-256 hashes before publishing a complete bundle through
+[datacache](https://github.com/openvax/datacache). Inventory checks every file
+again. A checkpoint bundle digest hashes the compact, sorted JSON mapping
+from relative path to verified file digest. Use `fetch` to repair damaged
+managed files. For different FASTAs, use an environment variable.
+
+```sh
+mhctools install iedb-foreignness /media/iedb.fasta
+mhctools install self-dissimilarity /media/Homo_sapiens.GRCh38.pep.all.fa.gz
+mhctools install hlaiipred /media/hlaiipred
+mhctools install neoag-gbm
+mhctools install itcell
+```
+
+The Python equivalents are `mhctools.fetch(name)` and
+`mhctools.install(name, source)`. Omit the source for packaged models.
+To use a custom `--data-dir` in later predictions, set `MHCTOOLS_DATA_DIR`
+to the same directory.
 
 ## Install a licensed DTU archive
 
@@ -341,7 +409,7 @@ download errors stop immediately, leaving no partial installation.
 |---|---|
 | `mhctools package` / `<package> package` | Weights shipped inside an installed Python package |
 | `mhcflurry` | [MHCflurry](predictors/binding.md#mhcflurry)'s own native download cache |
-| `mhctools` | A managed snapshot or locally installed DTU archive |
+| `mhctools` | A verified data bundle, managed snapshot or locally installed DTU archive |
 | `user` / `manual` | An existing checkout or licensed executable you own |
 
 Manual artifacts are listed but `fetch` will not redistribute them.

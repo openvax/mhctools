@@ -168,6 +168,7 @@ def test_iedb_foreignness_and_reference_loading(tmp_path, monkeypatch):
     assert env_pred.score_peptide("GILGFVFTL") == results[0].foreignness.score
 
     # Missing reference fails early and loudly
+    monkeypatch.setenv("MHCTOOLS_DATA_DIR", str(tmp_path / "empty-cache"))
     monkeypatch.delenv("MHCTOOLS_IEDB_EPITOPES_FASTA", raising=False)
     with pytest.raises(ValueError, match="MHCTOOLS_IEDB_EPITOPES_FASTA"):
         IEDBForeignness()

@@ -51,3 +51,7 @@ def print_model_identities(statuses):
         print()
         print(format_table(("NAME", "SOFTWARE", "MODEL", "WEIGHTS", "SHA256"),
                            rows, stream=sys.stdout))
+    references = [(s.name, s.reference_sha256[:12]) for s in statuses if s.reference_sha256]
+    if references:
+        print()
+        print(format_table(("NAME", "REFERENCE SHA256"), references, stream=sys.stdout))

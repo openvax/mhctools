@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections import defaultdict
 import gzip
 import hashlib
+from itertools import chain
 import math
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -484,7 +485,7 @@ class ProteomeSeedIndex:
         )
 
 
-def sequences_sha256(sequences: Sequence[str]) -> str:
+def sequences_sha256(sequences: Iterable[str]) -> str:
     """Compute a deterministic SHA256 digest over canonicalized sequences."""
     hasher = hashlib.sha256()
     for seq in sequences:
@@ -493,11 +494,28 @@ def sequences_sha256(sequences: Sequence[str]) -> str:
     return hasher.hexdigest()
 
 
-def _read_text_or_gzip(path: Path) -> str:
-    if path.suffix == ".gz":
-        with gzip.open(path, "rt", encoding="utf-8") as handle:
-            return handle.read()
-    return path.read_text(encoding="utf-8")
+def reference_sequences(path: Path) -> Iterable[str]:
+    """Stream normalized local FASTA or one-sequence-per-line references."""
+    if not path.is_file():
+        raise FileNotFoundError(f"Reference sequence file not found: {path}")
+    opener = gzip.open if path.suffix.lower() in (".gz", ".gzip") else open
+    with opener(path, "rt", encoding="utf-8") as handle:
+        lines = (line.strip() for line in handle)
+        lines = (line for line in lines if line and not line.startswith(";"))
+        first = next(lines, None)
+        if first is None:
+            raise ValueError(f"Reference sequence file is empty: {path}")
+        content = chain((first,), lines)
+        if first.startswith(">"):
+            sequences = (seq for _, seq in read_fasta_records(content))
+        else:
+            sequences = content
+        for index, seq in enumerate(sequences, 1):
+            # Retain ambiguity codes, selenocysteine and stop markers present
+            # in released proteomes. Reject broken records and HTML downloads.
+            if not seq or not seq.isascii() or not seq.replace("*", "").isalpha():
+                raise ValueError(f"Invalid or empty sequence at reference record {index} in {path}")
+            yield seq.upper()
 
 
 def load_reference_sequences(
@@ -530,32 +548,7 @@ def load_reference_sequences(
             local_path = Path(fetch_file(download_url=text_source, subdir=subdir))
         else:
             local_path = Path(text_source).expanduser()
-            if not local_path.is_file():
-                raise FileNotFoundError(
-                    f"Reference sequence file not found: {local_path}")
-        content = _read_text_or_gzip(local_path)
-        stripped_lines = [line.strip() for line in content.splitlines() if line.strip()]
-        if not stripped_lines:
-            raise ValueError(f"Reference sequence file is empty: {local_path}")
-        if stripped_lines[0].startswith(">"):
-            if local_path.suffix == ".gz":
-                sequences = []
-                current: list[str] = []
-                for line in stripped_lines:
-                    if line.startswith(">"):
-                        if current:
-                            sequences.append("".join(current).upper())
-                            current = []
-                    else:
-                        current.append(line)
-                if current:
-                    sequences.append("".join(current).upper())
-                seq_tuple = tuple(s for s in sequences if s)
-            else:
-                records = read_fasta_records(local_path, reject_pre_header=True)
-                seq_tuple = tuple(seq.strip().upper() for _, seq in records if seq.strip())
-        else:
-            seq_tuple = tuple(line.upper() for line in stripped_lines)
+        seq_tuple = tuple(reference_sequences(local_path))
     else:
         seq_tuple = tuple(
             str(seq).strip().upper() for seq in source if str(seq).strip())

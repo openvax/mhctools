@@ -47,6 +47,7 @@ class IntegrationStatus(ModelIdentity):
     capability: str
     path: str
     detail: str
+    reference_sha256: str = ""
 
     def to_dict(self):
         """Return a JSON-serializable representation."""
@@ -92,6 +93,9 @@ _SIDECAR_PROBES = {
 # Files can be located for these integrations, but no bounded runtime probe
 # has been implemented. Keep that gap explicit when adding a new artifact.
 _NO_RUNTIME_PROBE = {
+    "mhcprime": "MHCPrime has a checkpoint installer only. PRIME is a separate predictor",
+    "hlaiipred": "HLAIIPred has a checkpoint installer only",
+    "prepibind": "PREpiBind has a checkpoint installer only",
     "bigmhc": "BigMHC model import and runtime compatibility are not probed",
     "caphla": "CapHLA model import and runtime compatibility are not probed",
     "cleavenet": "CleaveNet's isolated TensorFlow runtime is not probed",
@@ -318,7 +322,34 @@ def probe_repitope(status, timeout):
     return _ProbeResult(available, None, detail)
 
 
+def probe_native_model(status):
+    """Load packaged models or run a bounded alignment control after reference verification."""
+    try:
+        if status.name == "itcell":
+            from .itcell_cleavage import ITCELL_MODELS, ITCellCleavage
+            for options in ITCELL_MODELS.values():
+                ITCellCleavage(**options)
+            return _ProbeResult(True, None, f"Loaded all {len(ITCELL_MODELS)} ITCell profiles")
+        if status.name == "neoag-gbm":
+            from .neoag_gbm import load_neoag_gbm_model
+            model = load_neoag_gbm_model()
+            return _ProbeResult(True, None, f"Loaded {model['n_trees']} NeoAgGBM trees")
+        from .foreignness import IEDBForeignness, SelfDissimilarity
+        # Building a full human proteome index would make discovery unbounded.
+        control = "GILGFVFTL"
+        predictor = (IEDBForeignness(reference_peptides=[control]) if status.name == "iedb-foreignness"
+                     else SelfDissimilarity(reference_proteome=[control]))
+        score = predictor.score_peptide(control)
+        return _ProbeResult(math.isfinite(score), None,
+                            "Verified the selected reference and ran a single-sequence alignment "
+                            "control. The full reference was not indexed.")
+    except (ImportError, OSError, RuntimeError, ValueError, KeyError) as error:
+        return _ProbeResult(False, None, f"Failed to load {status.name} ({error}). Check mhctools ls.")
+
+
 def _run_probe(status, timeout):
+    if status.name in {"neoag-gbm", "itcell", "iedb-foreignness", "self-dissimilarity"}:
+        return probe_native_model(status)
     if status.name == "repitope":
         return probe_repitope(status, timeout)
     if status.name in _SIDECAR_PROBES or status.name in ("mhcflurry", "mhcflurry-affinity"):
@@ -427,6 +458,7 @@ def integration_status(name, check="runnable", data_dir=None, timeout=10):
         capability=_capability(located, runnable, reproduced),
         path=status.path if located else "",
         detail=fallback + detail,
+        reference_sha256=status.reference_sha256,
         **identity.identity_fields(),
     )
 

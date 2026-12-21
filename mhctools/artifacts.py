@@ -23,9 +23,11 @@ explicit acknowledgement instead, since refusing to fetch grants no rights
 either way.
 """
 
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 import errno
+import hashlib
 from importlib import metadata, util
+from importlib.resources import files
 import json
 import logging
 import os
@@ -36,14 +38,19 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 
-from datacache import get_data_dir, require_online, resolve_cache_dir
+from datacache import (
+    format_bytes, get_data_dir, inspect_bundle, install_bundle, require_online,
+    resolve_cache_dir, validate_file,
+)
 from datacache.bundle_store import validate_relative_name
 from datacache.retries import (
     DEFAULT_MAX_RETRIES, DEFAULT_RETRY_BACKOFF, RETRYABLE_HTTP_STATUSES,
 )
 from platformdirs import user_data_path
 
+from .model_bundles import BUNDLES
 from .optional_backend import ModelIdentity, common_checkout_paths, sha256_file
 
 logger = logging.getLogger(__name__)
@@ -60,6 +67,7 @@ class ArtifactStatus(ModelIdentity):
     path: str
     fetchable: bool
     detail: str
+    reference_sha256: str = field(default="", kw_only=True)
 
     def to_dict(self):
         """Return a JSON-serializable representation."""
@@ -399,6 +407,8 @@ def managed_path(name, data_dir=None):
     if canonical == "phagescout":
         from .phagescout_artifacts import managed_directory
         return managed_directory(data_dir)
+    if canonical in BUNDLES:
+        return data_path(data_dir) / "artifacts" / canonical / BUNDLES[canonical].revision
     try:
         snapshot = _SNAPSHOTS[canonical]
     except KeyError:
@@ -734,6 +744,191 @@ def verified_installation_status(name, esm_cache=None):
                f"Inventory SHA-256 {inventory.identity_sha256}.")
 
 
+PACKAGED_MODELS = {"neoag-gbm", "itcell"}
+
+
+def packaged_model_status(name):
+    """Verify packaged bytes even if a runtime loader has already cached the model."""
+    from . import __version__
+    from ._resources import load_resource_bytes
+
+    if name == "neoag-gbm":
+        from .neoag_gbm import MODEL_SHA256, MODEL_VERSION
+        filename, expected, version = "neoag_gbm_model.json", MODEL_SHA256, MODEL_VERSION
+    else:
+        from .itcell_cleavage import DATA_SHA256
+        filename, expected, version = "itcell_profiles.json", DATA_SHA256, "zenodo-3227044"
+
+    digest = ""
+    try:
+        digest = hashlib.sha256(load_resource_bytes(filename)).hexdigest()
+        if digest != expected:
+            raise ValueError(f"SHA-256 mismatch, expected {expected}, got {digest}")
+    except (OSError, ValueError) as error:
+        state = "invalid"
+        detail = (f"Cannot verify {filename} ({error}). Reinstall with "
+                  f"`python -m pip install --force-reinstall --no-deps mhctools=={__version__}`.")
+    else:
+        state = "ready"
+        detail = f"Verified packaged {filename}"
+    return ArtifactStatus(
+        name=name, status=state, manager="mhctools package", version=version,
+        software_version=__version__, model_name=name, weights_version=version,
+        weights_sha256=digest, path=str(files("mhctools.data").joinpath(filename)),
+        fetchable=False, detail=detail)
+
+
+def reference_status(name, source):
+    """Inspect a user reference without contacting URLs or building an alignment index."""
+    from . import __version__
+    from .local_alignment import reference_sequences, sequences_sha256
+
+    variable = BUNDLES[name].reference_env
+    hint = f"Set {variable} to a readable local FASTA or unset it and run `mhctools fetch {name}`."
+    path, digest = "", ""
+    if "://" in source:
+        state = "unavailable"
+        detail = f"{variable} selects a remote reference. Inventory never downloads it. {hint}"
+    else:
+        try:
+            path = str(Path(source).expanduser().absolute())
+            digest = sequences_sha256(reference_sequences(Path(path)))
+        except (OSError, EOFError, RuntimeError, ValueError, zlib.error) as error:
+            state = "missing" if isinstance(error, FileNotFoundError) else "invalid"
+            detail = f"Cannot use {variable} at {path} ({error}). {hint}"
+        else:
+            state, detail = "ready", f"Verified sequences from {variable}"
+    return ArtifactStatus(
+        name=name, status=state, manager="user", version=digest,
+        software_version=__version__, model_name=name, reference_sha256=digest,
+        path=path, fetchable=False, detail=detail)
+
+
+def bundle_status(name, data_dir=None):
+    """Check an immutable file set against its trusted manifest, entirely offline."""
+    from . import __version__
+
+    spec = BUNDLES[name]
+    source = spec.reference_env and os.environ.get(spec.reference_env)
+    if source:
+        return reference_status(name, source)
+    root = managed_path(name, data_dir)
+    result = inspect_bundle(root, spec.assets)
+    ready = result.verified
+    path = root
+    if ready:
+        state = "ready"
+        path = Path(result.bundle)
+        if spec.reference_env:
+            path /= next(iter(spec.assets))
+            detail = f"Verified {spec.model} reference"
+        else:
+            detail = f"Verified {spec.model} files. No prediction wrapper is installed by this command."
+    else:
+        state = "missing" if result.status == "missing" else "invalid"
+        reason = result.error or "No installation found"
+        command = ["mhctools", "fetch", name]
+        if data_dir is not None:
+            command.extend(["--data-dir", str(data_path(data_dir))])
+        detail = (f"{reason} at {root}. Run `{shlex.join(command)}` "
+                  f"to install {spec.model} ({format_bytes(spec.size)}).")
+        if spec.reference_env:
+            detail += f" Alternatively set {spec.reference_env} to your own local FASTA."
+    return ArtifactStatus(
+        name=name, status=state, manager="mhctools", version=spec.revision,
+        path=str(path), fetchable=True, detail=detail, model_name=spec.model,
+        software_version=__version__ if spec.reference_env else "",
+        reference_sha256=spec.reference_sha256 if ready else "",
+        weights_version=spec.revision if ready and not spec.reference_env else "",
+        weights_sha256=spec.weights_sha256 if ready else "")
+
+
+def install_model_bundle(name, *, source=None, version=None, data_dir=None):
+    """Install all pinned files from a local source or download them together."""
+    spec = BUNDLES[name]
+    current = bundle_status(name, data_dir)
+    if current.manager == "user":
+        if source is not None or version is not None or data_dir is not None:
+            raise ValueError(f"Unset {spec.reference_env} before installing a managed {name} release.")
+        if current.status != "ready":
+            raise ValueError(current.detail)
+        return current
+    if version is not None and version != spec.revision:
+        raise ValueError(f"Unsupported {name} release {version!r}. Use --version {spec.revision}.")
+    sources = None
+    if source is not None:
+        path = Path(source).expanduser()
+        if spec.reference_env and path.is_file():
+            sources = {next(iter(spec.assets)): path}
+        else:
+            sources = {filename: path / filename for filename in spec.assets}
+        for filename, local in sources.items():
+            if not local.is_file():
+                raise FileNotFoundError(f"{name} requires {local}. Supply the complete release "
+                                        f"or run `mhctools fetch {name}`.")
+            if current.status == "ready":
+                # A valid cache hit would otherwise skip validation of the supplied files.
+                asset = spec.assets[filename]
+                validate_file(local, expected_size=asset["size"], expected_sha256=asset["sha256"])
+    if current.status == "ready":
+        return current
+    logger.info("Installing %s (%s)", spec.model, format_bytes(spec.size))
+    try:
+        install_bundle(
+            managed_path(name, data_dir), spec.assets, source_paths=sources,
+            force=current.status == "invalid", download_options={"timeout": 90, "resume": "auto"})
+    except (OSError, ValueError) as error:
+        # Include a recovery route for offline machines and failed transfers.
+        if source is not None:
+            raise ValueError(f"Cannot install {name} from {source} ({error}). "
+                             f"Check the local files against release {spec.revision}.") from error
+        raise RuntimeError(f"Could not fetch {name} ({error}). Retry the download or use "
+                           f"`mhctools install {name} SOURCE` with local files.") from error
+    status = bundle_status(name, data_dir)
+    if status.status != "ready":
+        raise RuntimeError(status.detail)
+    return status
+
+
+def install(name, archive=None, *, version=None, data_archive=None, data_dir=None):
+    """Install local model files or a licensed DTU archive without downloading.
+
+    Parameters
+    ----------
+    name : str
+        Artifact name.
+    archive : path-like, optional
+        Pinned FASTA, directory of released model files, or DTU archive.
+        Omit for models bundled in the installed mhctools package.
+    version : str, optional
+        Require this exact artifact revision.
+    data_archive : path-like, optional
+        Matching DTU data archive.
+    data_dir : path-like, optional
+        Destination data directory.
+
+    Returns
+    -------
+    ArtifactStatus
+        Verified installation, including DTU archive provenance when applicable.
+    """
+    canonical = _canonical_name(name)
+    if canonical in BUNDLES or canonical in PACKAGED_MODELS:
+        if data_archive is not None:
+            raise ValueError("--data-archive is only supported for DTU tools")
+        if canonical in PACKAGED_MODELS:
+            if archive is not None:
+                raise ValueError(f"{canonical} ships with mhctools. Run `mhctools install {canonical}`.")
+            return fetch(canonical, version=version, data_dir=data_dir)
+        if archive is None:
+            raise ValueError(f"Supply local files or run `mhctools fetch {canonical}`.")
+        return install_model_bundle(canonical, source=archive, version=version, data_dir=data_dir)
+    from .dtu import install as install_dtu
+    if archive is None:
+        raise ValueError(f"Provide a local DTU archive for {canonical}.")
+    return install_dtu(canonical, archive, version=version, data_archive=data_archive, data_dir=data_dir)
+
+
 _STATUS_FUNCTIONS = {
     "repitope": repitope_status,
     "weirdo": _weirdo_status,
@@ -996,13 +1191,19 @@ def _manual_executable_status(name):
 
 
 def _all_names():
-    return {"phagescout"} | _VERIFIED_INSTALLATIONS | set(_STATUS_FUNCTIONS) | set(_SNAPSHOTS) | set(
-        _MANUAL_EXECUTABLES)
+    return {
+        "phagescout", *BUNDLES, *PACKAGED_MODELS, *_VERIFIED_INSTALLATIONS,
+        *_STATUS_FUNCTIONS, *_SNAPSHOTS, *_MANUAL_EXECUTABLES,
+    }
 
 
 def artifact_status(name, data_dir=None):
     """Return the current status for a named predictor's artifacts."""
     canonical = _canonical_name(name)
+    if canonical in BUNDLES:
+        return bundle_status(canonical, data_dir)
+    if canonical in PACKAGED_MODELS:
+        return packaged_model_status(canonical)
     if canonical in _VERIFIED_INSTALLATIONS:
         return verified_installation_status(canonical)
     if canonical == "phagescout":
@@ -1390,6 +1591,8 @@ def fetch(
     if canonical == "phagescout":
         from .phagescout_artifacts import fetch_profiles
         return fetch_profiles(version=version, data_dir=data_dir)
+    if canonical in BUNDLES:
+        return install_model_bundle(canonical, version=version, data_dir=data_dir)
     if canonical in ("mhcflurry", "mhcflurry-affinity"):
         # Ready is a no-op here too. Re-running otherwise restarted
         # MHCflurry's downloader, which then tells the user to delete the

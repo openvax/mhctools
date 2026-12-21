@@ -75,7 +75,7 @@ SUBCOMMANDS = (
         "fetch", "Fetch artifacts required by a predictor wrapper",
         ".artifacts", "fetch_main", parser_factory="make_fetch_parser"),
     Subcommand(
-        "install", "Install a locally licensed DTU tool archive",
+        "install", "Install local model files or a licensed DTU archive",
         ".artifacts", "install_main", parser_factory="make_install_parser"),
     Subcommand(
         "uninstall", "Remove one managed DTU tool release",
