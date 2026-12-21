@@ -1,55 +1,65 @@
 {
-  "version": "checkpoint-benchmarks-v1",
+  "version": "checkpoint-benchmarks-v2",
   "assets": {
     "README.md": {
-      "size": 4627,
-      "sha256": "1742808bedc9dd2568e25b2c7ec69021dcba82c248b4df4a99635a98930c77dd",
-      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v1/README.md"
+      "size": 7050,
+      "sha256": "b68548069d4f89e250e518987e266ec4d8ae0b890be4f9a002a8ac37e1ee3572",
+      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v2/README.md"
     },
     "SHA256SUMS": {
-      "size": 762,
-      "sha256": "2f47deafb691c85277dbce3e06d16a82d3e5c47a99c711ffb0d6801e7157c4be",
-      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v1/SHA256SUMS"
+      "size": 919,
+      "sha256": "bdcf13c939d52dda07b2010f0995d7db3c866c183a3c2dfc89bbb8a968c65775",
+      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v2/SHA256SUMS"
     },
     "audit.json": {
-      "size": 2442,
-      "sha256": "784efb1ec4b4ca0bc6e9f47f758aadf0f69e7bbe6c7975241257ce502380014a",
-      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v1/audit.json"
+      "size": 2811,
+      "sha256": "e8a9956744460e0a5d3797e04e4a541eb189d3f0e39d0e7debf3d3f542b6c026",
+      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v2/audit.json"
     },
     "cohorts.csv.gz": {
-      "size": 16973,
-      "sha256": "41c9aa417afb03132029a9161a2bcda1102831e96026e1fccdc71853d21c0ee3",
-      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v1/cohorts.csv.gz"
+      "size": 17243,
+      "sha256": "bc8fe2aec8a23222d0da211a7fd26ca6239c433bae95ba36385c9e193fc3fdaf",
+      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v2/cohorts.csv.gz"
     },
     "hlaiipred-test-rows.csv.gz": {
       "size": 123979,
       "sha256": "b4c175b38bca48aa964727e4348639da5b943fdd912683f66fbc06202cf50e1f",
-      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v1/hlaiipred-test-rows.csv.gz"
+      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v2/hlaiipred-test-rows.csv.gz"
     },
     "human-iedb.json.gz": {
       "size": 77820,
       "sha256": "bf7c0cd07f238329cbdb1d92fd5ae641e183de94a7fd87ec352a32e973492362",
-      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v1/human-iedb.json.gz"
+      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v2/human-iedb.json.gz"
     },
     "human-parents.fasta": {
       "size": 147285,
       "sha256": "9fd4075974860977312b564c0029b972efc27a15d6c83e32b204b04de6a3f53e",
-      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v1/human-parents.fasta"
+      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v2/human-parents.fasta"
     },
     "mhcprime-iedb-1048681.csv": {
       "size": 6925,
       "sha256": "45e976df22aa48ea9e2f36acb4db32b17a55da13d33f09a0a49afd41f681c982",
-      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v1/mhcprime-iedb-1048681.csv"
+      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v2/mhcprime-iedb-1048681.csv"
+    },
+    "mlh1-ic50.csv": {
+      "size": 1197,
+      "sha256": "d937f1cb7270556e4f2141ca4b50504af9122b8befd7ab91010222cd39534b49",
+      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v2/mlh1-ic50.csv"
+    },
+    "mlh1.fasta": {
+      "size": 777,
+      "sha256": "acfe7f5021862e5e41fbefbd2a140e06c00f3e3a028ab49eb06c50c44948b4bd",
+      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v2/mlh1.fasta"
     },
     "prepibind-test-rows.csv.gz": {
       "size": 25698,
       "sha256": "81922d9bf47d4d695c4d13064a7629f106cc811516ab801ece335ade0636f52c",
-      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v1/prepibind-test-rows.csv.gz"
+      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v2/prepibind-test-rows.csv.gz"
     },
     "sources.json": {
-      "size": 4823,
-      "sha256": "4a1bfdd9ebda7092fd44f1da7af59cb5951384dcd086f2a991a64fc7af233e30",
-      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v1/sources.json"
+      "size": 7865,
+      "sha256": "3c827fa3826406b3513bc2024d5082b0991fbaea7164a3da32e3d353200a02c6",
+      "url": "https://github.com/openvax/mhctools/releases/download/checkpoint-benchmarks-v2/sources.json"
     }
   }
 }

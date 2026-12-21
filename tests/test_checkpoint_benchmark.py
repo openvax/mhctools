@@ -92,5 +92,9 @@ def test_incompatible_endpoints_fail_before_model_access():
             evaluate_checkpoint_benchmark("human-ii-ms", names)
     with pytest.raises(ValueError, match="assay-compatible"):
         evaluate_checkpoint_benchmark("prepibind-ic50-500", ["prepibind-ic50-1000"])
+    with pytest.raises(ValueError, match="assay-compatible"):
+        evaluate_checkpoint_benchmark("human-ic50-1000", ["prepibind-ic50-500"])
+    with pytest.raises(ValueError, match="exceed 500 nM"):
+        evaluate_checkpoint_benchmark("human-ic50-500")
     with pytest.raises(SystemExit):
         main(["benchmark", "--checkpoint-cohort", "human-binding", "--evaluation", "external_validation"])

@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.37.0 · 2026-12-20**
+**MHCTools 4.38.0 · 2026-12-20**
 
 ## Validation of three checkpoint predictors
 
@@ -164,10 +164,12 @@ cannot establish external independence.
 
 ## Frozen checkpoint comparisons
 
-The [v1 data release](https://github.com/openvax/mhctools/releases/tag/checkpoint-benchmarks-v1)
-contains five cohorts, the row indices from the split audit, a frozen
+The [v2 data release](https://github.com/openvax/mhctools/releases/tag/checkpoint-benchmarks-v2)
+adds an MLH1 competition assay and its full-length reference protein.
+It preserves all five [v1 cohorts](https://github.com/openvax/mhctools/releases/tag/checkpoint-benchmarks-v1),
+the row indices from the split audit, a frozen
 [IEDB](https://www.iedb.org/) export, 203 [UniProt](https://www.uniprot.org/)
-parent sequences and a manifest of 18 source files. The
+parent sequences. The v2 manifest pins 29 source files. The
 [benchmark commands](benchmarks.md#checkpoint-comparisons) verify the
 downloads and rebuild all five derived files without running a predictor.
 
@@ -202,8 +204,39 @@ nine-residue windows across all PREpiBind splits and both observations of
 one pair with conflicting outcomes. The 42 retained pairs include 11 peptides
 from two proteins and 13 HLA molecules. We counted low-positive calls as
 positive. The [study](https://pubmed.ncbi.nlm.nih.gov/40186192/) predates
-the IEDB export cutoff. For the two IC50 endpoints we used the same 299
-published test pairs with the respective threshold labels.
+the IEDB export cutoff. For the two PREpiBind reproduction checks we used the same
+299 published test pairs with the respective threshold labels.
+
+### Measured MLH1 binding at 1,000 nM
+
+[Guyer et al.](https://doi.org/10.1007/s00125-025-06458-8) published their
+study on June 9, 2025, after the two April IEDB exports used by PREpiBind.
+[ESM Table 4, page 5](https://static-content.springer.com/esm/art%3A10.1007%2Fs00125-025-06458-8/MediaObjects/125_2025_6458_MOESM1_ESM.pdf)
+reports detectable binding in competition assays. All ten NUP50 peptides
+and two of 15 MLH1 peptides were outside the required length. The remaining
+13 were unmodified 15-residue human MLH1 peptides measured against
+HLA-DRB1*04:01. We used the reported IC50 column, independent of T cell
+responses, and multiplied micromolar values by 1,000 to obtain nanomolar
+values. Each source row links to a one-based inclusive protein interval.
+
+We checked all 15 MLH1 sequences against the complete 756-residue
+[UniProt P40692](https://www.uniprot.org/uniprotkb/P40692/entry) reference
+using the hashes of the source peptides. None of the 748 distinct
+nine-residue windows in the protein occurred in the 16
+[PREpiBind split tables](https://github.com/daylight-00/PREpiBind/tree/646390a5db6fb6081d500fbcb10740f5ea3c9917/data/dataset)
+or its [peptide catalog](https://github.com/daylight-00/PREpiBind/blob/646390a5db6fb6081d500fbcb10740f5ea3c9917/data/unique_epitope_whole.csv).
+This includes the beta-chain variants, `ms_ic` and all validation folds.
+The audit rejects the cohort if any parent window overlaps, even outside
+the measured intervals. The data release was frozen before model scoring.
+
+At the model's strict 1,000 nM cutoff, two measurements were below threshold
+and 11 above it. All exceeded 500 nM. The audit retains both class counts
+and the CLI declines a 500 nM ranking on these data. Above-threshold
+observations still had detectable binding. This small study covers a
+single protein and allele, with overlapping intervals and only two
+positives. The sequence screen does not establish independence from every
+earlier export, donor or pretraining source. The study is kept separate
+from the published PREpiBind test subsets.
 
 ### CPU results
 
@@ -213,6 +246,7 @@ published test pairs with the respective threshold labels.
 | `human-ii-ms` | HLAIIPred | 198 | 198 background | 0.8773 | 0.8967 | 0.9141 |
 | `human-ii-ms` | PREpiBind MS | 198 | 198 background | 0.7192 | 0.7022 | 0.7677 |
 | `human-binding` | PREpiBind qualitative | 28 | 14 measured negatives | 0.6556 | 0.8197 | — |
+| `human-ic50-1000` | PREpiBind 1,000 nM | 2 | 11 above threshold | 0.6364 | 0.2917 | — |
 | `prepibind-ic50-500` | PREpiBind 500 nM | 193 | 106 measured negatives | 0.7190 | 0.7798 | — |
 | `prepibind-ic50-1000` | PREpiBind 1,000 nM | 208 | 91 measured negatives | 0.7096 | 0.8364 | — |
 
@@ -223,8 +257,8 @@ same endpoint on identical observations. Peptides, proteins and alleles
 can recur within a cohort. These results describe ranking in each sample.
 They cannot establish specificity against true MS negatives, calibration,
 or independence from all studies, donors, source proteins and sampled training
-negatives. We found no qualifying fresh quantitative IC50 cohort. Both
-IC50 results remain checks on previously published data.
+negatives. The 299-pair IC50 checks use the authors' test data.
+The MLH1 measurement series provides a separate comparison at 1,000 nM only.
 
 ## Reproducing the split counts
 

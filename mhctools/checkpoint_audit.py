@@ -6,6 +6,7 @@ after the CSV header. Never infer individual positives from multi-allelic rows.
 
 from collections import Counter, defaultdict
 import csv
+from decimal import Decimal
 import gzip
 import hashlib
 import json
@@ -295,6 +296,46 @@ def human_binding(rows, blocked, chains, comparisons):
     return dict(excluded, input_rows=len(rows), unique_pairs=len(groups))
 
 
+def human_ic50(root, snapshots, comparisons):
+    """Verify Guyer et al. ESM Table 4 against MLH1 and all PREpiBind peptide tables."""
+    parent = parse_fasta_dictionary(str(snapshots / "mlh1.fasta"))["P40692"]
+    parent_words = set(windows(parent))
+    datasets = ["unique_epitope_whole.csv"]
+    for arm in ("full", "ic50", "ms_ic", "ms_ql"):
+        for split in ("train", "test"):
+            datasets.extend([f"{arm}/{split}.csv", f"{arm}/{split}_beta.csv"])
+    for name in datasets:
+        for row in records(root / name):
+            if not parent_words.isdisjoint(windows(row["Epi_Seq"])):
+                raise ValueError(f"MLH1 shares a nine-residue window with {name}. Recheck cohort eligibility.")
+
+    allele = PREpiBind.allele("HLA-DRB1*04:01")[0]
+    values = {}
+    excluded = 0
+    for row in records(snapshots / "mlh1-ic50.csv"):
+        start, end = int(row["start"]), int(row["end"])
+        peptide = parent[start - 1:end]
+        if (not 1 <= start <= end <= len(parent)
+                or hashlib.sha256(peptide.encode("ascii")).hexdigest() != row["peptide_sha256"]):
+            raise ValueError(f"MLH1 {start}-{end} disagrees with ESM Table 4. Check the UniProt version.")
+        if len(peptide) != 15:
+            excluded += 1
+            continue
+        record = f"PMID40490584/MLH1/{start}-{end}"
+        concentration = Decimal(row["ic50_uM"]) * 1000
+        if not concentration.is_finite() or concentration <= 0 or peptide in values:
+            raise ValueError(f"Expected a unique, positive IC50 measurement at {record}")
+        values[peptide] = concentration
+        outcome = "positive" if concentration < 1000 else "negative"
+        comparisons.append(("human-ic50-1000", record, peptide, allele, "P40692", outcome, ""))
+    counts = {}
+    for cutoff in (500, 1000):
+        positives = sum(value < cutoff for value in values.values())
+        counts[str(cutoff)] = {"positive": positives, "negative": len(values) - positives}
+    return {"protein": "P40692", "protein_windows": len(parent_words), "tables_screened": len(datasets),
+            "excluded_length": excluded, "cutoffs_nM": counts}
+
+
 def human_class_ii(root, parents, blocked, hla_chains, pre_chains, comparisons):
     """Use positive spectrum counts for unique unmodified human peptides from MSV000094594."""
     cases, observed = {}, set()
@@ -337,6 +378,7 @@ def build_checkpoint_audit(root, snapshots, out):
     background.clear()
     report["prepibind"], blocked, pre_chains = prepibind_splits(root, out, comparisons)
     report["human-binding"] = human_binding(evidence["1046262"], blocked, pre_chains, comparisons)
+    report["human-ic50"] = human_ic50(root, snapshots, comparisons)
     report["hlaiipred"], prior, hla_chains = hlaiipred_split(root, out)
     blocked.update(prior)
     report["human-ii-ms"] = human_class_ii(root, parents, blocked, hla_chains, pre_chains, comparisons)

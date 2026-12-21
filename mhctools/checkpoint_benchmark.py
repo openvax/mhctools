@@ -15,6 +15,7 @@ COHORTS = {
     "human-i-ms": ("mhcprime",),
     "human-ii-ms": ("hlaiipred", "prepibind-ms"),
     "human-binding": ("prepibind",),
+    "human-ic50-1000": ("prepibind-ic50-1000",),
     "prepibind-ic50-500": ("prepibind-ic50-500",),
     "prepibind-ic50-1000": ("prepibind-ic50-1000",),
 }
@@ -108,8 +109,8 @@ def evaluate_checkpoint_benchmark(cohort, models=None, data_dir=None):
     Parameters
     ----------
     cohort : str
-        One of human-i-ms, human-ii-ms, human-binding, prepibind-ic50-500
-        or prepibind-ic50-1000.
+        One of human-i-ms, human-ii-ms, human-binding, human-ic50-1000,
+        prepibind-ic50-500 or prepibind-ic50-1000.
     models : iterable of str, optional
         Exact predictor names. Defaults to every eligible predictor.
     data_dir : path-like, optional
@@ -122,6 +123,9 @@ def evaluate_checkpoint_benchmark(cohort, models=None, data_dir=None):
         record IDs and rank metrics. Background controls are labeled decoys.
         No cohort establishes full training independence.
     """
+    if cohort == "human-ic50-500":
+        raise ValueError("All 13 eligible MLH1 measurements exceed 500 nM. Use human-ic50-1000 "
+                         "for two classes or prepibind-ic50-500 for the published 500 nM test subset.")
     if cohort not in COHORTS:
         raise ValueError(f"Unknown cohort {cohort!r}. Choose from {sorted(COHORTS)}")
     allowed = COHORTS[cohort]

@@ -134,3 +134,40 @@ def test_prepibind_folds_and_shared_pairs_for_different_ic50_cutoffs(tmp_path):
     assert [r[5] for r in accepted] == ["negative", "positive"]
     with gzip.open(tmp_path / "prepibind-test-rows.csv.gz", "rt") as stream:
         assert list(csv.reader(stream))[1:] == [["full", "3"], ["ms_ql", "3"], ["ic50", "3"]]
+
+
+def test_mlh1_measured_cutoffs_and_whole_parent_exclusion(tmp_path):
+    # Three MLH1 fragments from Guyer et al. ESM Table 4, in a shortened parent.
+    fragments = [("AGVIRRLDETVVNRIAA", "1.01"), ("KEMIENCLDAKSTSI", "0.74"), ("EVHFLHEESILERVQ", "3.96")]
+    parent = "".join(p for p, _ in fragments)
+    fasta = tmp_path / "mlh1.fasta"
+    fasta.write_text(">P40692\n" + parent + "\n")
+    rows = []
+    start = 1
+    for peptide, measurement in fragments:
+        end = start + len(peptide) - 1
+        rows.append((start, end, measurement, hashlib.sha256(peptide.encode()).hexdigest()))
+        start = end + 1
+    audit.write_table(tmp_path / "mlh1-ic50.csv", ("start", "end", "ic50_uM", "peptide_sha256"), rows)
+    for arm in ("full", "ms_ic", "ms_ql", "ic50"):
+        (tmp_path / arm).mkdir()
+        for name in ("train", "test", "train_beta", "test_beta"):
+            audit.write_table(tmp_path / arm / (name + ".csv"), ["Epi_Seq"], [[CLIP]])
+    audit.write_table(tmp_path / "unique_epitope_whole.csv", ["Epi_Seq"], [[CLIP]])
+    comparisons = []
+    report = audit.human_ic50(tmp_path, tmp_path, comparisons)
+    assert report["excluded_length"] == 1
+    assert report["cutoffs_nM"] == {"500": {"positive": 0, "negative": 2},
+                                     "1000": {"positive": 1, "negative": 1}}
+    assert [r[2:6] for r in comparisons] == [
+        ("KEMIENCLDAKSTSI", "HLA-DRB1*04:01", "P40692", "positive"),
+        ("EVHFLHEESILERVQ", "HLA-DRB1*04:01", "P40692", "negative"),
+    ]
+    fasta.write_text(">P40692\n" + parent[:-1] + "\n")
+    with pytest.raises(ValueError, match="ESM Table 4"):
+        audit.human_ic50(tmp_path, tmp_path, [])
+    fasta.write_text(">P40692\n" + parent + "\n")
+    # A shared region outside both accepted peptides must still disqualify the parent.
+    audit.write_table(tmp_path / "ms_ic/test_beta.csv", ["Epi_Seq"], [[parent[:9]]])
+    with pytest.raises(ValueError, match="ms_ic/test_beta"):
+        audit.human_ic50(tmp_path, tmp_path, [])

@@ -26,9 +26,9 @@ def make_parser():
     mode.add_argument("--fetch-checkpoints", action="store_true",
                       help="Fetch the verified checkpoint benchmark data, without downloading model weights")
     mode.add_argument("--audit-checkpoints", action="store_true",
-                      help="Rebuild all subsets from pinned sources (about 762 MiB on the first run)")
+                      help="Rebuild all subsets from pinned sources (about 804 MiB on the first run)")
     mode.add_argument("--checkpoint-cohort", metavar="NAME",
-                      help="Compare installed models on human-i-ms, human-ii-ms, human-binding, "
+                      help="Compare installed models on human-i-ms, human-ii-ms, human-binding, human-ic50-1000, "
                            "prepibind-ic50-500 or prepibind-ic50-1000")
     parser.add_argument("--data-dir", help="Data root for checkpoint benchmarks and model installations")
     mode.add_argument("--lineage-inventory", action="store_true",
