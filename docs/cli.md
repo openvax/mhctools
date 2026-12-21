@@ -38,7 +38,7 @@ value) or `TERM=dumb` to disable styling.
 | `mhctools` | Predict for peptides or FASTA sequences | below |
 | `mhctools ls` | List model artifacts and where they live | [getting models](artifacts.md) |
 | `mhctools fetch` | Download model weights and tool snapshots | [getting models](artifacts.md) |
-| `mhctools install` | Install a licensed DTU archive from disk | [DTU archives](artifacts.md#install-a-licensed-dtu-archive) |
+| `mhctools install` | Install [local model files](artifacts.md#references-and-checkpoints) or a licensed DTU archive | [DTU archives](artifacts.md#install-a-licensed-dtu-archive) |
 | `mhctools uninstall` | Remove one managed DTU release | [DTU archives](artifacts.md#install-a-licensed-dtu-archive) |
 | `mhctools predictors` | Report which predictors can actually run (`integrations` is an alias) | [getting models](artifacts.md#inventory-is-not-capability) |
 | `mhctools predict-table` | Append predictor scores to a CSV | [below](#annotate-a-table-predict-table) |

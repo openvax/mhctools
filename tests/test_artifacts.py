@@ -88,7 +88,8 @@ def test_list_includes_native_and_packaged_artifacts(no_user_installs):
     assert set(statuses) == {
         "bigmhc", "calis", "caphla", "cleavenet", "deepimmuno", "deeptap", "eramer",
         "mhcflurry", "mhcflurry-affinity", "mixmhc2pred", "mixmhcpred",
-        "mixtcrpred",
+        "hlaiipred", "iedb-foreignness", "itcell", "mhcprime", "mixtcrpred",
+        "neoag-gbm", "prepibind", "self-dissimilarity",
         "netchop", "netcleave", "netmhc", "netmhccons", "netmhciipan",
         "netmhcpan", "netmhcstabpan", "nettcr", "pepsickle", "phagescout", "prime",
         "peptiverse", "peptiverse-cpp", "plifepred2", "repitope",
@@ -892,3 +893,41 @@ def test_mhcflurry_path_failure_is_not_reported_as_a_failed_download(
             relative_path="models",
             version="2.2.0",
         )
+
+
+@pytest.mark.requires_external_tool
+@pytest.mark.parametrize("name,count", [("iedb-foreignness", 4103), ("self-dissimilarity", 245535)])
+def test_installed_fasta_matches_wrapper_digest(name, count, monkeypatch):
+    from mhctools import load_reference_sequences
+    from mhctools.model_bundles import BUNDLES
+
+    monkeypatch.delenv(BUNDLES[name].reference_env, raising=False)
+    status = artifact_status(name)
+    if status.status == "missing":
+        pytest.skip(f"Run mhctools fetch {name}")
+    assert status.status == "ready", status.detail
+    sequences, digest = load_reference_sequences(status.path)
+    assert len(sequences) == count
+    assert digest == status.reference_sha256
+
+
+@pytest.mark.requires_external_tool
+@pytest.mark.parametrize("name,count", [("mhcprime", 1), ("hlaiipred", 2), ("prepibind", 5)])
+def test_installed_checkpoint_archives(name, count):
+    """Inspect real checkpoint containers without unpickling publisher code."""
+    from zipfile import ZipFile
+
+    status = artifact_status(name)
+    if status.status == "missing":
+        pytest.skip(f"Run mhctools fetch {name}")
+    assert status.status == "ready", status.detail
+    root = Path(status.path)
+    checkpoints = [p for p in root.rglob("*") if p.suffix in (".pt", ".pth")]
+    assert len(checkpoints) == count
+    for path in checkpoints:
+        with ZipFile(path) as archive:
+            assert any(member.endswith("/data.pkl") for member in archive.namelist())
+            assert any("/data/" in member for member in archive.namelist())
+    if name == "prepibind":
+        with (root / "emb_hla_esmc_small_0430.h5").open("rb") as embeddings:
+            assert embeddings.read(8) == b"\x89HDF\r\n\x1a\n"

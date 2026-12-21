@@ -58,7 +58,9 @@ homology to known immunogenic pathogen epitopes and emits `Kind.foreignness`
 with `score_semantics="iedb-pathogen-homology-R"` and the reference corpus
 SHA256 embedded in `predictor_version`.
 
-Supply `reference_peptides` (in-memory sequences), `reference_fasta` (local
+Run `mhctools fetch iedb-foreignness` once to use the
+[January 2022 reference subset](../artifacts.md#references-and-checkpoints)
+with `IEDBForeignness()`. To select your own corpus, supply `reference_peptides` (in-memory sequences), `reference_fasta` (local
 FASTA or HTTP(S) URL cached via `datacache`), or `MHCTOOLS_IEDB_EPITOPES_FASTA`.
 Pair `R(s)` with mutant/wildtype MHC binding affinities via `luksza_amplitude`,
 `neoantigen_fitness`, or `NeoantigenFitness` to compute `A * R` and clone
@@ -83,7 +85,9 @@ small reference sets and a BLOSUM62 3-mer neighborhood seed index with exact
 Smith-Waterman refinement for full proteomes, preserving float64 precision in
 log-space even for small dissimilarity values.
 
-Supply `reference_proteome`, `reference_fasta` (plain or `.gz`, or URL cached
+Run `mhctools fetch self-dissimilarity` once to use the
+[Ensembl 115 human proteome](../artifacts.md#references-and-checkpoints)
+with `SelfDissimilarity()`. For another host or release, supply `reference_proteome`, `reference_fasta` (plain or `.gz`, or URL cached
 via `datacache`), or `MHCTOOLS_SELF_PROTEOME_FASTA`. Use
 `differential_agretopicity_index(wt_affinity, mut_affinity)` and
 `antigen_garnish_classify(affinity, dai, dissimilarity, foreignness)` for

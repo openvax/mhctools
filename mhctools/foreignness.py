@@ -46,6 +46,7 @@ from .local_alignment import (
     boltzmann_recognition_potential,
     load_reference_sequences,
 )
+from .model_bundles import BUNDLES
 from .pred import Kind, MeasurementContext, PeptideResult, Prediction
 from .unsupported_residue import UnsupportedResidueError
 from .wrapper_base import AlleleFreePredictor, NewModelPredictorMixin
@@ -65,8 +66,21 @@ ANTIGEN_GARNISH_DAI_THRESHOLD = 10.0
 ANTIGEN_GARNISH_DISSIMILARITY_THRESHOLD = 0.0
 ANTIGEN_GARNISH_FOREIGNNESS_THRESHOLD = 1e-15
 
-IEDB_EPITOPES_ENV = "MHCTOOLS_IEDB_EPITOPES_FASTA"
-SELF_PROTEOME_ENV = "MHCTOOLS_SELF_PROTEOME_FASTA"
+IEDB_EPITOPES_ENV = BUNDLES["iedb-foreignness"].reference_env
+SELF_PROTEOME_ENV = BUNDLES["self-dissimilarity"].reference_env
+
+
+def default_reference(name):
+    """Prefer the configured reference, then a verified local installation."""
+    from .artifacts import artifact_status
+
+    source = os.environ.get(BUNDLES[name].reference_env)
+    if source:
+        return source
+    status = artifact_status(name)
+    if status.status != "ready":
+        raise ValueError(status.detail)
+    return Path(status.path)
 
 
 def _validate_finite_float(value, name, *, min_value=None, min_exclusive=False, max_value=None):
@@ -130,7 +144,8 @@ class IEDBForeignness(AlleleFreePredictor):
     reference_fasta : path-like or URL str, optional
         Local FASTA/text file or HTTP(S) URL (cached via ``datacache``). If
         both ``reference_peptides`` and ``reference_fasta`` are omitted, reads
-        :data:`IEDB_EPITOPES_ENV` (``MHCTOOLS_IEDB_EPITOPES_FASTA``).
+        :data:`IEDB_EPITOPES_ENV` (``MHCTOOLS_IEDB_EPITOPES_FASTA``), then
+        the local reference from ``mhctools fetch iedb-foreignness``.
     expected_sha256 : str, optional
         Optional expected SHA256 digest of the canonicalized reference corpus.
     k : float
@@ -171,12 +186,7 @@ class IEDBForeignness(AlleleFreePredictor):
         elif reference_fasta is not None:
             source = reference_fasta
         else:
-            env_path = os.environ.get(IEDB_EPITOPES_ENV)
-            if not env_path:
-                raise ValueError(
-                    "IEDBForeignness requires reference_peptides, "
-                    f"reference_fasta, or {IEDB_EPITOPES_ENV}")
-            source = env_path
+            source = default_reference("iedb-foreignness")
 
         self.k = _validate_finite_float(k, "k", min_value=0.0, min_exclusive=True)
         self.a = _validate_finite_float(a, "a")
@@ -670,7 +680,8 @@ class SelfDissimilarity(AlleleFreePredictor):
     reference_fasta : path-like or URL str, optional
         Local FASTA (plain or ``.gz``) or HTTP(S) URL (cached via
         ``datacache``). If omitted alongside ``reference_proteome``, reads
-        :data:`SELF_PROTEOME_ENV` (``MHCTOOLS_SELF_PROTEOME_FASTA``).
+        :data:`SELF_PROTEOME_ENV` (``MHCTOOLS_SELF_PROTEOME_FASTA``), then
+        the local reference from ``mhctools fetch self-dissimilarity``.
     expected_sha256 : str, optional
         Optional expected SHA256 digest of the canonicalized reference proteome.
     k : float
@@ -714,12 +725,7 @@ class SelfDissimilarity(AlleleFreePredictor):
         elif reference_fasta is not None:
             source = reference_fasta
         else:
-            env_path = os.environ.get(SELF_PROTEOME_ENV)
-            if not env_path:
-                raise ValueError(
-                    "SelfDissimilarity requires reference_proteome, "
-                    f"reference_fasta, or {SELF_PROTEOME_ENV}")
-            source = env_path
+            source = default_reference("self-dissimilarity")
 
         self.k = _validate_finite_float(k, "k", min_value=0.0, min_exclusive=True)
         self.a = _validate_finite_float(a, "a")
