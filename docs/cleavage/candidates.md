@@ -27,12 +27,10 @@ separate treatment.
 
 The independently implemented sequence-only route reproduces deposited
 native scores. Five-mer substrate enrichment, inferred aligned-nine-mer
-anchors and known MEROPS cuts have different evidentiary status. The author
-notebook contains raw, normalized and structural features; exact anchor,
-terminal handling, normalization population and trained-model feature order
-remain requirements for new-sequence classifier inference. Structural classifiers
-require actual applicable features. Neither a normalized landscape score nor
-a classifier trained on balanced sites is a serum-loss percentage.
+anchors and known MEROPS cuts have different evidentiary status. The
+[classifier preprocessing guide](phagescout.md#preparing-classifier-inputs)
+describes how MHCTools normalizes all 18 phage-only features on a mature
+protein. Structural classifiers require additional structure-derived inputs.
 
 Downloaded files matched the author's MD5 checksums. SHA-256 identities:
 
@@ -44,10 +42,11 @@ Downloaded files matched the author's MD5 checksums. SHA-256 identities:
 | `cathepsin_G_phage_balanced_XGB.rds` | `f98247ce7b8669f90e4ac7c168091e9b18e7ad90e009c2d5daf700701a3d9a28` |
 
 Ten native sequence profiles reproduce deposited values and missing scores.
-All four phage-only boosters load in the official R XGBoost 3.2.1.1 runtime;
-their 18 feature names are retained, but no training-imputation medians are
-saved in their attributes. Automatic new-sequence classifier inference and
-independent accuracy remain unverified.
+All four phage-only boosters agree across [R and Python](phagescout.md#phage-only-classifiers)
+on complete inputs in the reported comparison.
+The [public deposit and paper supplement](phagescout.md#missing-training-medians-and-reference-predictions)
+omit the training medians needed to evaluate incomplete rows.
+Independent accuracy remains unverified.
 
 **Other trained-model routes remain distinct.**
 [Tusar et al. CatS/L/B SVMs](https://doi.org/10.1038/s42003-023-04772-8)

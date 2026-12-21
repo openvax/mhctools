@@ -1,7 +1,42 @@
 # Assay-aware benchmarks
 
-See the [technical report](technical-report.md) for the training and validation
-splits and test-set overlap of MHCPrime, HLAIIPred and PREpiBind.
+## Benchmark coverage
+
+Only `human-ii-ms` compares two predictors on identical observations.
+**None of the six checkpoint cohorts establishes full independence from training.**
+The first four screen for sequence overlap (`sequence_screened`). The
+last two reuse the same 299 published test pairs with different threshold
+labels (`published_test_subset`). All six reports set
+`independence_established` to `false`.
+
+| Cohort for `--checkpoint-cohort` | Predictor | Observations | Limit on interpretation |
+|---|---|---|---|
+| `human-i-ms` | MHCPrime | 74 ligands and 74 matched controls | Only HLA-A\*02:01. The screen excludes exact peptide matches in both released splits. |
+| `human-ii-ms` | HLAIIPred and PREpiBind MS | 198 ligand–allele pairs and 198 matched controls across 14 HLA-DR molecules | The screen excludes shared nine-residue windows. HLAIIPred's resampled training backgrounds are unavailable. |
+| `human-binding` | PREpiBind qualitative | 28 positive and 14 negative assay results | The 11 peptides come from two proteins. The study predates the source data export. |
+| `human-ic50-1000` | PREpiBind 1,000 nM | 2 below and 11 above 1,000 nM | One protein (MLH1) and one allele (HLA-DRB1\*04:01). All 13 show detectable binding and exceed 500 nM. |
+| `prepibind-ic50-500` | PREpiBind 500 nM | 193 below and 106 at or above 500 nM | Published test subset. |
+| `prepibind-ic50-1000` | PREpiBind 1,000 nM | 208 below and 91 at or above 1,000 nM | Published test subset. |
+
+For mass spectrometry (MS), each control matches the observed ligand's
+parent protein, length and allele. These background peptides may themselves
+be ligands. The binding cohorts use experimental measurements. See the
+[selection criteria](technical-report.md#selection-and-controls),
+[CPU results and score files](technical-report.md#cpu-results) and
+[remaining validation gaps](known-gaps.md#benchmarks-and-validation).
+
+### Other evidence
+
+| Predictor or dataset | What has been checked | What remains uncertain |
+|---|---|---|
+| [MHCPrime, HLAIIPred and PREpiBind](technical-report.md#validation-of-three-checkpoint-predictors) | Adapter scores agree with the authors' inference code on two controls per model or mode. | Agreement on the same inputs and weights cannot estimate predictive accuracy. |
+| [Pepsickle](cleavage/validation.md#source-backed-long-peptide-case-study) | The Wada case study covers 24 observed internal cleavage sites on two constructs. No exact construct or seven-residue context matched the audited training maps. | Family overlap and the original fitted partition remain unresolved. The fixture contains no verified negatives. |
+| [PhageScout](cleavage/phagescout.md#source-reproduction-and-remaining-models) | Sequence profiles reproduce scores on two source proteins. [R and Python agree](cleavage/phagescout.md#phage-only-classifiers) on 64 complete-input predictions. | Classifier inputs with missing features need the original training medians. Accuracy on free peptides remains unverified. |
+| [Cleavage reference panels](#cleavage-reference-panels) | Four panels compare predictions with source observations under their assay conditions. | They cannot establish independent accuracy or whole-serum survival. |
+| [PeptiVerse CPP](predictors/uptake.md#peptiverse-cpp) | Five controls check agreement with the source implementation. | The released labels lack the cell and assay details needed to assess delivery to primary dendritic cells. |
+| [PeptiVerse half-life](predictors/peptide-pk.md#peptiverse) and [PlifePred2](predictors/peptide-pk.md#plifepred2) | PeptiVerse reports cross-validation on 130 examples. | PeptiVerse lacks an external test set. PlifePred2's training data and assay matrix remain unverified. |
+
+For predictor capabilities and requirements, see the [predictor matrix](predictor-matrix.md).
 
 ## Checkpoint comparisons
 
@@ -27,24 +62,22 @@ mhctools benchmark --fetch-checkpoints
 mhctools benchmark --checkpoint-cohort human-ii-ms --out class-ii.json
 ```
 
-For PREpiBind alone, the new MLH1 cohort uses 13 measured IC50 values
+For PREpiBind alone, the MLH1 cohort uses 13 measured IC50 values
 from [Guyer et al.](https://doi.org/10.1007/s00125-025-06458-8).
 
 ```sh
 mhctools benchmark --checkpoint-cohort human-ic50-1000 --out mlh1.json
 ```
 
-Two measurements fall below 1,000 nM and 11 above. All are above
-500 nM. Only the 1,000 nM cohort supports two-class metrics. The
-[published test subsets](technical-report.md#prepibind) cover both
-thresholds separately. Version 2 preserves every earlier row. Run
+The [whole-protein screen](technical-report.md#measured-mlh1-binding-at-1000-nm)
+found no shared nine-residue window between MLH1 and 17 public PREpiBind
+tables. Only the 1,000 nM threshold gives both classes for MLH1.
+Version 2 preserves every earlier row. Run
 `mhctools benchmark --fetch-checkpoints` once after upgrading from v1.
 
 Pass `--model hlaiipred` or `--model prepibind-ms` to limit the `human-ii-ms` run.
 Use the same `--data-dir PATH` for data and runtime commands if you override
-the default. Other cohorts are `human-i-ms` (MHCPrime), `human-binding`
-(PREpiBind qualitative), `prepibind-ic50-500` and `prepibind-ic50-1000`.
-Each endpoint has a fixed evaluation type and eligible models.
+the default.
 
 ```python
 from mhctools import checkpoint_benchmark_path, evaluate_checkpoint_benchmark
@@ -62,6 +95,37 @@ misaligned predictions. MS comparisons use matched background controls.
 Binding comparisons use experimental labels. The [technical report](technical-report.md#frozen-checkpoint-comparisons)
 explains the overlap screens and why full independence remains unverified.
 
+## Cleavage reference panels
+
+Run one panel at a time. Omitting the panel name selects `starter`.
+Each command sets `evaluation` to `reproduction`. Counts below describe
+the source observations before checking whether each model applies.
+
+| Panel | Positive | Negative | Coverage |
+|---|---:|---:|---|
+| `starter` | 4 | 0 | CPN-like plasma activity, aminopeptidase P and DPP9 |
+| `serum` | 15 | 2 | ACE, MME and CPB2, with activation conditions for each CPB2 measurement |
+| `intracellular` | 36 | 7 | THOP1, NLN, LNPEP and aminopeptidase P |
+| `inflammatory` | 5 | 3 | Plasma kallikrein, proteinase 3, neutrophil elastase and cathepsin G |
+
+```sh
+mhctools benchmark --reference-cleavage --out reference-report.json
+mhctools benchmark --reference-cleavage serum --out serum-reference-report.json
+mhctools benchmark --reference-cleavage intracellular --out intracellular-reference-report.json
+mhctools benchmark --reference-cleavage inflammatory --out inflammatory-reference-report.json
+```
+
+The intracellular panel includes 20 observed cleavage sites and 23
+whole-substrate measurements (16 positive and 7 negative). A negative
+whole-substrate result applies to the substrate under the assay conditions.
+It does not supply an individual measurement at every bond. The other
+three panels contain only site measurements.
+
+The starter panel contains two bradykinin observations from inhibitor-sensitive
+plasma activity, aminopeptidase P on RPP and DPP9 on the RU1 epitope.
+Eight model/observation combinations involve a different enzyme and remain
+unassessed. The serum panel includes two unsupported ACE/amide examples.
+
 ## Supplied measurements
 
 `mhctools benchmark` compares predictions with experimental measurements
@@ -71,8 +135,6 @@ JSON report whose metrics are stratified by endpoint, units, study, assay,
 species, matrix, cell type and enzyme.
 
 ```sh
-mhctools benchmark --reference-cleavage --out reference-report.json
-mhctools benchmark --reference-cleavage serum --out serum-reference-report.json
 mhctools benchmark --lineage-inventory --out lineage.json
 mhctools benchmark --input measurements-and-predictions.json --out evaluation.json
 mhctools benchmark --input site-measurements.json --model cpn-basic --model dpp9-xp-xa
@@ -142,18 +204,6 @@ stated nominal coverage. Model disagreement is not an uncertainty interval.
 Counts distinguish measurements, source measurements, unique sequences and
 chemical forms. Missing predictions, unsupported chemistry, runtime failures,
 unassessed sites and incompatible/censored records retain their reasons.
-
-The built-in reference panels are small. The source-linked starter set
-reproduces four positive observations: two CPN-like plasma observations for
-bradykinin, aminopeptidase P on RPP, and DPP9 on the RU1 epitope. Eight
-model/observation combinations are off-enzyme and unassessed. A positive-only
-set of this size cannot estimate specificity, calibration or independent
-predictive performance. CPN attribution is to CPN-like inhibitor-sensitive
-plasma activity, not an isolated purified enzyme.
-
-The optional `serum` panel adds 17 source observations, including two
-experimental non-cleavages and two unsupported ACE/amide examples. Its
-activation conditions are applied separately to each CPB2 measurement.
 
 ## Training overlap and applicability
 
