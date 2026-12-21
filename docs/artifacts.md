@@ -142,6 +142,11 @@ mhctools predictors mhcprime hlaiipred prepibind --check located --strict
 | `neoag-gbm` | [NeoAgGBM](predictors/immunogenicity.md#neoag-gbm) ensemble shipped in the wheel | None |
 | `itcell` | All nine [ITCell](cleavage/itcell.md) profiles shipped in the wheel | None |
 
+After installing the five public releases, run
+`python -m pytest tests/test_installed_model_bundles.py --require-all`
+from a development checkout to verify the real reference counts, sequence
+digests and checkpoint containers without executing model code.
+
 The [foreignness predictors](predictors/foreignness.md) use an explicit Python
 reference first, then the corresponding [environment variable](env-vars.md),
 then an installed reference. No managed download starts during construction.
