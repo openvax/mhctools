@@ -409,7 +409,7 @@ def matches_model_allele(reported, expected):
 
 def mhcflurry_measurement(value, field, peptide, allele, *, upper=None) -> float:
     """Check a positive IC50 or a bounded score before converting a model row."""
-    if isinstance(value, Real) and not isinstance(value, bool):
+    if type(value) is float or (isinstance(value, Real) and not isinstance(value, bool)):
         number = float(value)
         in_range = number > 0 if upper is None else 0 <= number <= upper
         if in_range and math.isfinite(number):

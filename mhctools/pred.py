@@ -139,7 +139,9 @@ PK_SCOPE_VALUES = frozenset(("systemic", "apparent"))
 def _finite_number_or_none(name, value):
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, Real):
+    # The adapter already converted most scalars to built-in floats.
+    # Skip the abstract type lookup, but always check finiteness.
+    if type(value) is not float and (isinstance(value, bool) or not isinstance(value, Real)):
         raise ValueError(f"{name} must be a finite real number or None")
     value = float(value)
     if not math.isfinite(value):

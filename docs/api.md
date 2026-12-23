@@ -172,6 +172,8 @@ Source: [table annotation](https://github.com/openvax/mhctools/blob/master/mhcto
 
 ::: mhctools.AnnotationSpec
 
+::: mhctools.aligned_peptide_results
+
 ## Allele spellings
 
 Parse an allele with mhcgnomes and write it the way a tool expects. See
