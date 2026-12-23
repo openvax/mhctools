@@ -153,6 +153,18 @@ The legacy `predict_peptides()` method still uses standalone affinity
 prediction. Custom predictor implementations retain separate affinity and
 presentation calls.
 
+Custom affinity backends must return one row per input pair in the
+submitted order, with matching `peptide` and model `allele`. This also
+applies to both wrappers’ legacy `predict_peptides()` methods. Repeated
+pairs lack occurrence IDs, so mhctools rejects detectable reordering.
+
+Presentation rows may arrive in any order. Return the zero-based
+`peptide_num` and matching `peptide` for each occurrence, including
+repeats with different flanks. In per-allele mode, echo each requested
+`sample_name` exactly once per occurrence. Any reported flanks and
+winning allele must agree with that request. Processing scores for the
+same occurrence must agree across alleles. A mismatch raises `ValueError`.
+
 MHCflurry predictions carry both the Python package and the official
 model-release identity in `predictor_version`, for example
 `2.2.1+release-2.2.0`. The version is captured when weights are loaded and

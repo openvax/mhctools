@@ -19,6 +19,7 @@ import hashlib
 import json
 import logging
 import math
+from numbers import Integral
 import os
 from pathlib import Path
 
@@ -392,6 +393,79 @@ def translate_mhcflurry_residue_error(
     )
 
 
+def matches_model_allele(reported, expected):
+    """Compare backend spellings without reducing the requested resolution."""
+    if not isinstance(reported, str):
+        return False
+    if reported == expected:
+        return True
+    try:
+        return parse_allele(reported).to_string() == parse_allele(expected).to_string()
+    except (ParseError, AlleleIdentityError):
+        return False
+
+
+def affinity_rows(predictor, peptides, model_names, include_ranks, *, shared=None):
+    """Yield validated allele-major rows, preserving repeated input occurrences.
+
+    Standalone affinity predictions have no occurrence index. Check each
+    returned pair against its input before attaching the requested identity.
+    Native presentation samples also identify the original input and sample.
+    """
+    if shared is None:
+        try:
+            frame = predictor.predict_to_dataframe(
+                peptides=peptides * len(model_names),
+                alleles=[key for key in model_names.values() for _ in peptides],
+                include_percentile_ranks=include_ranks,
+            )
+        except ValueError as error:
+            translated = translate_mhcflurry_residue_error(error, peptides)
+            if translated is None or translated is error:
+                raise
+            raise translated from error
+    else:
+        frame = shared
+
+    expected = len(peptides) * len(model_names)
+    if len(frame) != expected:
+        raise ValueError(
+            f"MHCflurry returned {len(frame)} affinity rows, expected {expected}")
+    rows = frame.itertuples(index=False)
+    for allele, model in model_names.items():
+        for index, peptide in enumerate(peptides):
+            row = next(rows)
+            reported = getattr(row, "best_allele" if shared is not None else "allele", None)
+            if (getattr(row, "peptide", None) != peptide
+                    or not matches_model_allele(reported, model)
+                    or (shared is not None and (
+                        row.sample_name != allele or row.peptide_num != index))):
+                raise ValueError(
+                    f"MHCflurry returned a misaligned affinity for peptide index "
+                    f"{index} ({peptide!r}), allele {allele!r}, model {model!r}. "
+                    f"Received {getattr(row, 'peptide', None)!r}, {reported!r}")
+            if shared is None:
+                value = row.prediction
+                rank = getattr(row, "prediction_percentile", None)
+            else:
+                value = row.affinity
+                rank = row.affinity_percentile if include_ranks else None
+            yield index, allele, value, rank
+
+
+def binding_predictions(predictor, peptides, model_names, include_ranks):
+    """Convert the same validated rows for both legacy MHCflurry wrappers."""
+    sequences = list(peptides)
+    return BindingPredictionCollection(
+        BindingPrediction(
+            allele=allele, peptide=sequences[index], affinity=value,
+            percentile_rank=rank, prediction_method_name="mhcflurry",
+        )
+        for index, allele, value, rank in affinity_rows(
+            predictor, sequences, model_names, include_ranks)
+    )
+
+
 class MHCflurry(BasePredictor):
     """
     MHCflurry predictor using the modern Class1PresentationPredictor API.
@@ -537,39 +611,9 @@ class MHCflurry(BasePredictor):
         Returns a BindingPredictionCollection (legacy API) using affinity
         values for backward compatibility.
         """
-        peptide_list = list(peptides)
-        allele_list = list(self.alleles)
-
-        # Build cross product for batch prediction
-        batch_peptides = peptide_list * len(allele_list)
-        batch_requests = [a for a in allele_list for _ in peptide_list]
-        batch_alleles = [self._allele_model_names[a] for a in batch_requests]
-
-        try:
-            df = self.predictor.affinity_predictor.predict_to_dataframe(
-                peptides=batch_peptides,
-                alleles=batch_alleles,
-                include_percentile_ranks=self.include_affinity_percentile_ranks,
-            )
-        except ValueError as error:
-            translated = translate_mhcflurry_residue_error(error, peptide_list)
-            if translated is not None:
-                if translated is error:
-                    raise
-                raise translated from error
-            raise
-        binding_predictions = []
-        for allele, row in zip(batch_requests, df.itertuples(index=False), strict=True):
-            binding_predictions.append(BindingPrediction(
-                allele=allele,
-                peptide=row.peptide,
-                affinity=row.prediction,
-                percentile_rank=(
-                    row.prediction_percentile
-                    if hasattr(row, 'prediction_percentile') else None),
-                prediction_method_name="mhcflurry",
-            ))
-        return BindingPredictionCollection(binding_predictions)
+        return binding_predictions(
+            self.predictor.affinity_predictor, peptides, self._allele_model_names,
+            self.include_affinity_percentile_ranks)
 
     def predict(self, peptides, n_flanks=None, c_flanks=None):
         """
@@ -625,13 +669,6 @@ class MHCflurry(BasePredictor):
             kwargs["n_flanks"] = n_flank_list
             kwargs["c_flanks"] = c_flank_list
         try:
-            if not share_affinities:
-                aff_df = affinity_predictor.predict_to_dataframe(
-                    peptides=peptide_list * len(allele_list),
-                    alleles=[self._allele_model_names[a]
-                             for a in allele_list for _ in peptide_list],
-                    include_percentile_ranks=self.include_affinity_percentile_ranks,
-                )
             pres_df = self.predictor.predict(**kwargs)
         except ValueError as error:
             translated = translate_mhcflurry_residue_error(error, peptide_list)
@@ -641,12 +678,13 @@ class MHCflurry(BasePredictor):
                 raise translated from error
             raise
 
+        shared = None
         if joint_sample is not None:
             joint = pres_df.sample_name == joint_sample
-            aff_df = pres_df.loc[~joint]
+            shared = pres_df.loc[~joint]
             pres_df = pres_df.loc[joint]
         elif share_affinities:
-            aff_df = pres_df
+            shared = pres_df
 
         expected_presentation_rows = len(peptide_list)
         if not haplotype:
@@ -658,70 +696,64 @@ class MHCflurry(BasePredictor):
                     len(pres_df),
                     expected_presentation_rows))
 
-        pres_by_peptide_index = {i: [] for i in range(len(peptide_list))}
-        # MHCflurry's presentation predict() also returns a processing_score
-        # (its antigen-processing / cleavage head). It depends only on the
-        # peptide + flanks, not the allele, so it's identical across the
-        # per-allele rows of a peptide; we keep the first seen per peptide.
-        processing_by_peptide_index = {}
-        seen_presentation_keys = set()
-        for row_position, row in enumerate(pres_df.itertuples(index=False)):
-            row_index = int(getattr(row, "peptide_num", row_position))
+        # A presentation row can move only if it still identifies the
+        # requested peptide occurrence and sample. Enforce one row per
+        # expected key, then emit in request order, including tied scores.
+        presentations = [{} for _ in peptide_list]
+        processing = [None] * len(peptide_list)
+        by_model = {}
+        for name, model in self._allele_model_names.items():
+            by_model.setdefault(model, name)
+        for row in pres_df.itertuples(index=False):
+            index = getattr(row, "peptide_num", None)
+            if (not isinstance(index, Integral) or isinstance(index, bool)
+                    or not 0 <= index < len(peptide_list)):
+                raise ValueError(f"MHCflurry returned invalid peptide_num {index!r}")
+            if getattr(row, "peptide", None) != peptide_list[index]:
+                raise ValueError(f"MHCflurry returned the wrong peptide at index {index}")
+            if n_flank_list is not None and c_flank_list is not None:
+                for column, flanks in (("n_flank", n_flank_list), ("c_flank", c_flank_list)):
+                    if getattr(row, column, flanks[index]) != flanks[index]:
+                        raise ValueError(
+                            f"MHCflurry returned the wrong {column} for peptide index {index}")
+
+            reported = getattr(row, "best_allele", getattr(row, "allele", ""))
             if haplotype:
-                model_allele = getattr(row, "best_allele", getattr(row, "allele", ""))
-                allele = next((a for a in allele_list
-                               if self._allele_model_names[a] == model_allele), "")
-                if model_allele and not allele:
-                    try:
-                        reported = parse_allele(model_allele).to_string()
-                        allele = next((a for a in allele_list
-                                       if parse_allele(self._allele_model_names[a]).to_string()
-                                       == reported), "")
-                    except (ParseError, AlleleIdentityError):
-                        pass
+                allele = by_model.get(reported, "")
+                if reported and not allele:
+                    allele = next((a for key, a in by_model.items()
+                                   if matches_model_allele(reported, key)), "")
                     if not allele:
-                        raise ValueError("MHCflurry returned an unrequested model allele: %s" % model_allele)
-                key = (row_index, "")
+                        raise ValueError(
+                            f"MHCflurry returned an unrequested model allele: {reported}")
+                sample = ""
             else:
-                allele = getattr(
-                    row,
-                    "sample_name",
-                    getattr(row, "best_allele", getattr(row, "allele", "")))
-                key = (row_index, allele)
-            if key in seen_presentation_keys:
+                sample = allele = getattr(row, "sample_name", reported)
+                if sample not in self._allele_model_names:
+                    raise ValueError(f"MHCflurry returned an unexpected sample {sample!r}")
+                if reported and reported != sample and not matches_model_allele(
+                        reported, self._allele_model_names[sample]):
+                    raise ValueError(
+                        f"MHCflurry returned allele {reported!r} for sample {sample!r}")
+
+            bucket = presentations[index]
+            if sample in bucket:
                 raise ValueError(
-                    "MHCflurry returned duplicate presentation row for "
-                    "peptide index %d and allele '%s'" % (row_index, allele))
-            seen_presentation_keys.add(key)
-            pres_by_peptide_index[row_index].append((
-                row.presentation_score,
-                row.presentation_percentile,
-                allele,
-            ))
-            processing_by_peptide_index.setdefault(
-                row_index, getattr(row, "processing_score", None))
+                    f"MHCflurry returned duplicate presentation row for "
+                    f"peptide index {index} and allele {allele!r}")
+            score = getattr(row, "processing_score", None)
+            if bucket and processing[index] != score:
+                raise ValueError(
+                    f"MHCflurry returned conflicting processing scores for peptide index {index}")
+            processing[index] = score
+            bucket[sample] = (row.presentation_score, row.presentation_percentile, allele)
 
         identity = self.model_identity.identity_fields()
         groups = [list() for _ in peptide_list]
-        # Singleton samples and the legacy affinity call are allele-major.
-        pairs = ((i, a) for a in allele_list for i in range(len(peptide_list)))
-        for (row_index, allele), row in zip(pairs, aff_df.itertuples(index=False), strict=True):
-            pep = row.peptide
-            if share_affinities:
-                if (row.sample_name != allele or row.peptide_num != row_index
-                        or pep != peptide_list[row_index]
-                        or row.best_allele != self._allele_model_names[allele]):
-                    raise ValueError(
-                        f"MHCflurry returned a misaligned affinity for peptide "
-                        f"index {row_index} and allele {allele!r}")
-                affinity_nM = row.affinity
-                affinity_pct = (
-                    row.affinity_percentile
-                    if self.include_affinity_percentile_ranks else None)
-            else:
-                affinity_nM = row.prediction
-                affinity_pct = getattr(row, "prediction_percentile", None)
-
+        for row_index, allele, affinity_nM, affinity_pct in affinity_rows(
+                affinity_predictor, peptide_list, self._allele_model_names,
+                self.include_affinity_percentile_ranks, shared=shared):
+            pep = peptide_list[row_index]
             aff_score = max(0.0, min(1.0,
                 1.0 - math.log(max(affinity_nM, 1e-6)) / math.log(50000)))
 
@@ -745,16 +777,12 @@ class MHCflurry(BasePredictor):
             ))
 
         for row_index, pep in enumerate(peptide_list):
-            if not pres_by_peptide_index[row_index]:
-                raise ValueError(
-                    "MHCflurry: missing presentation score for "
-                    "peptide index %d, peptide='%s'" % (row_index, pep))
             n_flank = (
                 n_flank_list[row_index] if n_flank_list is not None else "")
             c_flank = (
                 c_flank_list[row_index] if c_flank_list is not None else "")
-            for pres_score, pres_pct, presentation_allele in (
-                    pres_by_peptide_index[row_index]):
+            for sample in (("",) if haplotype else allele_list):
+                pres_score, pres_pct, presentation_allele = presentations[row_index][sample]
                 groups[row_index].append(Prediction(
                     kind=Kind.pMHC_presentation,
                     score=pres_score,
@@ -771,7 +799,7 @@ class MHCflurry(BasePredictor):
             # Surface MHCflurry's antigen-processing (cleavage) score, which
             # its presentation predictor already computes from the peptide +
             # flanks. Allele-independent, so emit once per peptide, allele-less.
-            processing_score = processing_by_peptide_index.get(row_index)
+            processing_score = processing[row_index]
             if processing_score is not None:
                 groups[row_index].append(Prediction(
                     kind=Kind.antigen_processing,
@@ -889,35 +917,6 @@ class MHCflurry_Affinity(BasePredictor):
         """
         Predict MHC affinity for peptides.
         """
-        peptide_list = list(peptides)
-        allele_list = list(self.alleles)
-
-        batch_peptides = peptide_list * len(allele_list)
-        batch_requests = [a for a in allele_list for _ in peptide_list]
-        batch_alleles = [self._allele_model_names[a] for a in batch_requests]
-
-        try:
-            df = self.predictor.predict_to_dataframe(
-                peptides=batch_peptides,
-                alleles=batch_alleles,
-                include_percentile_ranks=self.include_affinity_percentile_ranks,
-            )
-        except ValueError as error:
-            translated = translate_mhcflurry_residue_error(error, peptide_list)
-            if translated is not None:
-                if translated is error:
-                    raise
-                raise translated from error
-            raise
-        binding_predictions = []
-        for allele, row in zip(batch_requests, df.itertuples(index=False), strict=True):
-            binding_predictions.append(BindingPrediction(
-                allele=allele,
-                peptide=row.peptide,
-                affinity=row.prediction,
-                percentile_rank=(
-                    row.prediction_percentile
-                    if hasattr(row, 'prediction_percentile') else None),
-                prediction_method_name="mhcflurry",
-            ))
-        return BindingPredictionCollection(binding_predictions)
+        return binding_predictions(
+            self.predictor, peptides, self._allele_model_names,
+            self.include_affinity_percentile_ranks)
