@@ -165,6 +165,14 @@ repeats with different flanks. In per-allele mode, echo each requested
 winning allele must agree with that request. Processing scores for the
 same occurrence must agree across alleles. A mismatch raises `ValueError`.
 
+Both MHCflurry wrappers require finite, positive IC50 values in nM.
+`predict()` and `predict_peptides()` preserve that measurement and use
+the [MHCflurry score transform](https://github.com/openvax/mhcflurry/blob/master/mhcflurry/regression_target.py).
+Scores saturate at 1 below 1 nM and 0 above 50,000 nM. Presentation
+and processing scores must lie in [0, 1] and reported percentiles in
+[0, 100]. Invalid measurements raise `ValueError` with the peptide
+and allele. Disabled affinity ranks stay absent.
+
 MHCflurry predictions carry both the Python package and the official
 model-release identity in `predictor_version`, for example
 `2.2.1+release-2.2.0`. The version is captured when weights are loaded and

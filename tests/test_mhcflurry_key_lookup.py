@@ -655,3 +655,107 @@ def test_permuted_presentation_preserves_requested_order_and_distinct_flanks():
         assert [p.score for p in rows] == expected
     assert [(r.processing.n_flank, r.processing.score) for r in results] == [
         ("M", 0.1), ("V", 0.8)]
+
+
+@pytest.mark.parametrize("api", ["predict", "predict_peptides"])
+@pytest.mark.parametrize("bad", [-1.0, 0.0, np.nan, np.inf, -np.inf, True, "3", None])
+def test_invalid_ic50_never_reaches_a_score(allele_key_wrapper, api, bad):
+    allele = "HLA-A*02:01"
+    fake = _make_fake_predictor(None, allele, [allele])
+    original = fake.affinity_predictor.predict_to_dataframe
+
+    def invalid(**kwargs):
+        return original(**kwargs).assign(prediction=bad)
+
+    fake.affinity_predictor.predict_to_dataframe = invalid
+    backend = fake if allele_key_wrapper is MHCflurry else fake.affinity_predictor
+    model = allele_key_wrapper([allele], predictor=backend)
+    with np.errstate(all="raise"), pytest.raises(
+            ValueError, match=r"MHCflurry.*affinity.*GILGFVFTL.*HLA-A\*02:01"):
+        getattr(model, api)(["GILGFVFTL"])
+
+
+def test_native_shared_affinity_is_validated_before_conversion(monkeypatch):
+    from mhcflurry import Class1AffinityPredictor, Class1PresentationPredictor
+
+    allele = "HLA-A*02:01"
+    backend = Class1PresentationPredictor(
+        affinity_predictor=Class1AffinityPredictor(
+            allele_to_allele_specific_models={allele: []}))
+    frame = pd.DataFrame(dict(
+        peptide=["GILGFVFTL"], peptide_num=[0], sample_name=[allele],
+        best_allele=[allele], affinity=[-1.0], presentation_score=[0.4],
+        presentation_percentile=[2.0]))
+    monkeypatch.setattr(backend, "predict", lambda **kwargs: frame)
+    model = MHCflurry([allele], predictor=backend, include_affinity_percentile_ranks=False)
+    with pytest.raises(ValueError, match="affinity.*GILGFVFTL"):
+        model.predict(["GILGFVFTL"])
+
+
+def test_mhcflurry_affinity_scale_and_measurement_agree_across_apis(allele_key_wrapper):
+    from mhcflurry.regression_target import from_ic50
+
+    allele = "HLA-A*02:01"
+    peptides = ["GILGFVFTL", "SIINFEKLA", "NLVPMVATV", "LLFGYPVYV"]
+    values = np.array([0.01, 1., 500., 100000.])
+    fake = _make_fake_predictor(None, allele, [allele])
+    original = fake.affinity_predictor.predict_to_dataframe
+
+    def measured(**kwargs):
+        return original(**kwargs).assign(prediction=values)
+
+    fake.affinity_predictor.predict_to_dataframe = measured
+    backend = fake if allele_key_wrapper is MHCflurry else fake.affinity_predictor
+    model = allele_key_wrapper([allele], predictor=backend)
+    results = model.predict(peptides)
+    legacy = list(model.predict_peptides(peptides))
+    np.testing.assert_allclose([r.affinity.score for r in results], from_ic50(values))
+    np.testing.assert_allclose([p.score for p in legacy], from_ic50(values))
+    assert [r.affinity.value for r in results] == list(values)
+    assert [p.affinity for p in legacy] == list(values)
+
+
+@pytest.mark.parametrize("field,bad", [
+    ("prediction_percentile", -4.0),
+    ("prediction_percentile", 100.01),
+    ("presentation_percentile", 130.),
+    ("presentation_score", 4.),
+    ("presentation_score", None),
+    ("processing_score", -2.),
+])
+def test_invalid_mhcflurry_scores_and_percentiles_fail_with_context(field, bad):
+    allele = "HLA-A*02:01"
+    fake = _make_fake_predictor(None, allele, [allele])
+    affinity = fake.affinity_predictor.predict_to_dataframe
+    presentation = fake.predict
+    if field == "prediction_percentile":
+        fake.affinity_predictor.predict_to_dataframe = (
+            lambda **kw: affinity(**kw).assign(prediction_percentile=bad))
+    else:
+        fake.predict = lambda **kw: presentation(**kw).assign(**{field: bad})
+    model = MHCflurry([allele], predictor=fake)
+    with pytest.raises(ValueError, match=r"MHCflurry.*GILGFVFTL"):
+        model.predict(["GILGFVFTL"])
+
+
+def test_mhcflurry_accepts_score_endpoints_and_honors_disabled_ranks():
+    allele = "HLA-A*02:01"
+    fake = _make_fake_predictor(None, allele, [allele])
+    original = fake.affinity_predictor.predict_to_dataframe
+    presentation = fake.predict
+    fake.affinity_predictor.predict_to_dataframe = (
+        lambda **kw: original(**kw).assign(prediction_percentile=[100., 0.]))
+    fake.predict = lambda **kw: presentation(**kw).assign(
+        presentation_score=[0., 1.], processing_score=[1., 0.],
+        presentation_percentile=[100., 0.])
+    peptides = ["GILGFVFTL", "SIINFEKLA"]
+    for enabled in (True, False):
+        model = MHCflurry(
+            [allele], predictor=fake, include_affinity_percentile_ranks=enabled)
+        results = model.predict(peptides)
+        ranks = [100., 0.] if enabled else [None, None]
+        assert [r.affinity.percentile_rank for r in results] == ranks
+        assert [p.percentile_rank for p in model.predict_peptides(peptides)] == ranks
+        assert [r.presentation.percentile_rank for r in results] == [100., 0.]
+        assert [r.presentation.score for r in results] == [0., 1.]
+        assert [r.processing.score for r in results] == [1., 0.]

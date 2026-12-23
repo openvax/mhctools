@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.38.2 · 2026-12-23**
+**MHCTools 4.38.3 · 2026-12-23**
 
 See [benchmark coverage](benchmarks.md#benchmark-coverage) to choose a cohort
 and check which conclusions its controls support.
@@ -12,7 +12,10 @@ peptide and effective model allele before assigning an affinity to the
 original request. Presentation rows are keyed by occurrence and sample.
 Tests permute two alleles, distinguish repeated sequences by their flanks,
 and reject missing pairs, foreign samples and conflicting processing scores.
-These checks exercise the adapter with controlled backend outputs.
+The two wrappers share the same bounded IC50 score conversion. Tests
+compare both APIs with MHCflurry’s `from_ic50` over 0.01 to 100,000 nM
+and verify that malformed values fail before normalization. These tests
+use controlled outputs to check conversion and alignment.
 
 ## Validation of three checkpoint predictors
 
