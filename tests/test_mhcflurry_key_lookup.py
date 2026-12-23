@@ -759,3 +759,59 @@ def test_mhcflurry_accepts_score_endpoints_and_honors_disabled_ranks():
         assert [r.presentation.percentile_rank for r in results] == [100., 0.]
         assert [r.presentation.score for r in results] == [0., 1.]
         assert [r.processing.score for r in results] == [1., 0.]
+
+
+@pytest.mark.parametrize("via_panel", [False, True])
+def test_table_presentation_is_scored_for_each_rows_haplotype(via_panel):
+    from mhctools import Panel, annotate_table
+    from mhctools.annotate import specs_for_predictor
+
+    a, b = "HLA-A*02:01", "HLA-B*07:02"
+    fake = _make_fake_predictor(None, b, [a, b])
+    original = fake.predict
+
+    def scored(**kwargs):
+        rows = original(**kwargs)
+        rows["best_allele"] = kwargs["alleles"][-1]
+        rows["presentation_score"] = 0.4 if kwargs["alleles"] == [a] else 0.8
+        return rows
+
+    fake.predict = scored
+    model = MHCflurry([a, b], predictor=fake)
+    table = pd.DataFrame(dict(
+        peptide=["GILGFVFTL"] * 5, allele=["A0201", b, a, a + "," + b, a],
+        n_flank=["A", "B", "C", "D", "A"]), index=[3, 8, 5, 2, 1])
+    if via_panel:
+        result = Panel([model]).annotate(table, allele_column="allele")
+    else:
+        result = annotate_table(table, specs_for_predictor(model), allele_column="allele")
+    assert result.index.equals(table.index)
+    assert result.mhcflurry_presentation.tolist() == [0.4, 0.8, 0.4, 0.8, 0.4]
+    assert result.mhcflurry_presentation_best_allele.tolist() == [a, b, a, b, a]
+    assert [(c["alleles"], c["n_flanks"]) for c in fake.predict_calls] == [
+        ([a], ["A", "C"]), ([b], ["B"]), ([a, b], ["D"])]
+    assert model.alleles == [a, b]
+    assert model.predict(["GILGFVFTL"])[0].presentation.allele == b
+
+
+def test_table_composite_retains_affinities_for_both_genotypes():
+    from mhctools import IEDBForeignness, NeoantigenFitness, Panel
+
+    a, b = "HLA-A*02:01", "HLA-B*07:02"
+    fake = _make_fake_predictor(None, a, [a, b])
+    original = fake.predict
+
+    def scored(**kwargs):
+        return original(**kwargs).assign(best_allele=kwargs["alleles"][0])
+
+    fake.predict = scored
+    model = MHCflurry([a, b], predictor=fake)
+    peptide, ref = "MVMAYDHYV", "MVMAYDRYV"
+    panel = Panel({"binding": model,
+                   "foreign": IEDBForeignness(reference_peptides=[peptide]),
+                   "fitness": NeoantigenFitness()})
+    table = pd.DataFrame(dict(
+        peptide=[peptide, peptide], reference_peptide=[ref, ref], allele=[a, b]))
+    scored_table = panel.annotate(table, allele_column="allele")
+    assert scored_table.fitness_best_allele.tolist() == [a, b]
+    assert scored_table.fitness.notna().all()

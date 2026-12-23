@@ -155,11 +155,24 @@ An [`AnnotationSpec`][mhctools.AnnotationSpec] selects the model, endpoint, and
 filter to apply. Start with the [annotation recipe](recipes.md) for a complete
 example.
 
+For heterogeneous MHCflurry haplotypes, supply `allele_column` to
+`annotate_table()` or `Panel.annotate()`. Each distinct ordered genotype
+gets a batch with its own presentation winner. Rows with the same peptide,
+flanks and genotype share inference. A preconfigured MHCflurry instance
+must cover the alleles in the table. Per-allele mode uses one shared batch.
+
+Panel steps and table predictors must return one result per request in
+input order. An empty result preserves its input position. A nonempty
+result containing another peptide raises `ValueError` before annotation
+or cache insertion.
+
 Source: [table annotation](https://github.com/openvax/mhctools/blob/master/mhctools/annotate.py).
 
 ::: mhctools.annotate_table
 
 ::: mhctools.AnnotationSpec
+
+::: mhctools.aligned_peptide_results
 
 ## Allele spellings
 

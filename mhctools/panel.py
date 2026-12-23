@@ -59,6 +59,7 @@ from .peptide_input import PeptideInput
 from .pred import (
     Kind,
     PeptideResult,
+    aligned_peptide_results,
     canonical_kind,
     merge_peptide_results,
     peptide_results_dataframe,
@@ -110,23 +111,13 @@ class CachedPredictor:
     def predict(self, peptides):
         if isinstance(peptides, str):
             peptides = [peptides]
-        out = []
-        missing = []
-        for pep in peptides:
-            key = str(pep).strip().upper()
-            res = self._results_by_peptide.get(key)
-            if res is None:
-                missing.append(key)
-            else:
-                out.append(res)
+        keys = [str(pep).strip().upper() for pep in peptides]
+        missing = list(dict.fromkeys(key for key in keys if key not in self._results_by_peptide))
         if missing:
-            # Fallback to running the underlying predictor only for peptides
-            # that were not already computed in the shared upstream batch.
-            fresh = self._source.predict(list(dict.fromkeys(missing)))
-            for pep, res in zip(dict.fromkeys(missing), fresh):
-                self._results_by_peptide[pep] = res
-            out = [self._results_by_peptide[str(p).strip().upper()] for p in peptides]
-        return out
+            fresh = aligned_peptide_results(missing, self._source.predict(missing))
+            # Populate only after validating the whole response.
+            self._results_by_peptide.update(dict(zip(missing, fresh, strict=True)))
+        return [self._results_by_peptide[key] for key in keys]
 
 
 def _validate_step(step: Any) -> None:
@@ -439,9 +430,10 @@ def predict_peptide_batch(step, peptides, options, references):
     keys = [str(p).strip().upper() for p in peptides]
     if references:
         union = list(dict.fromkeys(keys + references))
-        cache = dict(zip(union, step.predict(union, **options), strict=True))
+        checked = aligned_peptide_results(union, step.predict(union, **options))
+        cache = dict(zip(union, checked, strict=True))
         return [cache[key] for key in keys], cache
-    results = list(step.predict(peptides, **options))
+    results = list(aligned_peptide_results(peptides, step.predict(peptides, **options)))
     return results, dict(zip(keys, results, strict=True))
 
 
@@ -483,7 +475,8 @@ def predict_composite_windows(name, step, options, prior_runs, contexts, context
             key: [value[i] for i, _ in batch] if isinstance(value, list) else value
             for key, value in options.items()
         }
-        predicted = bound.predict([ctx.peptide for _, ctx in batch], **subset)
+        peptides = [ctx.peptide for _, ctx in batch]
+        predicted = aligned_peptide_results(peptides, bound.predict(peptides, **subset))
         for (_, ctx), result in zip(batch, predicted, strict=True):
             results[ctx] = result
     return results
@@ -957,8 +950,9 @@ class Panel(NewModelPredictorMixin):
                 valid_muts = [p for p in peptides if p is not None]
                 union_peps = list(dict.fromkeys(valid_muts + ref_list))
                 if union_peps:
-                    union_results = predictor.predict(union_peps)
-                    cache = dict(zip(union_peps, union_results))
+                    union_results = aligned_peptide_results(
+                        union_peps, predictor.predict(union_peps))
+                    cache = dict(zip(union_peps, union_results, strict=True))
                 else:
                     cache = {}
                 row_keys = [(p,) if p is not None else None for p in peptides]
@@ -967,8 +961,15 @@ class Panel(NewModelPredictorMixin):
             else:
                 row_keys, results_by_key = _run_predictor_for_rows(
                     predictor, row_contexts)
+                # Composite predictors look up both query and reference by
+                # sequence alone. Never let a subset from the last genotype
+                # stand in for all alleles. Batch misses on the full model.
+                required = (set(getattr(predictor, "alleles", ()))
+                            if name in affinity_steps_for_refs else set())
                 cache = {
                     key[0]: res for key, res in results_by_key.items()
+                    if not required or required.issubset(
+                        p.allele for p in res.preds if p.kind == Kind.pMHC_affinity)
                 }
                 prior_runs.append((name, predictor, cache))
 
@@ -1221,7 +1222,8 @@ class Panel(NewModelPredictorMixin):
                         bound = bind_composite_step(name, step, prior_runs)
                         flat_results, cache = predict_peptide_batch(bound, unique_peptides, options, refs)
                     else:
-                        flat_results = step.predict(unique_peptides, **options)
+                        flat_results = aligned_peptide_results(
+                            unique_peptides, step.predict(unique_peptides, **options))
                     by_peptide = dict(zip(unique_peptides, flat_results, strict=True))
                     window_results = (by_peptide[ctx.peptide] for ctx in contexts)
                 indexed = {}

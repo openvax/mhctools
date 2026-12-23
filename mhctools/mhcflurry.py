@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from copy import copy
 import hashlib
 import json
 import logging
@@ -408,7 +409,7 @@ def matches_model_allele(reported, expected):
 
 def mhcflurry_measurement(value, field, peptide, allele, *, upper=None) -> float:
     """Check a positive IC50 or a bounded score before converting a model row."""
-    if isinstance(value, Real) and not isinstance(value, bool):
+    if type(value) is float or (isinstance(value, Real) and not isinstance(value, bool)):
         number = float(value)
         in_range = number > 0 if upper is None else 0 <= number <= upper
         if in_range and math.isfinite(number):
@@ -842,6 +843,31 @@ class MHCflurry(BasePredictor):
                 ))
 
         return [PeptideResult(preds=tuple(preds)) for preds in groups]
+
+    def for_genotype(self, alleles):
+        """Restrict presentation to an ordered subset of the configured alleles.
+
+        Parameters
+        ----------
+        alleles : iterable of str
+            Canonical requested allele names in tie-breaking order.
+
+        Returns
+        -------
+        MHCflurry
+            A view sharing the loaded predictor, version, and calibration.
+        """
+        selected = list(dict.fromkeys(alleles))
+        if not selected:
+            raise ValueError("A genotype must contain at least one allele")
+        for allele in selected:
+            if allele not in self._allele_model_names:
+                raise ValueError(f"MHCflurry was not configured for allele {allele!r}")
+        view = copy(self)
+        view.alleles = selected
+        view._allele_model_names = {
+            allele: self._allele_model_names[allele] for allele in selected}
+        return view
 
     def predict_with_flanks(self, peptides, n_flanks, c_flanks):
         return self.predict(

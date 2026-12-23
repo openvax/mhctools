@@ -139,7 +139,9 @@ PK_SCOPE_VALUES = frozenset(("systemic", "apparent"))
 def _finite_number_or_none(name, value):
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, Real):
+    # The adapter already converted most scalars to built-in floats.
+    # Skip the abstract type lookup, but always check finiteness.
+    if type(value) is not float and (isinstance(value, bool) or not isinstance(value, Real)):
         raise ValueError(f"{name} must be a finite real number or None")
     value = float(value)
     if not math.isfinite(value):
@@ -1009,6 +1011,32 @@ def sample_results_dataframe(samples):
                 values[block] = None
             frame[column] = pd.Series(values, dtype=object)
     return frame
+
+
+def aligned_peptide_results(peptides, results):
+    """Yield one checked result per request, retaining empty result slots.
+
+    Parameters
+    ----------
+    peptides : iterable of str or PeptideInput
+        Requests in inference order.
+    results : iterable of PeptideResult
+        Predictor response in the same order.
+
+    Yields
+    ------
+    PeptideResult
+        Original result after checking every prediction in the group.
+    """
+    for index, (request, result) in enumerate(zip(peptides, results, strict=True)):
+        peptide = request.sequence if isinstance(request, PeptideInput) else request
+        expected = peptide.strip().upper()
+        for prediction in result.preds:
+            if prediction.peptide != expected and prediction.peptide.strip().upper() != expected:
+                raise ValueError(
+                    f"Prediction at index {index} expected peptide {expected!r}, "
+                    f"received {prediction.peptide!r}")
+        yield result
 
 
 def merge_peptide_results(result_lists) -> list[PeptideResult]:
