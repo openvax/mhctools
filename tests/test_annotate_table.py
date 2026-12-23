@@ -990,3 +990,66 @@ def test_repeated_genotypes_normalized_once_per_cell_spelling(monkeypatch):
         assert result.iloc[1, -1] is None
         assert result.iloc[2, -1] == "HLA-B*07:02"
         assert result.iloc[0, -1] == result.iloc[3, -1]
+
+
+def test_predict_table_preserves_explicit_empty_record(tmp_path):
+    path, out = tmp_path / "in.csv", tmp_path / "out.csv.gz"
+    path.write_text('peptide\nSIINFEKLA\n\n""\n"   "\nGILGFVFTL\n')
+    cli_main(["--input", str(path), "--out", str(out), "--predictor", "calis"])
+    with gzip.open(out, "rt") as f:
+        rows = list(csv.reader(f))
+    assert [r[0] for r in rows] == ["peptide", "SIINFEKLA", "", "   ", "GILGFVFTL"]
+    assert rows[2][1] == rows[3][1] == ""
+    assert rows[1][1] and rows[4][1]
+
+
+def test_predict_table_rejects_quoted_short_record(tmp_path, capsys):
+    path, out = tmp_path / "in.csv", tmp_path / "out.csv"
+    path.write_text('peptide,id\nSIINFEKLA,1\n""\nGILGFVFTL,3\n')
+    with pytest.raises(SystemExit):
+        cli_main(["--input", str(path), "--out", str(out), "--predictor", "calis"])
+    assert "Expected 2 fields in line 3, saw 1" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_predict_table_overwrite_only_applies_to_columns(tmp_path, capsys):
+    path = tmp_path / "in.csv"
+    path.write_text("peptide\nSIINFEKLA\n")
+    with pytest.raises(SystemExit):
+        cli_main(["--input", str(path), "--out", str(path), "--overwrite", "--predictor", "calis"])
+    assert "different file from --input" in capsys.readouterr().err
+    assert path.read_text() == "peptide\nSIINFEKLA\n"
+
+
+@pytest.mark.parametrize("failure", ["write", "replace"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_table_and_info_survive_publication_failure(tmp_path, monkeypatch, capsys, failure, existing):
+    from pathlib import Path
+
+    source, out, info = (tmp_path / name for name in ("in.csv", "out.csv", "info.csv"))
+    source.write_text("peptide\nSIINFEKLA\n")
+    if existing:
+        out.write_text("old scores")
+        info.write_text("old metadata")
+    before = {p: p.read_bytes() for p in tmp_path.iterdir()}
+    replace = Path.replace
+
+    def fail_write(*args):
+        raise OSError("metadata failure")
+
+    def fail_replace(path, target):
+        if target == info:
+            raise OSError("metadata failure")
+        return replace(path, target)
+
+    if failure == "write":
+        monkeypatch.setattr("mhctools.cli.annotate_table._write_predictor_info", fail_write)
+    else:
+        monkeypatch.setattr(Path, "replace", fail_replace)
+    with pytest.raises(SystemExit):
+        cli_main(["--input", str(source), "--out", str(out),
+                  "--predictor-info", str(info), "--predictor", "calis"])
+    captured = capsys.readouterr()
+    assert "metadata failure" in captured.err
+    assert "Wrote" not in captured.out
+    assert {p: p.read_bytes() for p in tmp_path.iterdir()} == before

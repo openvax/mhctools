@@ -19,7 +19,9 @@ CSV (optionally compressed), runs the requested predictors, and writes the
 input table back with one appended score column per predictor.
 """
 
-from pathlib import Path
+import csv
+
+from .outputs import staged_outputs, validate_output_paths
 
 from .help import HelpArgumentParser as ArgumentParser
 
@@ -106,7 +108,6 @@ def _write_predictor_info(path, raw_specs, specs):
             "higher_is_better": higher_is_better,
         })
     pd.DataFrame(rows).to_csv(path, index=False)
-    print("Wrote predictor info: %s" % path)
 
 
 def _format_prediction_columns(dataframe, specs):
@@ -124,24 +125,31 @@ def read_prediction_table(path):
     """Read text cells without allowing pandas to infer an index from extra fields."""
     import pandas as pd
 
-    # Reading the header as a record fixes the width before the first data
-    # row. Otherwise pandas can consume surplus fields as an implicit index.
-    table = pd.read_csv(path, header=None, engine="python", dtype=str, keep_default_na=False)
-    header = table.iloc[0].tolist()
-    if len(set(header)) != len(header):
-        raise ValueError(f"{path}: duplicate CSV column names")
+    # pandas-stubs omits the compression-aware stream helper.
+    from pandas.io.common import get_handle  # ty: ignore[import-not-found]
 
-    # The Python parser rejects long rows. Only absent trailing fields are
-    # null here, so an explicit empty cell or a literal NA remains valid.
-    short = table.iloc[:, -1].isna()
-    if short.any():
-        row = short.argmax()
-        found = table.iloc[row].count()
-        raise ValueError(f"Expected {len(header)} fields in line {row + 1}, saw {found}")
-
-    data = table.iloc[1:].reset_index(drop=True)
-    data.columns = header
-    return data
+    # csv.reader distinguishes physical blank lines ([]) from a quoted
+    # empty field ([""]). Keep compression and newline handling in pandas.
+    with get_handle(
+            path, "r", encoding="utf-8-sig", compression="infer") as stream:
+        reader = csv.reader(stream.handle, strict=True)
+        try:
+            header = next((row for row in reader if row), None)
+            if not header:
+                raise ValueError(f"{path}: missing CSV header")
+            if len(set(header)) != len(header):
+                raise ValueError(f"{path}: duplicate CSV column names")
+            rows = []
+            for row in reader:
+                if not row:
+                    continue
+                if len(row) != len(header):
+                    raise ValueError(
+                        f"Expected {len(header)} fields in line {reader.line_num}, saw {len(row)}")
+                rows.append(row)
+        except csv.Error as error:
+            raise ValueError(f"{path}: invalid CSV at line {reader.line_num}: {error}") from error
+    return pd.DataFrame(rows, columns=header, dtype=str)
 
 
 def main(args_list=None):
@@ -159,12 +167,9 @@ def main(args_list=None):
     try:
         if not raw_tokens:
             raise ValueError("At least one --predictor spec is required")
-        if args.predictor_info:
-            info = Path(args.predictor_info).resolve()
-            for option, path in (("--input", args.input), ("--out", args.out)):
-                table = Path(path).resolve()
-                if info == table or (info.exists() and table.exists() and info.samefile(table)):
-                    parser.error("--predictor-info must be a different file from %s" % option)
+        validate_output_paths(
+            {"--input": args.input},
+            {"--out": args.out, "--predictor-info": args.predictor_info})
 
         # Keep all input cells verbatim. Interpret missing markers only for
         # prediction, without replacing labels in the exported CSV.
@@ -196,12 +201,15 @@ def main(args_list=None):
         for column in prediction_inputs - outputs:
             annotated[column] = df[column]
         serialized = _format_prediction_columns(annotated, specs)
-        serialized.to_csv(args.out, index=False)
+        with staged_outputs(args.out, args.predictor_info) as staged:
+            serialized.to_csv(staged[args.out], index=False)
+            if args.predictor_info:
+                _write_predictor_info(staged[args.predictor_info], raw_specs, specs)
         print("Wrote: %s (%d rows, %d columns)"
               % (args.out, len(annotated), len(annotated.columns)))
 
         if args.predictor_info:
-            _write_predictor_info(args.predictor_info, raw_specs, specs)
+            print("Wrote predictor info: %s" % args.predictor_info)
     except CLI_ERROR_TYPES as error:
         parser.error(predictor_error_message(error, raw_tokens or args.predictors))
 
