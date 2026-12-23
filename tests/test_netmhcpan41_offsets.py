@@ -76,3 +76,28 @@ def test_check_stdout_error_ignores_paths_and_sequence_names_but_catches_errors(
     ):
         with pytest.raises(ValueError, match="NetMHCpan failed"):
             check_stdout_error(bad, "NetMHCpan")
+
+
+@pytest.mark.parametrize("bad", ["-1", "0", "nan", "inf"])
+def test_netmhcpan_rejects_invalid_affinity_with_valid_raw_score(bad):
+    from mhctools.parsing import (
+        parse_netmhcpan_to_preds, parse_netmhcpan_stdout, parse_netmhcpan41_stdout)
+
+    text = (Path(__file__).parent / "data/netmhcpan41_offsets_ba.txt").read_text()
+    for parse in (parse_netmhcpan_to_preds, parse_netmhcpan_stdout, parse_netmhcpan41_stdout):
+        with pytest.raises(ValueError, match="affinity|value"):
+            parse(text.replace("35192.55", bad))
+
+
+def test_explicit_netmhcpan_mode_requires_corresponding_columns():
+    from mhctools.parsing import (
+        parse_netmhcpan_to_preds, parse_netmhcpan_stdout, parse_netmhcpan41_stdout)
+
+    text = (Path(__file__).parent / "data/netmhcpan41_offsets_el.txt").read_text()
+    for parse in (parse_netmhcpan_to_preds, parse_netmhcpan_stdout, parse_netmhcpan41_stdout):
+        with pytest.raises(ValueError, match="binding_affinity"):
+            parse(text, mode="binding_affinity")
+        with pytest.raises(ValueError, match="unknown-mode"):
+            parse(text, mode="unknown-mode")
+    assert parse_netmhcpan_stdout(text)[0].score == pytest.approx(0.000417)
+    assert parse_netmhcpan_stdout(text, mode="elution_score")[0].affinity is None

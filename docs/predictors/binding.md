@@ -26,7 +26,16 @@ your code rather than discovered: `NetMHCpan42`, `NetMHCpan41`, `NetMHCpan4`,
 binding affinity or eluted-ligand presentation.
 
 [NetMHCpan](#netmhcpan) 4.1 and 4.2 emit both `pMHC_affinity` and `pMHC_presentation` for
-every peptide-allele pair from a single run.
+every peptide-allele pair from a single run. An explicit mode requires
+matching output columns. When parsing a saved result, omit the mode for
+automatic detection. See the [NetMHCpan output guide](https://services.healthtech.dtu.dk/services/NetMHCpan-4.1/).
+
+Reported IC50 values must be finite and positive. A missing measurement
+stays missing through the legacy `BindingPrediction` conversion. The legacy
+affinity field is reserved for IC50 in nM. For
+[NetMHCstabpan](https://services.healthtech.dtu.dk/services/NetMHCstabpan-1.0/)
+the legacy score carries half-life in hours. Use `Prediction` to retain
+separate native scores and physical measurements.
 
 ```python
 from mhctools import NetMHCpan42

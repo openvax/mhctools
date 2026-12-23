@@ -12,10 +12,10 @@
 
 """Legacy peptide-MHC binding prediction record type."""
 
-import numpy as np
+from math import log
 from serializable import Serializable
 
-from .pred import Prediction, Kind
+from .pred import Prediction, Kind, finite_number_or_none
 
 
 class BindingPrediction(Serializable):
@@ -72,12 +72,15 @@ class BindingPrediction(Serializable):
         self.allele = allele
         self.peptide = peptide
 
+        affinity = finite_number_or_none("affinity", affinity)
+        if affinity is not None and affinity <= 0:
+            raise ValueError(f"Expected positive affinity for {peptide}, got {affinity}")
         if score is None and affinity is not None:
             # make an ascending score by taking 1-log_50k (IC50)
-            score = 1.0 - (np.log(affinity) / np.log(50000))
+            score = 1.0 - (log(affinity) / log(50000))
 
-        self.score = score
-        self.percentile_rank = percentile_rank
+        self.score = finite_number_or_none("score", score)
+        self.percentile_rank = finite_number_or_none("percentile_rank", percentile_rank)
         self.affinity = affinity
         self.prediction_method_name = prediction_method_name
 
@@ -195,12 +198,12 @@ class BindingPrediction(Serializable):
         silently change units for ``predict_peptides`` and ``to_dataframe``
         callers.
         """
-        value = self.affinity
-        if kind == Kind.pMHC_stability and value is None:
+        value = self.affinity if kind == Kind.pMHC_affinity else None
+        if kind == Kind.pMHC_stability:
             value = self.score
         return Prediction(
             kind=kind,
-            score=self.score if self.score is not None else 0.0,
+            score=self.score,
             peptide=self.peptide,
             allele=self.allele or "",
             value=value,
@@ -214,12 +217,17 @@ class BindingPrediction(Serializable):
 
     @classmethod
     def from_pred(cls, pred):
-        """Create a BindingPrediction from a Prediction object."""
+        """Keep nM in affinity and represent stability hours in the legacy score."""
+        score = pred.score
+        if pred.kind == Kind.pMHC_stability and pred.value is not None:
+            if score is not None and score != pred.value:
+                raise ValueError("Legacy stability cannot store separate score and hours")
+            score = pred.value
         return cls(
             peptide=pred.peptide,
             allele=pred.allele,
-            score=pred.score,
-            affinity=pred.value,
+            score=score,
+            affinity=pred.value if pred.kind == Kind.pMHC_affinity else None,
             percentile_rank=pred.percentile_rank,
             source_sequence_name=pred.source_sequence_name,
             offset=pred.offset,

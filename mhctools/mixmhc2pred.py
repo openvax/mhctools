@@ -31,9 +31,8 @@ Upstream: https://github.com/GfellerLab/MixMHC2pred
 Cite: Racle et al., *Nat. Biotechnol.* 2019; Racle et al., bioRxiv 2022.
 """
 
-from os import remove
 from os.path import exists, join
-from tempfile import NamedTemporaryFile, mkdtemp
+from tempfile import TemporaryDirectory
 
 import pandas as pd
 
@@ -41,8 +40,8 @@ from .artifacts import resolve_manual_executable
 from .base_predictor import BasePredictor, _check_flank_inputs
 from .allele_normalization import parse_allele
 from mhcgnomes import Pair
-from .cleanup_context import CleanupFiles
-from .pred import Kind, PeptideResult, Prediction
+from .parsing import allele_score_rows
+from .pred import Kind, PeptideResult
 from .process_helpers import run_command
 
 
@@ -124,28 +123,23 @@ class MixMHC2pred(BasePredictor):
         alleles = list(self.alleles)
         cli_names = [to_mixmhc2pred_allele(a) for a in alleles]
 
-        temp_dir = mkdtemp(prefix="mhctools", suffix="mixmhc2pred")
-        input_file_path = join(temp_dir, "mixmhc2pred_input.txt")
-        output_file_path = join(temp_dir, "mixmhc2pred_output.txt")
-        with open(input_file_path, "w") as f:
-            f.write("\n".join(peptide_list) + "\n")
+        with TemporaryDirectory(prefix="mhctools", suffix="mixmhc2pred") as temp_dir:
+            input_file_path = join(temp_dir, "mixmhc2pred_input.txt")
+            output_file_path = join(temp_dir, "mixmhc2pred_output.txt")
+            with open(input_file_path, "w") as f:
+                f.write("\n".join(peptide_list) + "\n")
 
-        args = [
-            self.program_name,
-            "-i", input_file_path,
-            "-o", output_file_path,
-            "-a", *cli_names,
-            "--no_context",
-            "--extra_out",
-        ]
+            args = [
+                self.program_name,
+                "-i", input_file_path,
+                "-o", output_file_path,
+                "-a", *cli_names,
+                "--no_context",
+                "--extra_out",
+            ]
 
-        with CleanupFiles(
-                filenames=[input_file_path, output_file_path],
-                directories=[temp_dir]):
-            with NamedTemporaryFile(
-                    prefix="MixMHC2pred_stdout", mode="w",
-                    delete=False) as stdout_file:
-                stdout_file_name = stdout_file.name
+            stdout_file_name = join(temp_dir, "stdout.txt")
+            with open(stdout_file_name, "w") as stdout_file:
                 run_command(
                     args,
                     suppress_stderr=False,
@@ -159,7 +153,6 @@ class MixMHC2pred(BasePredictor):
                 raise ValueError(
                     "MixMHC2pred produced no output for alleles %s; stdout: %s"
                     % (cli_names, stdout))
-            remove(stdout_file_name)
 
         missing = [
             peptide for peptide in dict.fromkeys(peptide_list)
@@ -213,32 +206,7 @@ def parse_mixmhc2pred_results(filename, alleles, cli_names):
     if "Peptide" not in df.columns:
         raise ValueError("Unexpected MixMHC2pred output columns: %s"
                          % list(df.columns))
-    for cli_name in cli_names:
-        for prefix in ("%Rank_", "Score_"):
-            column = prefix + cli_name
-            if column not in df.columns:
-                raise ValueError(
-                    "MixMHC2pred output missing column %r (columns: %s)"
-                    % (column, list(df.columns)))
-
-    # itertuples mangles '%Rank_...' names, so index by position. Resolve the
-    # column positions once, not per row.
-    columns = list(df.columns)
-    peptide_idx = columns.index("Peptide")
-    rank_idx = [columns.index("%Rank_" + name) for name in cli_names]
-    score_idx = [columns.index("Score_" + name) for name in cli_names]
-
-    results = {}
-    for row in df.itertuples(index=False):
-        peptide = str(row[peptide_idx])
-        preds = [
-            Prediction(
-                kind=Kind.pMHC_presentation,
-                score=float(row[score_idx[i]]),
-                peptide=peptide,
-                allele=allele,
-                percentile_rank=float(row[rank_idx[i]]),
-                predictor_name="mixmhc2pred")
-            for i, allele in enumerate(alleles)]
-        results[peptide] = preds
-    return results
+    if len(alleles) != len(cli_names):
+        raise ValueError("MixMHC2pred requires one column name per requested allele")
+    return allele_score_rows(
+        df, zip(alleles, cli_names, strict=True), Kind.pMHC_presentation, "mixmhc2pred")

@@ -136,7 +136,8 @@ CONCENTRATION_BASIS_VALUES = frozenset(("total", "unbound"))
 PK_SCOPE_VALUES = frozenset(("systemic", "apparent"))
 
 
-def _finite_number_or_none(name, value):
+def finite_number_or_none(name, value):
+    """Validate a numeric measurement without conflating missing and zero."""
     if value is None:
         return None
     # The adapter already converted most scalars to built-in floats.
@@ -184,7 +185,7 @@ class MeasurementContext:
         object.__setattr__(
             self,
             "timepoint",
-            _finite_number_or_none("timepoint", self.timepoint),
+            finite_number_or_none("timepoint", self.timepoint),
         )
         if self.schema_version != 1:
             raise ValueError(
@@ -275,8 +276,7 @@ FIELD_BEST_DIRECTIONS = {
 # here — never a log, never a rescaling, never "whatever upstream printed".
 # Wrappers convert. That rule predates these constants: affinity predictors
 # commonly work in 1-log50k space internally and every affinity wrapper here
-# inverts it to nM before filling ``value`` (see ``parse_stdout``'s
-# ``50000 ** (1 - score)`` salvage and ``caphla._affinity_nm``), so a consumer
+# inverts it to nM before filling ``value`` (see ``caphla._affinity_nm``), so a consumer
 # can compare a NetMHCpan IC50 with an MHCflurry one without asking which
 # transform each applied. PeptiVerse reports the hours produced by its
 # upstream sequence model. PlifePred2's target transform and units are not
@@ -477,10 +477,13 @@ class Prediction(ModelIdentity):
             object.__setattr__(
                 self,
                 field_name,
-                _finite_number_or_none(field_name, getattr(self, field_name)),
+                finite_number_or_none(field_name, getattr(self, field_name)),
             )
         original_kind = self.kind
         object.__setattr__(self, "kind", canonical_kind(original_kind))
+
+        if self.kind == Kind.pMHC_affinity and self.value is not None and self.value <= 0:
+            raise ValueError(f"Expected positive affinity for {self.peptide}, got {self.value}")
 
         context = self.measurement_context
         if isinstance(context, Mapping):

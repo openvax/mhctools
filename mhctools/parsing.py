@@ -131,6 +131,58 @@ def clean_fields(fields, ignored_value_indices, transforms):
         cleaned_fields.append(cleaned_field)
     return cleaned_fields
 
+def allele_score_rows(table, columns, kind, predictor_name):
+    """Read named score and rank columns without overwriting conflicting rows.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        A parsed PRIME or MixMHC2pred output table.
+    columns : iterable of (allele, native_name) pairs
+        Requested identities and corresponding header suffixes, in request order.
+    kind : str
+        Measurement reported by this predictor.
+    predictor_name : str
+        Source of the predictions.
+
+    Returns
+    -------
+    dict
+        One list of predictions per distinct peptide.
+    """
+    indices = {name: i for i, name in enumerate(table.columns)}
+    fields = []
+    for allele, native in columns:
+        score, rank = "Score_" + native, "%Rank_" + native
+        for column in (score, rank):
+            if column not in indices:
+                raise ValueError(f"{predictor_name} output missing column {column!r}")
+        fields.append((allele, indices[score], indices[rank]))
+
+    results = {}
+    for number, row in enumerate(table.itertuples(index=False, name=None), 1):
+        peptide = row[indices["Peptide"]]
+        if not isinstance(peptide, str) or not peptide:
+            raise ValueError(f"{predictor_name} missing peptide in row {number}")
+        preds = []
+        for allele, score_index, rank_index in fields:
+            rank = float(row[rank_index])
+            if not 0 <= rank <= 100:
+                raise ValueError(
+                    f"{predictor_name} invalid percentile rank {rank} in row "
+                    f"{number} for {peptide} and {allele}")
+            pred = Prediction(
+                kind=kind, score=float(row[score_index]), peptide=peptide,
+                allele=allele, percentile_rank=rank, predictor_name=predictor_name)
+            if peptide in results and results[peptide][len(preds)] != pred:
+                raise ValueError(
+                    f"{predictor_name} conflicting duplicate in row {number} "
+                    f"for {peptide} and {allele}")
+            preds.append(pred)
+        results[peptide] = preds
+    return results
+
+
 def valid_affinity(x):
     """
     Check that an IC50 affinity value is valid.
@@ -147,7 +199,7 @@ def valid_affinity(x):
         return False
     if np.isnan(x) or np.isinf(x):
         return False
-    return x >= 0
+    return x > 0
 
 def parse_stdout(
         stdout,
@@ -239,17 +291,7 @@ def parse_stdout(
             # identity function
             original_key = key
 
-        # if we have a bad IC50 score we might still get a salvageable
-        # log of the score. Strangely, this is necessary sometimes!
-        if (
-            ic50_index is not None
-            and (not valid_affinity(ic50))
-            and score is not None
-            and np.isfinite(score)
-        ):
-            # pylint: disable=invalid-unary-operand-type
-            ic50 = 50000 ** (1 - score)
-
+        # A native score cannot establish that a corrupt measurement is valid.
         binding_predictions.append(BindingPrediction(
             source_sequence_name=original_key,
             offset=offset,
@@ -432,6 +474,7 @@ def parse_netmhcpan4_stdout(
     Protein PEPLIST. Allele HLA-A*02:01. Number of high binders 0. Number of weak binders 0. Number of peptides 1
     """
 
+    validate_netmhcpan_mode(_find_header_fields(stdout), mode)
     # the offset specified in "pos" (at index 0) is 1-based instead of 0-based. we adjust it to be
     # 0-based, as in all the other netmhc predictors supported by this library.
     transforms = {
@@ -472,6 +515,7 @@ def parse_netmhcpan41_stdout(
 	-----------------------------------------------------------------------------------
     """
 
+    validate_netmhcpan_mode(_find_header_fields(stdout), mode)
     # the offset specified in "pos" (at index 0) is 1-based instead of 0-based. we adjust it to be
     # 0-based, as in all the other netmhc predictors supported by this library.
     transforms = {
@@ -562,11 +606,24 @@ def _affinity_score(ic50, raw_score):
     If IC50 is strictly positive and finite, compute 1 - log(IC50)/log(50000).
     Otherwise fall back to raw_score (already higher-is-better for NetMHC tools).
     """
-    if ic50 is not None and valid_affinity(ic50) and ic50 > 0:
+    if valid_affinity(ic50):
         return 1.0 - (np.log(ic50) / np.log(50000))
     if raw_score is not None and np.isfinite(raw_score):
         return raw_score
     return 0.0
+
+
+def validate_netmhcpan_mode(header_fields, mode):
+    """Reject unknown modes and missing measurements before interpreting rows."""
+    if mode is None:
+        return
+    if mode not in ("binding_affinity", "elution_score"):
+        raise ValueError(f"Unknown NetMHCpan mode {mode!r}")
+    fields = set(header_fields or ())
+    affinity = bool({"Aff(nM)", "Affinity(nM)"} & fields)
+    presentation = "Score_EL" in fields or ("Score" in fields and not affinity)
+    if not (affinity if mode == "binding_affinity" else presentation):
+        raise ValueError(f"NetMHCpan output lacks requested {mode} columns")
 
 
 def parse_netmhcpan_to_preds(
@@ -574,7 +631,9 @@ def parse_netmhcpan_to_preds(
         predictor_name="netMHCpan",
         predictor_version="",
         sequence_key_mapping=None,
-        allele_normalizer=normalize_allele_name_or_raw):
+        allele_normalizer=normalize_allele_name_or_raw,
+        *,
+        mode=None):
     """
     Auto-detecting parser for NetMHCpan output. Returns list[Prediction].
 
@@ -595,6 +654,9 @@ def parse_netmhcpan_to_preds(
 
     sequence_key_mapping : dict or None
 
+    mode : str, optional
+        Require the indicated measurement but retain all available kinds.
+
     Returns
     -------
     list of Prediction
@@ -607,6 +669,7 @@ def parse_netmhcpan_to_preds(
             "Could not find header line in NetMHCpan output. "
             "Expected a header row between lines of dashes.")
 
+    validate_netmhcpan_mode(header_fields, mode)
     field_index = {name: i for i, name in enumerate(header_fields)}
 
     version_label = _detect_netmhcpan_version_label(stdout, header_fields)
@@ -758,7 +821,8 @@ def parse_netmhcpan_stdout(
         stdout=stdout,
         predictor_name=prediction_method_name,
         sequence_key_mapping=sequence_key_mapping,
-        allele_normalizer=allele_normalizer)
+        allele_normalizer=allele_normalizer,
+        mode=mode)
 
     # For compat, pick one Prediction per data row based on mode
     if mode == "elution_score":
@@ -776,6 +840,8 @@ def parse_netmhcpan_stdout(
     results = []
     for row_preds in by_row.values():
         preferred = [p for p in row_preds if p.kind == keep_kind]
+        if mode is not None and not preferred:
+            raise ValueError(f"NetMHCpan row lacks requested {mode} measurement")
         chosen = preferred[0] if preferred else row_preds[0]
         results.append(BindingPrediction.from_pred(chosen))
 
