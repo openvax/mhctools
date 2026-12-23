@@ -90,6 +90,12 @@ source_sequence_name	offset	peptide	allele	score	affinity	percentile_rank	predic
 `--input-peptides-file` for one peptide per line (blank lines ignored), or
 `--input-fasta-file` for protein sequences. Pick exactly one of the three.
 
+FASTA source names use the first whitespace-delimited token, including
+pipes in names such as `sp|P00001|A`. GENCODE headers use the leading
+Ensembl ID. Duplicate source names, empty records and sequence data before
+the first header are errors. Choose output paths distinct from all inputs,
+including peptide and allele files.
+
 ## Extract subsequences automatically
 
 ```sh
@@ -102,7 +108,15 @@ mhctools --sequence AAAQQQSIINFEKL --extract-subsequences \
 The input CSV must have unique column names and the same number of fields
 in every record. Quote cells containing commas or line breaks. An empty field
 still needs its delimiter. The command checks the table before running any
-predictor or writing either output.
+predictor or writing either output. A quoted empty field in a single-column
+CSV keeps its row. Physical blank lines are skipped.
+
+Use separate paths for `--input`, `--out` and `--predictor-info`. The
+`--overwrite` flag applies only to existing columns. The CLI finishes
+writing both requested files in temporary directories before replacing
+the destinations and rolls back earlier replacements if a later one fails.
+Each file is replaced atomically. A system crash can still interrupt the
+pair of renames.
 
 Each predictor adds its natural score column(s) and selects the best allele for
 each row when an allele column is supplied.

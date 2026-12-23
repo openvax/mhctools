@@ -14,10 +14,8 @@
 
 from contextlib import nullcontext
 import gzip
-import logging
 import os
-
-logger = logging.getLogger(__name__)
+import re
 
 
 def _open_text_read(source):
@@ -76,31 +74,26 @@ def write_fasta_records(target, records):
             handle.write(">%s\n%s\n" % (clean_header, sequence))
 
 
-def _parse_header_id(header):
-    """Extract the leading identifier from a FASTA header (after ``>``)."""
-    if not header:
-        raise ValueError("No identifier on FASTA line")
-    identifier = header.split(" ", 1)[0]
-    if "|" in identifier:
-        identifier = identifier.split("|", 1)[0]
-    return identifier
-
-
 def parse_fasta_dictionary(fasta_path):
-    """Parse a plain or gzipped FASTA file into ``{identifier: sequence}``.
+    """Read prediction inputs, rejecting incomplete or conflicting records.
 
-    Identifiers are taken from the first space-delimited token of each header
-    (and the first ``|``-delimited field for GENCODE-style pipe headers).
-    Records without an identifier or sequence are skipped with a warning.
+    Use the first whitespace-delimited token. Keep pipe-delimited identifiers
+    intact except for GENCODE headers, which start with an Ensembl ID.
     """
     records = {}
-    for header, sequence in read_fasta_records(fasta_path):
-        identifier = _parse_header_id(header)
-        if not identifier:
-            logger.warning("Unable to parse ID from header line: >%s", header)
-            continue
+    headers = {}
+    for header, sequence in read_fasta_records(fasta_path, reject_pre_header=True):
+        if not header or header[0].isspace():
+            raise ValueError(f"No identifier on FASTA line >{header}")
+        identifier = header.split(maxsplit=1)[0]
+        if re.match(r"ENS[A-Z]*[GTP][0-9]+(?:[.][0-9]+)?[|]", identifier):
+            identifier = identifier.partition("|")[0]
+        if identifier in records:
+            raise ValueError(
+                f"Duplicate FASTA identifier {identifier!r} in "
+                f">{headers[identifier]} and >{header}")
         if not sequence:
-            logger.warning("No sequence data for '%s'", identifier)
-            continue
+            raise ValueError(f"No sequence data for FASTA record >{header}")
         records[identifier] = sequence
+        headers[identifier] = header
     return records

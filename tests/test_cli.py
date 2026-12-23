@@ -361,3 +361,58 @@ def test_peptides_file_with_subsequences():
     eq_(binding_predictions[0].peptide, peptide[:9])
     eq_(binding_predictions[1].peptide, peptide[1:10])
     remove(f.name)
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_fasta_preserves_pipe_ids_and_rejects_collisions(tmp_path, compressed):
+    import gzip
+    from mhctools._fasta import parse_fasta_dictionary
+
+    path = tmp_path / ("in.fa.gz" if compressed else "in.fa")
+    opener = gzip.open if compressed else open
+    with opener(path, "wt") as f:
+        f.write(">sp|P00001|A desc\nSIINFEKLA\n>sp|P00002|B desc\nGILGFVFTL\n"
+                ">ENSP00000352673.3|ENST00000367770.8|ENSG00000188976.11\nNLVPMVATV\n")
+    rows = run_predictor(parse_args([
+        "--input-fasta-file", str(path), "--predictor", "random",
+        "--mhc-alleles", "A0201", "--mhc-peptide-lengths", "9"]))
+    assert {(r.source_sequence_name, r.peptide) for r in rows} == {
+        ("sp|P00001|A", "SIINFEKLA"), ("sp|P00002|B", "GILGFVFTL"),
+        ("ENSP00000352673.3", "NLVPMVATV")}
+    with opener(path, "wt") as f:
+        f.write(">dup one\nSIINFEKLA\n>dup two\nGILGFVFTL\n")
+    with pytest.raises(ValueError, match="dup one.*dup two"):
+        parse_fasta_dictionary(path)
+
+
+@pytest.mark.parametrize("text", [
+    "SIINFEKLA\n>one\nGILGFVFTL\n", ">one\n>two\nSIINFEKLA\n", ">\nSIINFEKLA\n"])
+def test_fasta_rejects_incomplete_records(tmp_path, text):
+    from mhctools._fasta import parse_fasta_dictionary
+
+    path = tmp_path / "in.fa"
+    path.write_text(text)
+    with pytest.raises(ValueError, match="FASTA"):
+        parse_fasta_dictionary(path)
+
+
+@pytest.mark.parametrize("option,content", [
+    ("--input-fasta-file", ">one\nSIINFEKLA\n"),
+    ("--input-peptides-file", "SIINFEKLA\n"),
+    ("--mhc-alleles-file", "A0201\n")])
+@pytest.mark.parametrize("alias", ["direct", "symlink", "hardlink"])
+def test_prediction_output_cannot_replace_input(tmp_path, capsys, option, content, alias):
+    source = tmp_path / "source"
+    source.write_text(content)
+    target = tmp_path / "out"
+    if alias == "symlink":
+        target.symlink_to(source)
+    elif alias == "hardlink":
+        target.hardlink_to(source)
+    else:
+        target = source
+    other = ["--sequence", "SIINFEKLA"] if option == "--mhc-alleles-file" else ["--mhc-alleles", "A0201"]
+    with pytest.raises(SystemExit):
+        main(["--predictor", "random", option, str(source), *other, "--output-csv", str(target)])
+    assert "different file from " + option in capsys.readouterr().err
+    assert source.read_text() == target.read_text() == content

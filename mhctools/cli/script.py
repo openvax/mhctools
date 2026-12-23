@@ -31,6 +31,7 @@ from .args import (
     predictors_from_args,
 )
 from .errors import CLI_ERROR_TYPES, cli_error_message
+from .outputs import staged_outputs, validate_output_paths
 
 
 class Subcommand(NamedTuple):
@@ -552,6 +553,12 @@ def main(args_list=None):
 
     args = parse_args(args_list)
     try:
+        if args.output_csv:
+            validate_output_paths(
+                {"--input-fasta-file": args.input_fasta_file,
+                 "--input-peptides-file": args.input_peptides_file,
+                 "--mhc-alleles-file": args.mhc_alleles_file},
+                {"--output-csv": args.output_csv})
         binding_predictions = run_predictor(args)
         df = binding_predictions.to_dataframe()
         n_before = len(df)
@@ -564,7 +571,8 @@ def main(args_list=None):
         if args.output_csv:
             # Don't also dump the table to a terminal the user redirected to a
             # file; a proteome-wide scan is millions of rows.
-            df.to_csv(args.output_csv, index=False, float_format="%.6g")
+            with staged_outputs(args.output_csv) as staged:
+                df.to_csv(staged[args.output_csv], index=False, float_format="%.6g")
             print("Wrote: %s (%d rows, %d columns)" % (
                 args.output_csv, len(df), len(df.columns)))
         elif len(df) == 0:
