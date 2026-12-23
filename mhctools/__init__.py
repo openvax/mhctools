@@ -30,6 +30,7 @@ if TYPE_CHECKING:
         best_direction as best_direction,
         canonical_kind as canonical_kind,
         intern_measurement_context as intern_measurement_context,
+        aligned_peptide_results as aligned_peptide_results,
         merge_peptide_results as merge_peptide_results,
         peptide_results_dataframe as peptide_results_dataframe,
         preds_from_rows as preds_from_rows,
@@ -468,6 +469,7 @@ _LAZY_IMPORTS = {
     "best_direction": (".pred", "best_direction"),
     "canonical_kind": (".pred", "canonical_kind"),
     "intern_measurement_context": (".pred", "intern_measurement_context"),
+    "aligned_peptide_results": (".pred", "aligned_peptide_results"),
     "merge_peptide_results": (".pred", "merge_peptide_results"),
     "peptide_results_dataframe": (".pred", "peptide_results_dataframe"),
     "preds_from_rows": (".pred", "preds_from_rows"),
@@ -741,7 +743,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.38.3"
+__version__ = "4.38.4"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

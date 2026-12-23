@@ -35,6 +35,7 @@ from .binding_prediction_collection import BindingPredictionCollection
 from .pred import (
     Kind,
     PeptideResult,
+    aligned_peptide_results,
     peptide_results_dataframe,
 )
 
@@ -400,7 +401,8 @@ class BasePredictor:
                     "flanked peptide input(s)" % (
                         self.__class__.__name__, len(flat_preds),
                         len(unique_inputs)))
-            predictions_by_input = dict(zip(unique_inputs, flat_preds))
+            checked = aligned_peptide_results((key[0] for key in unique_inputs), flat_preds)
+            predictions_by_input = dict(zip(unique_inputs, checked, strict=True))
             results = defaultdict(list)
             for context in contexts:
                 pp = predictions_by_input[

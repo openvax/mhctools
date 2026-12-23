@@ -607,3 +607,50 @@ def test_panel_validation_errors():
         Panel([Calis()]).predict(["SIINFEKL"], not_a_kwarg=1)
     with pytest.raises(KeyError, match="missing"):
         _ = Panel({"calis": Calis()})["missing"]
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_panel_and_table_refuse_mismatched_prediction_identity(mixed):
+    from mhctools import annotate_table
+    from mhctools.annotate import specs_for_predictor
+    from mhctools.panel import CachedPredictor
+
+    first, second = "GILGFVFTL", "SIINFEKLA"
+    a = "HLA-A*02:01"
+    model = _CountingMultiAlleleStub(
+        {(first, a): 8., (second, a): 12000.}, Kind.pMHC_affinity)
+    original = model.predict
+
+    def mismatched(peptides):
+        x, y = original(peptides)
+        if mixed:
+            return [PeptideResult(preds=x.preds + y.preds), y]
+        return [y, x]
+
+    model.predict = mismatched
+    panel = Panel([model])
+    table = pd.DataFrame(dict(peptide=[first, second]))
+    cache = {}
+    for run in (
+            lambda: panel.predict([first, second]),
+            lambda: panel.annotate(table),
+            lambda: annotate_table(table, specs_for_predictor(model)),
+            lambda: CachedPredictor(model, cache).predict([first, second])):
+        with pytest.raises(ValueError, match="GILGFVFTL.*SIINFEKLA"):
+            run()
+    assert cache == {}
+
+
+def test_cached_predictor_preserves_generators_and_batches_unique_misses():
+    from mhctools.panel import CachedPredictor
+
+    first, second = "GILGFVFTL", "SIINFEKLA"
+    a = "HLA-A*02:01"
+    model = _CountingMultiAlleleStub(
+        {(first, a): 8., (second, a): 12000.}, Kind.pMHC_affinity)
+    cached = CachedPredictor(model, {})
+    assert cached.predict(iter([first]))[0].peptide == first
+    for _ in range(2):
+        results = cached.predict(iter([second, first, second]))
+        assert [r.peptide for r in results] == [second, first, second]
+    assert model.calls == [[first], [second]]

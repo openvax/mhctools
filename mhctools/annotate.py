@@ -27,9 +27,9 @@ wraps it with CSV reading/writing.
 
 Design notes
 ------------
-* Each predictor runs **once** over the union of all ``(peptide, allele)``
-  pairs in the table (leveraging the predictors' allele batching), then a
-  per-row lookup picks the best allele. Predictors are not re-invoked per row.
+* Independent allele predictions use one batch over the table union.
+  MHCflurry haplotype predictions batch by genotype because a winner over
+  the entire union cannot recover each row's winner.
 * "Best" comes from :func:`mhctools.pred.best_direction`: ``score`` is
   higher-better, ``affinity`` and ``percentile_rank`` are lower-better.
 * Row alleles are normalized with
@@ -55,7 +55,7 @@ from .annotation_fields import (
     output_field_tokens as output_field_tokens,
 )
 from .allele_normalization import normalize_allele_name_or_raw
-from .pred import Kind, PeptideResult, canonical_kind, reduce_op
+from .pred import Kind, PeptideResult, aligned_peptide_results, canonical_kind, reduce_op
 
 
 # Whitespace, comma, or semicolon separate multiple alleles packed into one
@@ -540,6 +540,33 @@ def _run_predictor_for_rows(predictor, row_contexts):
     ``None`` (row has a missing required input and should receive ``NaN``) or
     the tuple of inputs consumed by ``predictor``.
     """
+    from .mhcflurry import MHCflurry
+
+    # A haplotype response only contains the winning allele. Partition
+    # before prediction, while preserving the ordinary one-batch path for
+    # independent alleles and the processing output for missing genotypes.
+    genotypes = row_contexts["alleles"]
+    if (isinstance(predictor, MHCflurry)
+            and predictor.presentation_allele_mode == "haplotype"
+            and genotypes is not None):
+        groups = {}
+        for i, alleles in enumerate(genotypes):
+            if row_contexts["peptides"][i] is not None:
+                groups.setdefault(tuple(alleles or predictor.alleles), []).append(i)
+        row_keys = [None] * len(genotypes)
+        results_by_key = {}
+        for genotype, indices in groups.items():
+            subset = {
+                field: [values[i] for i in indices] if values is not None else None
+                for field, values in row_contexts.items()}
+            subset["alleles"] = None
+            keys, batch = _run_predictor_for_rows(predictor.for_genotype(genotype), subset)
+            for i, key in zip(indices, keys, strict=True):
+                row_keys[i] = (*key, genotype)
+            for key, result in batch.items():
+                results_by_key[(*key, genotype)] = result
+        return row_keys, results_by_key
+
     accepted = _predict_accepted_params(predictor)
     use_flanks = (
         "n_flanks" in accepted
@@ -586,7 +613,9 @@ def _run_predictor_for_rows(predictor, row_contexts):
         if not pairs:
             return row_keys, {}
         grouped = {}
-        for key, result in zip(pairs.values(), predictor.predict_pairs(list(pairs)), strict=True):
+        checked = aligned_peptide_results(
+            (pair[0] for pair in pairs), predictor.predict_pairs(list(pairs)))
+        for key, result in zip(pairs.values(), checked, strict=True):
             grouped.setdefault(key, []).append(result)
         # The per-row reducer below selects only alleles from that row.
         return row_keys, {key: PeptideResult.merge(*rows) for key, rows in grouped.items()}
@@ -656,7 +685,8 @@ def _run_predictor_for_rows(predictor, row_contexts):
         raise ValueError(
             "%s.predict returned %d result(s) for %d unique input(s)"
             % (predictor.__class__.__name__, len(results), len(unique_keys)))
-    return row_keys, dict(zip(unique_keys, results))
+    checked = aligned_peptide_results(call_peptides, results)
+    return row_keys, dict(zip(unique_keys, checked, strict=True))
 
 
 def _index_result_for_spec(peptide_result, spec):

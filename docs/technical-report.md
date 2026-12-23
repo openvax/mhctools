@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.38.3 · 2026-12-23**
+**MHCTools 4.38.4 · 2026-12-23**
 
 See [benchmark coverage](benchmarks.md#benchmark-coverage) to choose a cohort
 and check which conclusions its controls support.
@@ -16,6 +16,15 @@ The two wrappers share the same bounded IC50 score conversion. Tests
 compare both APIs with MHCflurry’s `from_ic50` over 0.01 to 100,000 nM
 and verify that malformed values fail before normalization. These tests
 use controlled outputs to check conversion and alignment.
+
+## Panel and table alignment
+
+[Table annotation](api.md#annotating-tables) groups MHCflurry haplotype
+requests by ordered genotype. A winner over the union can omit the only
+eligible allele in another row. Tests repeat a sequence under two
+single-allele genotypes and a joint genotype, then check distinct flanks,
+duplicate rows and downstream affinity reuse. Fault injection covers
+reordered responses and individual predictions for the wrong sequence.
 
 ## Validation of three checkpoint predictors
 
