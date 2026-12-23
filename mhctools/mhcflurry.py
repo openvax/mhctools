@@ -19,7 +19,7 @@ import hashlib
 import json
 import logging
 import math
-from numbers import Integral
+from numbers import Integral, Real
 import os
 from pathlib import Path
 
@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 # Loaded model and inferred provenance, keyed by (kind, resolved models path).
 _model_cache = {}
 _PERCENT_RANK_SUPPORT_UNKNOWN = object()
+_LOG_MAX_IC50 = math.log(50000.0)
 
 
 def _resolve_supported_alleles(
@@ -405,6 +406,19 @@ def matches_model_allele(reported, expected):
         return False
 
 
+def mhcflurry_measurement(value, field, peptide, allele, *, upper=None) -> float:
+    """Check a positive IC50 or a bounded score before converting a model row."""
+    if isinstance(value, Real) and not isinstance(value, bool):
+        number = float(value)
+        in_range = number > 0 if upper is None else 0 <= number <= upper
+        if in_range and math.isfinite(number):
+            return number
+    domain = "positive finite nM" if upper is None else f"a finite number in [0, {upper}]"
+    raise ValueError(
+        f"MHCflurry returned invalid {field} {value!r} for peptide {peptide!r}, "
+        f"allele {allele!r}. Expected {domain}")
+
+
 def affinity_rows(predictor, peptides, model_names, include_ranks, *, shared=None):
     """Yield validated allele-major rows, preserving repeated input occurrences.
 
@@ -444,13 +458,19 @@ def affinity_rows(predictor, peptides, model_names, include_ranks, *, shared=Non
                     f"MHCflurry returned a misaligned affinity for peptide index "
                     f"{index} ({peptide!r}), allele {allele!r}, model {model!r}. "
                     f"Received {getattr(row, 'peptide', None)!r}, {reported!r}")
-            if shared is None:
-                value = row.prediction
-                rank = getattr(row, "prediction_percentile", None)
-            else:
-                value = row.affinity
-                rank = row.affinity_percentile if include_ranks else None
-            yield index, allele, value, rank
+            value = getattr(row, "affinity" if shared is not None else "prediction", None)
+            value = mhcflurry_measurement(value, "affinity", peptide, allele)
+            rank = None
+            if include_ranks:
+                column = "affinity_percentile" if shared is not None else "prediction_percentile"
+                rank = getattr(row, column, None)
+                if rank is not None:
+                    rank = mhcflurry_measurement(rank, column, peptide, allele, upper=100)
+
+            # MHCflurry saturates its normalized target outside 1–50,000 nM.
+            # Keep the actual positive measurement in both APIs.
+            score = max(0.0, min(1.0, 1.0 - math.log(value) / _LOG_MAX_IC50))
+            yield index, allele, value, rank, score
 
 
 def binding_predictions(predictor, peptides, model_names, include_ranks):
@@ -459,9 +479,9 @@ def binding_predictions(predictor, peptides, model_names, include_ranks):
     return BindingPredictionCollection(
         BindingPrediction(
             allele=allele, peptide=sequences[index], affinity=value,
-            percentile_rank=rank, prediction_method_name="mhcflurry",
+            score=score, percentile_rank=rank, prediction_method_name="mhcflurry",
         )
-        for index, allele, value, rank in affinity_rows(
+        for index, allele, value, rank, score in affinity_rows(
             predictor, sequences, model_names, include_ranks)
     )
 
@@ -741,21 +761,29 @@ class MHCflurry(BasePredictor):
                 raise ValueError(
                     f"MHCflurry returned duplicate presentation row for "
                     f"peptide index {index} and allele {allele!r}")
+            peptide = peptide_list[index]
+            presentation = mhcflurry_measurement(
+                getattr(row, "presentation_score", None), "presentation_score",
+                peptide, allele, upper=1)
+            percentile = getattr(row, "presentation_percentile", None)
+            if percentile is not None:
+                percentile = mhcflurry_measurement(
+                    percentile, "presentation_percentile", peptide, allele, upper=100)
             score = getattr(row, "processing_score", None)
+            if score is not None:
+                score = mhcflurry_measurement(score, "processing_score", peptide, allele, upper=1)
             if bucket and processing[index] != score:
                 raise ValueError(
                     f"MHCflurry returned conflicting processing scores for peptide index {index}")
             processing[index] = score
-            bucket[sample] = (row.presentation_score, row.presentation_percentile, allele)
+            bucket[sample] = (presentation, percentile, allele)
 
         identity = self.model_identity.identity_fields()
         groups = [list() for _ in peptide_list]
-        for row_index, allele, affinity_nM, affinity_pct in affinity_rows(
+        for row_index, allele, affinity_nM, affinity_pct, aff_score in affinity_rows(
                 affinity_predictor, peptide_list, self._allele_model_names,
                 self.include_affinity_percentile_ranks, shared=shared):
             pep = peptide_list[row_index]
-            aff_score = max(0.0, min(1.0,
-                1.0 - math.log(max(affinity_nM, 1e-6)) / math.log(50000)))
 
             n_flank = (
                 n_flank_list[row_index] if n_flank_list is not None else "")
