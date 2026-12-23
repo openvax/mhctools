@@ -577,3 +577,81 @@ def test_model_resolution_never_overwrites_requested_identity(allele_key_wrapper
         if allele_key_wrapper is MHCflurry:
             assert {p.allele for p in result.filter(kind=Kind.pMHC_presentation)} == set(canonical)
     assert {p.allele for p in model.predict_peptides(['SIINFEKLL'])} == set(canonical)
+
+
+@pytest.mark.parametrize("api", ["predict", "predict_peptides"])
+@pytest.mark.parametrize("fault", ["reordered", "allele", "peptide", "short"])
+def test_affinity_rows_must_match_each_requested_pair(allele_key_wrapper, api, fault):
+    alleles = ["HLA-A*02:01", "HLA-B*07:02"]
+    fake = _make_fake_predictor(None, alleles[0], alleles)
+    original = fake.affinity_predictor.predict_to_dataframe
+
+    def corrupted(**kwargs):
+        frame = original(**kwargs)
+        frame["prediction"] = [101., 102., 201., 202.]
+        if fault == "reordered":
+            return frame.iloc[::-1]
+        if fault == "short":
+            return frame.iloc[:-1]
+        frame.loc[0, fault] = alleles[1] if fault == "allele" else "GILGFVFTL"
+        return frame
+
+    fake.affinity_predictor.predict_to_dataframe = corrupted
+    backend = fake if allele_key_wrapper is MHCflurry else fake.affinity_predictor
+    model = allele_key_wrapper(alleles, predictor=backend)
+    with pytest.raises(ValueError, match="MHCflurry.*affinity"):
+        getattr(model, api)(["SIINFEKLA", "GILGFVFTL"])
+
+
+@pytest.mark.parametrize("field,value,match", [
+    ("peptide_num", -1, "peptide_num"),
+    ("peptide_num", 2, "peptide_num"),
+    ("peptide_num", 0.5, "peptide_num"),
+    ("peptide_num", True, "peptide_num"),
+    ("peptide", "NLVPMVATV", "peptide"),
+    ("n_flank", "V", "n_flank"),
+    ("c_flank", "T", "c_flank"),
+    ("sample_name", "HLA-C*04:01", "sample"),
+    ("best_allele", "HLA-B*07:02", "allele"),
+    ("processing_score", 0.9, "processing"),
+])
+def test_reject_mismatched_presentation_evidence(field, value, match):
+    alleles = ["HLA-A*02:01", "HLA-B*07:02"]
+    fake = _make_fake_predictor(None, alleles[0], alleles)
+    original = fake.predict
+
+    def corrupted(**kwargs):
+        frame = original(**kwargs)
+        frame["n_flank"] = kwargs["n_flanks"] * 2
+        frame["c_flank"] = kwargs["c_flanks"] * 2
+        frame["processing_score"] = [0.1, 0.2, 0.1, 0.2]
+        frame[field] = frame[field].astype(object)
+        frame.loc[0, field] = value
+        return frame
+
+    fake.predict = corrupted
+    model = MHCflurry(alleles, predictor=fake, presentation_allele_mode="per_allele")
+    with pytest.raises(ValueError, match=match):
+        model.predict(["SIINFEKLA"] * 2, n_flanks=["M", "V"], c_flanks=["A", "T"])
+
+
+def test_permuted_presentation_preserves_requested_order_and_distinct_flanks():
+    alleles = ["HLA-B*07:02", "HLA-A*02:01"]
+    fake = _make_fake_predictor(None, alleles[0], alleles)
+    original = fake.predict
+
+    def shuffled(**kwargs):
+        frame = original(**kwargs)
+        frame["presentation_score"] = [0.2, 0.3, 0.4, 0.5]
+        frame["processing_score"] = [0.1, 0.8, 0.1, 0.8]
+        return frame.iloc[::-1]
+
+    fake.predict = shuffled
+    model = MHCflurry(alleles, predictor=fake, presentation_allele_mode="per_allele")
+    results = model.predict(["SIINFEKLA"] * 2, n_flanks=["M", "V"])
+    for result, expected in zip(results, [[0.2, 0.4], [0.3, 0.5]], strict=True):
+        rows = result.filter(kind=Kind.pMHC_presentation)
+        assert [p.allele for p in rows] == alleles
+        assert [p.score for p in rows] == expected
+    assert [(r.processing.n_flank, r.processing.score) for r in results] == [
+        ("M", 0.1), ("V", 0.8)]

@@ -1,9 +1,18 @@
 # Technical report
 
-**MHCTools 4.38.1 · 2026-12-21**
+**MHCTools 4.38.2 · 2026-12-23**
 
 See [benchmark coverage](benchmarks.md#benchmark-coverage) to choose a cohort
 and check which conclusions its controls support.
+
+## MHCflurry output validation
+
+The [MHCflurry adapter](predictors/binding.md#mhcflurry) checks the
+peptide and effective model allele before assigning an affinity to the
+original request. Presentation rows are keyed by occurrence and sample.
+Tests permute two alleles, distinguish repeated sequences by their flanks,
+and reject missing pairs, foreign samples and conflicting processing scores.
+These checks exercise the adapter with controlled backend outputs.
 
 ## Validation of three checkpoint predictors
 
