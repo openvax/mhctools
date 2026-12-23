@@ -1081,3 +1081,36 @@ def test_prediction_to_dict_matches_asdict_exactly_and_returns_fresh_dicts():
         "n_term": "free",
         "c_term": "free",
     }
+
+
+def test_merging_rejects_a_mixed_group_even_after_an_empty_result():
+    from mhctools.pred import merge_peptide_results
+
+    mixed = PeptideResult(preds=tuple(
+        Prediction(kind=Kind.pMHC_affinity, score=0.7, peptide=p)
+        for p in ("SIINFEKLA", "GILGFVFTL")))
+    with pytest.raises(ValueError, match="GILGFVFTL"):
+        PeptideResult.merge(mixed)
+    with pytest.raises(ValueError, match="GILGFVFTL"):
+        merge_peptide_results([[PeptideResult()], [mixed]])
+
+
+@pytest.mark.parametrize("side", ["n_flank", "c_flank"])
+def test_repeated_sequences_must_match_echoed_flanks(side):
+    from mhctools import Panel, annotate_table
+
+    class Swapped(FlankEchoPredictor):
+        def predict(self, *args, n_flanks=None, c_flanks=None):
+            rows = super().predict(*args, n_flanks=n_flanks, c_flanks=c_flanks)
+            return rows[::-1]
+
+    model = Swapped()
+    panel = Panel([model])
+    table = pd.DataFrame({"peptide": ["ABC", "ABC"], side: ["M", "V"]})
+    for predict in (
+            lambda: panel.predict(table.peptide, **{side + "s": table[side]}),
+            lambda: panel.annotate(table),
+            lambda: annotate_table(table, [model]),
+            lambda: model.predict_proteins({"repeat": "AAAA"})):
+        with pytest.raises(ValueError, match="flank"):
+            predict()

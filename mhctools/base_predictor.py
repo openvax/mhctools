@@ -20,7 +20,7 @@ from collections import defaultdict, namedtuple
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 
-from ._validation import require_items, require_type
+from ._validation import require_items, require_type, scan_lengths, sequence_list
 from .allele_normalization import (
     normalize_allele_name,
     normalize_allele_name_or_raw,
@@ -56,7 +56,11 @@ def _normalize_sequence_dict(sequence_dict):
     if isinstance(sequence_dict, str):
         return {"seq": sequence_dict}
     if isinstance(sequence_dict, (list, tuple)):
-        return {seq: seq for seq in sequence_dict}
+        sources = {seq: seq for seq in sequence_dict}
+        if len(sources) != len(sequence_dict):
+            raise ValueError(
+                "Repeated sequences require a mapping with distinct source names")
+        return sources
     return sequence_dict
 
 
@@ -65,14 +69,12 @@ def _check_flank_inputs(
         n_flanks: Iterable[str] | None = None,
         c_flanks: Iterable[str] | None = None,
 ) -> tuple[list[str], list[str] | None, list[str] | None]:
-    peptide_list = list(peptides)
+    peptide_list = sequence_list(peptides)
 
     def _check_flanks(name, flanks):
         if flanks is None:
             return None
-        if isinstance(flanks, str):
-            raise TypeError("%s must be a sequence of strings, not a string" % name)
-        flank_list = list(flanks)
+        flank_list = sequence_list(flanks)
         require_items(flank_list, str, name)
         if len(flank_list) != len(peptide_list):
             raise ValueError(
@@ -97,7 +99,7 @@ def _peptide_contexts(
         n_flank_length = flank_length
     if c_flank_length is None:
         c_flank_length = flank_length
-    peptide_lengths = list(peptide_lengths)
+    peptide_lengths = scan_lengths(peptide_lengths)
 
     contexts = []
     for name, sequence in sequence_dict.items():
@@ -217,7 +219,7 @@ class BasePredictor:
 
     def predict(self, peptides, n_flanks=None, c_flanks=None):
         """
-        Predict for a list of peptide sequences.
+        Predict for one peptide string or an iterable of sequences.
 
         n_flanks and c_flanks are accepted for a uniform flank-aware API.
         The default BindingPrediction-based implementation validates but
@@ -382,6 +384,7 @@ class BasePredictor:
             n_flank_length=n_flank_length,
             c_flank_length=c_flank_length)
 
+        reference_peptides = sequence_list(reference_peptides)
         if self.uses_flanking_sequences:
             # Source names and offsets describe occurrences, not model inputs.
             # Reusing one result also avoids batch-dependent numerical drift
@@ -391,17 +394,19 @@ class BasePredictor:
                 for context in contexts)
             references = dict.fromkeys((pep, "", "") for pep in reference_peptides)
             unique_inputs.update(references)
+            peptides = [key[0] for key in unique_inputs]
+            n_flanks = [key[1] for key in unique_inputs]
+            c_flanks = [key[2] for key in unique_inputs]
             flat_preds = self.predict_with_flanks(
-                [peptide for peptide, _, _ in unique_inputs],
-                n_flanks=[n_flank for _, n_flank, _ in unique_inputs],
-                c_flanks=[c_flank for _, _, c_flank in unique_inputs])
+                peptides, n_flanks=n_flanks, c_flanks=c_flanks)
             if len(flat_preds) != len(unique_inputs):
                 raise ValueError(
                     "%s.predict returned %d result(s) for %d distinct "
                     "flanked peptide input(s)" % (
                         self.__class__.__name__, len(flat_preds),
                         len(unique_inputs)))
-            checked = aligned_peptide_results((key[0] for key in unique_inputs), flat_preds)
+            checked = aligned_peptide_results(
+                peptides, flat_preds, n_flanks=n_flanks, c_flanks=c_flanks)
             predictions_by_input = dict(zip(unique_inputs, checked, strict=True))
             results = defaultdict(list)
             for context in contexts:
@@ -414,31 +419,20 @@ class BasePredictor:
                 results[context.source_sequence_name].append(relocated)
             return dict(results), {key[0]: predictions_by_input[key] for key in references}
 
+        # Keep the existing model batch order, then restore each source and
+        # offset from the request. Empty results have no peptide to join on.
         peptide_set = {context.peptide for context in contexts}
-        peptide_to_contexts = defaultdict(list)
-        for context in contexts:
-            peptide_to_contexts[context.peptide].append(context)
-        peptide_list = sorted(peptide_set)
         refs = dict.fromkeys(reference_peptides)
-        peptide_list.extend(pep for pep in refs if pep not in peptide_set)
-        flat_preds = self.predict(peptide_list)
-
-        # Expand: each PeptideResult may map to multiple (name, offset) positions
+        peptides = sorted(peptide_set)
+        peptides.extend(pep for pep in refs if pep not in peptide_set)
+        checked = aligned_peptide_results(peptides, self.predict(peptides))
+        by_peptide = dict(zip(peptides, checked, strict=True))
         results = defaultdict(list)
-        reference_results = {}
-        for pp in flat_preds:
-            if not pp.preds:
-                continue
-            peptide = pp.preds[0].peptide
-            if peptide in refs:
-                reference_results[peptide] = pp
-            for context in peptide_to_contexts.get(peptide, []):
-                relocated = PeptideResult(preds=tuple(
-                    self._with_protein_location(p, context)
-                    for p in pp.preds
-                ))
-                results[context.source_sequence_name].append(relocated)
-        return dict(results), reference_results
+        for context in contexts:
+            result = by_peptide[context.peptide]
+            results[context.source_sequence_name].append(PeptideResult(preds=tuple(
+                self._with_protein_location(p, context) for p in result.preds)))
+        return dict(results), {pep: by_peptide[pep] for pep in refs}
 
     def predict_proteins_dataframe(self, sequence_dict, peptide_lengths=None, sample_name=""):
         """predict_proteins() flattened to a DataFrame."""
@@ -499,17 +493,14 @@ class BasePredictor:
         a valid non-empty sequence of integers, then raise an exception.
         Otherwise return the peptide lengths.
         """
-        if not peptide_lengths:
+        if peptide_lengths is None:
             peptide_lengths = self.default_peptide_lengths
 
-        if not peptide_lengths:
+        if peptide_lengths is None:
             raise ValueError(
                 ("Must either provide 'peptide_lengths' argument "
                 "or set 'default_peptide_lengths"))
-        if isinstance(peptide_lengths, int):
-            peptide_lengths = [peptide_lengths]
-        peptide_lengths = list(peptide_lengths)
-        require_items(peptide_lengths, int, "peptide_lengths")
+        peptide_lengths = scan_lengths(peptide_lengths)
         for peptide_length in peptide_lengths:
             if (self.min_peptide_length is not None and
                     peptide_length < self.min_peptide_length):
@@ -656,8 +647,7 @@ class BasePredictor:
             keep_unparseable: bool = False) -> list[str]:
         """
         Given a list of HLA alleles and an optional list of valid
-        HLA alleles, return a set of alleles that we will pass into
-        the MHC binding predictor.
+        HLA alleles, return unique canonical names in first-seen order.
 
         When keep_unparseable is True, allele names the normalizer can't
         parse are kept verbatim (original case) rather than raising, so a
@@ -674,10 +664,8 @@ class BasePredictor:
         # using the same canonical fallback the output parser applies, so a
         # requested allele and its echoed form share one identity. Otherwise
         # normalize_allele_name raises on an unparseable name, as before.
-        if keep_unparseable:
-            alleles = {normalize_allele_name_or_raw(a) for a in alleles}
-        else:
-            alleles = {normalize_allele_name(a) for a in alleles}
+        normalize = normalize_allele_name_or_raw if keep_unparseable else normalize_allele_name
+        alleles = list(dict.fromkeys(normalize(a) for a in alleles))
         if valid_alleles:
             # For some reason netMHCpan drops the '*' in names, so
             # 'HLA-A*03:01' becomes 'HLA-A03:01'
@@ -690,4 +678,4 @@ class BasePredictor:
                 raise UnsupportedAllele(
                     "Unsupported HLA alleles: %s" % missing_alleles)
 
-        return list(alleles)
+        return alleles

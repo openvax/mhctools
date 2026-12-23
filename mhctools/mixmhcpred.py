@@ -477,10 +477,6 @@ class MixMHCpred(BasePredictor):
             allow_lowercase_in_peptides=False,
             keep_unparseable_alleles=True,
         )
-        # BasePredictor historically de-duplicates through a set. Restore the
-        # caller's stable order so native output columns have deterministic
-        # identities.
-        self.alleles = normalized
         self.program_name = program_name
         self.exclude_peptides_with_cysteine = exclude_peptides_with_cysteine
         self._version = None

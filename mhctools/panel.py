@@ -37,20 +37,15 @@ from typing import Any
 
 import pandas as pd
 
+from ._validation import scan_lengths, sequence_list
 from .annotate import (
     _DEFAULT_ALLELE_SEP,
-    _index_result_for_spec,
-    _normalize_optional_float,
-    _normalize_optional_int,
-    _normalize_optional_tcr,
-    _normalize_optional_text,
-    _normalize_peptide,
     _predictor_column_prefix,
-    _resolve_optional_column,
     _run_predictor_for_rows,
     _sanitize_column_prefix,
-    _split_alleles,
     specs_for_predictor,
+    table_inputs,
+    write_annotation,
 )
 from .base_predictor import BasePredictor, _normalize_sequence_dict, _peptide_contexts
 from .cleavage_peptide import CleavagePeptidePredictor
@@ -433,7 +428,9 @@ def predict_peptide_batch(step, peptides, options, references):
         checked = aligned_peptide_results(union, step.predict(union, **options))
         cache = dict(zip(union, checked, strict=True))
         return [cache[key] for key in keys], cache
-    results = list(aligned_peptide_results(peptides, step.predict(peptides, **options)))
+    results = list(aligned_peptide_results(
+        peptides, step.predict(peptides, **options),
+        n_flanks=options.get("n_flanks"), c_flanks=options.get("c_flanks")))
     return results, dict(zip(keys, results, strict=True))
 
 
@@ -710,10 +707,10 @@ class Panel(NewModelPredictorMixin):
         materialized_peptides = (
             [peptides] if isinstance(peptides, (str, PeptideInput)) else list(peptides)
         )
-        if n_flanks is not None and not isinstance(n_flanks, str):
-            n_flanks = list(n_flanks)
-        if c_flanks is not None and not isinstance(c_flanks, str):
-            c_flanks = list(c_flanks)
+        if n_flanks is not None:
+            n_flanks = sequence_list(n_flanks)
+        if c_flanks is not None:
+            c_flanks = sequence_list(c_flanks)
 
         materialized_kwargs: dict[str, Any] = {}
         for key, value in kwargs.items():
@@ -833,25 +830,6 @@ class Panel(NewModelPredictorMixin):
                 f"{type(table).__name__}")
 
         df = table.copy()
-        if peptide_column not in df.columns:
-            raise KeyError(
-                f"peptide column {peptide_column!r} not found; columns are: "
-                f"{list(df.columns)}")
-        if allele_column is not None and allele_column not in df.columns:
-            raise KeyError(
-                f"allele column {allele_column!r} not found; columns are: "
-                f"{list(df.columns)}")
-
-        resolved_n_flank = _resolve_optional_column(df, n_flank_column, "n_flank")
-        resolved_c_flank = _resolve_optional_column(df, c_flank_column, "c_flank")
-        resolved_ref = _resolve_optional_column(
-            df, reference_peptide_column, "reference_peptide")
-        resolved_var_pos = _resolve_optional_column(
-            df, variant_position_column, "variant_position")
-        resolved_abundance = _resolve_optional_column(
-            df, abundance_column, "abundance")
-        resolved_tcr = _resolve_optional_column(df, tcr_column, "tcr")
-
         # Expand specs per step so we can fail fast on any column collision
         step_specs: list[tuple[str, Any, list[Any]]] = []
         planned_columns: set[str] = set()
@@ -881,43 +859,12 @@ class Panel(NewModelPredictorMixin):
                     planned_columns.add(col)
             step_specs.append((name, step, specs))
 
-        peptides = [_normalize_peptide(p) for p in df[peptide_column]]
-        if allele_column is not None:
-            row_alleles = [
-                _split_alleles(cell, allele_sep) for cell in df[allele_column]
-            ]
-        else:
-            row_alleles = [[] for _ in peptides]
-        union_alleles = sorted({a for alleles in row_alleles for a in alleles})
-
-        row_contexts = {
-            "peptides": peptides,
-            "alleles": row_alleles if allele_column is not None else None,
-            "n_flanks": (
-                [_normalize_optional_text(v) for v in df[resolved_n_flank]]
-                if resolved_n_flank is not None else None
-            ),
-            "c_flanks": (
-                [_normalize_optional_text(v) for v in df[resolved_c_flank]]
-                if resolved_c_flank is not None else None
-            ),
-            "reference_peptides": (
-                [_normalize_peptide(v) for v in df[resolved_ref]]
-                if resolved_ref is not None else None
-            ),
-            "variant_positions": (
-                [_normalize_optional_int(v) for v in df[resolved_var_pos]]
-                if resolved_var_pos is not None else None
-            ),
-            "abundances": (
-                [_normalize_optional_float(v) for v in df[resolved_abundance]]
-                if resolved_abundance is not None else None
-            ),
-            "tcrs": (
-                [_normalize_optional_tcr(v) for v in df[resolved_tcr]]
-                if resolved_tcr is not None else None
-            ),
-        }
+        row_contexts = table_inputs(
+            df, peptide_column, allele_column, allele_sep, n_flank_column, c_flank_column,
+            reference_peptide_column, variant_position_column, abundance_column, tcr_column)
+        row_alleles = row_contexts["alleles"]
+        union_alleles = sorted({a for alleles in row_alleles or () for a in alleles})
+        peptides = row_contexts["peptides"]
 
         # Build concrete predictor instances (constructing class steps once
         # with union_alleles)
@@ -974,43 +921,7 @@ class Panel(NewModelPredictorMixin):
                 prior_runs.append((name, predictor, cache))
 
             for spec in specs:
-                indexed_by_key = {
-                    key: _index_result_for_spec(res, spec)
-                    for key, res in results_by_key.items()
-                }
-                reducer = spec.direction_op()
-                field = spec.prediction_field
-                values = []
-                best_alleles = []
-                for row_key, alleles in zip(row_keys, row_alleles):
-                    if row_key is None or row_key not in indexed_by_key:
-                        values.append(float("nan"))
-                        best_alleles.append(None)
-                        continue
-                    by_allele, allele_free = indexed_by_key[row_key]
-                    if allele_column is not None:
-                        candidates = [
-                            by_allele[a] for a in alleles if a in by_allele
-                        ]
-                        if not candidates and allele_free is not None:
-                            candidates = [allele_free]
-                    else:
-                        candidates = (
-                            [allele_free]
-                            if allele_free is not None
-                            else list(by_allele.values())
-                        )
-                    if candidates:
-                        best = reducer(candidates, key=lambda p: getattr(p, field))
-                        values.append(getattr(best, field))
-                        best_alleles.append(best.allele or None)
-                    else:
-                        values.append(float("nan"))
-                        best_alleles.append(None)
-                df[spec.output_column] = values
-                if spec.add_best_allele and allele_column is not None:
-                    df[spec.resolved_best_allele_column()] = pd.Series(
-                        best_alleles, index=df.index, dtype=object)
+                write_annotation(df, spec, row_keys, results_by_key, row_alleles)
 
         return df
 
@@ -1044,13 +955,7 @@ class Panel(NewModelPredictorMixin):
                     pending.extend(child for _, child in reversed(step.steps))
             else:
                 return [9]
-        lengths = ([peptide_lengths] if isinstance(peptide_lengths, int)
-                   else list(peptide_lengths))
-        if not lengths or any(
-                isinstance(n, bool) or not isinstance(n, Integral) or n <= 0
-                for n in lengths):
-            raise ValueError("peptide_lengths must be a non-empty list of positive ints")
-        return [int(n) for n in lengths]
+        return scan_lengths(peptide_lengths)
 
     def protein_input_flank_lengths(self) -> tuple[int, int] | None:
         """Return the context to retain when preparing a protein fragment.
@@ -1140,12 +1045,13 @@ class Panel(NewModelPredictorMixin):
         for key, value in kwargs.items():
             if isinstance(value, Iterator):
                 kwargs[key] = list(value)
+        requested = list(dict.fromkeys(sequence_list(affinity_references)))
         if not sequence_dict or max(map(len, sequence_dict.values())) < min(lengths):
             self.validate_empty_inputs(kwargs, peptide_lengths=lengths)
-            return {}, {}
+            if not requested:
+                return {}, {}
 
         resolved_steps = self._ensure_instantiated_steps()
-        requested = list(dict.fromkeys(affinity_references))
         if len(resolved_steps) == 1 and not flank_length and not kwargs and not requested:
             scan = getattr(resolved_steps[0][1], "predict_proteins", None)
             if callable(scan):
@@ -1169,6 +1075,8 @@ class Panel(NewModelPredictorMixin):
             peptide_only = getattr(step, "uses_flanking_sequences", None) is False
             refs = references.get(name)
             provides_affinity = bool(requested) and Kind.pMHC_affinity in _step_kind_support(step)
+            if not contexts and not provides_affinity:
+                continue
             if provides_affinity:
                 refs = (refs or []) + requested
             cache = {}

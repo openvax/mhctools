@@ -1,6 +1,21 @@
 """Small runtime checks for predictor inputs, independent of optional backends."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from numbers import Integral
+
+
+def sequence_list(values: str | Iterable[str]) -> list[str]:
+    """Materialize a batch without splitting a single sequence into characters."""
+    return [values] if isinstance(values, str) else list(values)
+
+
+def scan_lengths(lengths) -> list[int]:
+    """Validate a materialized or one-shot scan request in caller order."""
+    values = [lengths] if isinstance(lengths, Integral) else list(lengths)
+    if not values or any(
+            isinstance(n, bool) or not isinstance(n, Integral) or n <= 0 for n in values):
+        raise ValueError("peptide_lengths must be a non-empty list of positive ints")
+    return [int(n) for n in values]
 
 
 def require_type(value: object, expected_type: type, name: str) -> None:

@@ -14,6 +14,7 @@
 
 import random
 
+from ._validation import sequence_list
 from .base_predictor import BasePredictor, DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 from .binding_prediction import BindingPrediction
 from .binding_prediction_collection import BindingPredictionCollection
@@ -55,6 +56,6 @@ class RandomBindingPredictor(BasePredictor):
                 affinity=random.random() * 10000.0,
                 percentile_rank=random.randint(0, 99),
                 prediction_method_name="random")
-            for p in peptides
+            for p in sequence_list(peptides)
             for allele in self.alleles
         ])

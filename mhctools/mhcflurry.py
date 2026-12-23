@@ -30,7 +30,7 @@ from .allele_normalization import (
     AlleleIdentityError, allele_identity_provenance, parse_allele,
 )
 
-from ._validation import require_items
+from ._validation import require_items, sequence_list
 from .base_predictor import BasePredictor, DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 from .base_predictor import _check_flank_inputs
 from .binding_prediction import BindingPrediction
@@ -476,7 +476,7 @@ def affinity_rows(predictor, peptides, model_names, include_ranks, *, shared=Non
 
 def binding_predictions(predictor, peptides, model_names, include_ranks):
     """Convert the same validated rows for both legacy MHCflurry wrappers."""
-    sequences = list(peptides)
+    sequences = sequence_list(peptides)
     return BindingPredictionCollection(
         BindingPrediction(
             allele=allele, peptide=sequences[index], affinity=value,

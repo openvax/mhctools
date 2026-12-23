@@ -18,9 +18,9 @@ from mhctools.neoag_gbm import (
     score_neoag_gbm_matrix,
 )
 
-# Real SNV neoantigens from vincentlaboratories/neoag TCGA_neoAg_example.txt
+# Real SNV neoantigens from pirl-unc/neoag TCGA_neoAg_example.txt
 # spanning lengths 8, 9, 10, 11 with reference predictions computed directly
-# from Final_gbm_model.rds (max_abs_err = 0 against finalModel$fit).
+# from Final_gbm_model.rds.
 TCGA_REFERENCE_CASES = [
     ("YEHNNKLVT", "YEHNNELVT", 6, 13.169979682730808),
     ("CRANLNHHL", "CRANLNQHL", 7, 13.169979682730808),
@@ -54,7 +54,7 @@ def test_neoag_gbm_model_metadata_and_checksum():
     assert NeoAgGBM.predictor_version == "smith2019-gbm@" + MODEL_SHA256[:12]
 
 
-def test_neoag_gbm_reproduces_r_training_fit_bit_for_bit():
+def test_neoag_gbm_reproduces_r_training_fit_within_tolerance():
     matrix = np.array([row for row, _ in TRAINING_FIT_CASES], dtype=np.float64)
     expected = np.array([fit for _, fit in TRAINING_FIT_CASES], dtype=np.float64)
     actual = score_neoag_gbm_matrix(matrix)
@@ -155,3 +155,13 @@ def test_neoag_gbm_validation_errors():
         extract_neoag_gbm_features("MVMAYDHYV", "MVMAYDRYV", variant_position=10)
     with pytest.raises(ValueError, match="reference_peptides length"):
         predictor.predict(["MVMAYDHYV", "YEHNNKLVT"], reference_peptides=["MVMAYDRYV"])
+
+
+@pytest.mark.parametrize("ref,position,match", [
+    ("MVMAYDRYV", 6, "variant_position 6.*position 7"),
+    ("MVMAYDHYV", 7, "exactly 1 substituted"),
+    ("AVMAYDRYV", 7, "exactly 1 substituted"),
+])
+def test_explicit_position_cannot_bypass_pair_validation(ref, position, match):
+    with pytest.raises(ValueError, match=match):
+        NeoAgGBM().predict([("MVMAYDHYV", ref, position)])

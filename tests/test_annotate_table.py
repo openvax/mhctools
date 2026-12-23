@@ -923,3 +923,70 @@ def test_random_predictor_smoke():
     for _, row in out.iterrows():
         assert not math.isnan(row["rand"])
         assert row["rand_best_allele"] in {"HLA-A*02:01", "HLA-B*07:02"}
+
+
+@pytest.mark.parametrize("allele", ["", "HLA-A*02:01"])
+def test_duplicate_measurements_cannot_overwrite_by_result_order(allele):
+    from dataclasses import replace
+    from mhctools import Panel
+
+    class Duplicate(RandomBindingPredictor):
+        def predict(self, peptides):
+            return [PeptideResult(preds=(first, replace(first, value=second))) for p in peptides]
+
+    first = Prediction(kind=Kind.pMHC_affinity, peptide="SIINFEKL", allele=allele, value=7., score=.8)
+    model = Duplicate()
+    table = pd.DataFrame({"peptide": ["SIINFEKL"]})
+    for run in (Panel([model]).annotate, lambda df: annotate_table(df, [model])):
+        second = 11000.
+        with pytest.raises(ValueError, match="Conflicting.*SIINFEKL"):
+            run(table)
+        second = 7.
+        assert run(table).iloc[0, 1] == 7.
+
+
+def test_optional_inputs_are_parsed_only_by_consumers_and_positions_are_exact():
+    from mhctools import NeoAgGBM, Panel
+
+    model = NeoAgGBM()
+    df = pd.DataFrame({
+        "peptide": ["MVMAYDHYV"] * 2,
+        "reference_peptide": ["MVMAYDRYV"] * 2,
+        "variant_position": ["7.0", ""], "abundance": ["unused", ""]})
+    for run in (Panel([model]).annotate, lambda table: annotate_table(table, [model])):
+        scores = run(df).iloc[:, -1]
+        assert scores.notna().all() and scores.iloc[0] == scores.iloc[1]
+        for invalid in (7.9, True, "7.0000000000000001", 6):
+            with pytest.raises(ValueError, match="variant_position"):
+                run(df.assign(variant_position=invalid))
+
+
+def test_predict_table_ignores_unconsumed_context_without_changing_cells(tmp_path):
+    source, output = tmp_path / "in.csv", tmp_path / "out.csv"
+    source.write_text("peptide,variant_position,abundance\nSIINFEKL,,\nGILGFVFTL,ins,A\n")
+    cli_main(["--input", str(source), "--out", str(output), "--predictor", "calis"])
+    frame = pd.read_csv(output, dtype=str, keep_default_na=False)
+    pd.testing.assert_frame_equal(frame.iloc[:, :3], pd.read_csv(source, dtype=str, keep_default_na=False))
+    assert frame.iloc[:, -1].ne("").all()
+
+
+def test_repeated_genotypes_normalized_once_per_cell_spelling(monkeypatch):
+    from mhctools import Panel, annotate
+
+    names = []
+    original = annotate.normalize_allele_name_or_raw
+
+    def count(name):
+        names.append(name)
+        return original(name)
+
+    monkeypatch.setattr(annotate, "normalize_allele_name_or_raw", count)
+    table = pd.DataFrame({"peptide": ["SIINFEKL"] * 4, "hla": ["A0201,B0702", None, "B0702", "A0201,B0702"]})
+    model = RandomBindingPredictor(alleles=["A0201", "B0702"])
+    for run in (Panel([model]).annotate, lambda df, **kw: annotate_table(df, [model], **kw)):
+        names.clear()
+        result = run(table, allele_column="hla")
+        assert 0 < len(names) <= 3
+        assert result.iloc[1, -1] is None
+        assert result.iloc[2, -1] == "HLA-B*07:02"
+        assert result.iloc[0, -1] == result.iloc[3, -1]

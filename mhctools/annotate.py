@@ -43,7 +43,9 @@ from __future__ import annotations
 
 import inspect
 import re
+import sys
 from dataclasses import dataclass, field as _dc_field
+from decimal import Decimal, InvalidOperation
 from typing import Optional
 
 import pandas as pd
@@ -500,15 +502,25 @@ def _normalize_optional_text(value):
     return str(value).strip().upper()
 
 
-def _normalize_optional_int(value):
-    if value is None or pd.isna(value):
+def variant_position(value):
+    """Return an exact integer for a populated position, including CSV input."""
+    if pd.isna(value) or (isinstance(value, str) and not value.strip()):
         return None
-    return int(value)
+    try:
+        number = Decimal(str(value))
+    except InvalidOperation:
+        raise ValueError(f"Expected an integer variant_position, got {value!r}") from None
+    if (not number.is_finite() or number != number.to_integral_value()
+            or not 1 <= number <= sys.maxsize):
+        raise ValueError(f"Expected a positive integer variant_position, got {value!r}")
+    return int(number)
 
 
 def _normalize_optional_float(value):
-    if value is None or pd.isna(value):
+    if pd.isna(value) or (isinstance(value, str) and not value.strip()):
         return None
+    if isinstance(value, bool):
+        raise ValueError(f"Expected a numeric abundance, got {value!r}")
     return float(value)
 
 
@@ -526,6 +538,74 @@ def _resolve_optional_column(df, explicit_name, default_name):
                 % (explicit_name, list(df.columns)))
         return explicit_name
     return default_name if default_name in df.columns else None
+
+
+def table_inputs(
+        df, peptide_column, allele_column, allele_sep, n_flank_column, c_flank_column,
+        reference_peptide_column, variant_position_column, abundance_column, tcr_column):
+    """Prepare row-aligned inputs shared by the panel and table APIs.
+
+    Reuse ordered genotypes within this table. Numeric columns are parsed only
+    by steps that consume them, so unrelated metadata is preserved verbatim.
+    """
+    if peptide_column not in df.columns:
+        raise KeyError(
+            "peptide column %r not found; columns are: %s"
+            % (peptide_column, list(df.columns)))
+    if allele_column is not None and allele_column not in df.columns:
+        raise KeyError(
+            "allele column %r not found; columns are: %s"
+            % (allele_column, list(df.columns)))
+
+    resolved_n_flank = _resolve_optional_column(df, n_flank_column, "n_flank")
+    resolved_c_flank = _resolve_optional_column(df, c_flank_column, "c_flank")
+    resolved_ref = _resolve_optional_column(
+        df, reference_peptide_column, "reference_peptide")
+    resolved_var_pos = _resolve_optional_column(
+        df, variant_position_column, "variant_position")
+    resolved_abundance = _resolve_optional_column(
+        df, abundance_column, "abundance")
+    resolved_tcr = _resolve_optional_column(df, tcr_column, "tcr")
+
+    peptides = [_normalize_peptide(p) for p in df[peptide_column]]
+    row_alleles = None
+    if allele_column is not None:
+        row_alleles = []
+        genotypes = {}
+        for cell in df[allele_column]:
+            key = "" if pd.isna(cell) else str(cell).strip()
+            if key not in genotypes:
+                genotypes[key] = tuple(_split_alleles(key, allele_sep))
+            row_alleles.append(genotypes[key])
+
+    return {
+        "peptides": peptides,
+        "alleles": row_alleles,
+        "n_flanks": (
+            [_normalize_optional_text(v) for v in df[resolved_n_flank]]
+            if resolved_n_flank is not None else None
+        ),
+        "c_flanks": (
+            [_normalize_optional_text(v) for v in df[resolved_c_flank]]
+            if resolved_c_flank is not None else None
+        ),
+        "reference_peptides": (
+            [_normalize_peptide(v) for v in df[resolved_ref]]
+            if resolved_ref is not None else None
+        ),
+        "variant_positions": (
+            df[resolved_var_pos].tolist()
+            if resolved_var_pos is not None else None
+        ),
+        "abundances": (
+            df[resolved_abundance].tolist()
+            if resolved_abundance is not None else None
+        ),
+        "tcrs": (
+            [_normalize_optional_tcr(v) for v in df[resolved_tcr]]
+            if resolved_tcr is not None else None
+        ),
+    }
 
 
 def _predict_accepted_params(predictor):
@@ -624,8 +704,9 @@ def _run_predictor_for_rows(predictor, row_contexts):
     n_flanks = row_contexts["n_flanks"] or ([""] * n_rows)
     c_flanks = row_contexts["c_flanks"] or ([""] * n_rows)
     refs = row_contexts["reference_peptides"] or ([None] * n_rows)
-    var_pos = row_contexts["variant_positions"] or ([None] * n_rows)
-    abundances = row_contexts["abundances"] or ([None] * n_rows)
+    var_pos = [variant_position(v) for v in row_contexts["variant_positions"]] if use_var_pos else []
+    abundances = ([_normalize_optional_float(v) for v in row_contexts["abundances"]]
+                  if use_abundances else [])
     tcrs = row_contexts["tcrs"] or ([None] * n_rows)
 
     row_keys = []
@@ -685,56 +766,88 @@ def _run_predictor_for_rows(predictor, row_contexts):
         raise ValueError(
             "%s.predict returned %d result(s) for %d unique input(s)"
             % (predictor.__class__.__name__, len(results), len(unique_keys)))
-    checked = aligned_peptide_results(call_peptides, results)
+    checked = aligned_peptide_results(
+        call_peptides, results,
+        n_flanks=call_kwargs.get("n_flanks"), c_flanks=call_kwargs.get("c_flanks"))
     return row_keys, dict(zip(unique_keys, checked, strict=True))
 
 
 def _index_result_for_spec(peptide_result, spec):
     """Extract allele-keyed and allele-free matching predictions for one row."""
     by_allele = {}
-    allele_free = None
+    field = spec.prediction_field
     for pred in peptide_result.filter(kind=spec.kind):
-        if not spec.matches_context(pred):
+        value = getattr(pred, field)
+        if value is None or not spec.matches_context(pred):
             continue
-        if getattr(pred, spec.prediction_field) is None:
-            continue
-        if pred.allele:
-            existing = by_allele.get(pred.allele)
-            if (spec.kind is None and existing is not None
-                    and existing.kind != pred.kind):
+        allele = pred.allele or ""
+        existing = by_allele.get(allele)
+        if existing is not None:
+            if spec.kind is None and existing.kind != pred.kind:
                 raise ValueError(
                     "Ambiguous %r field: predictor emits multiple kinds "
                     "(%s, %s) for peptide %r allele %r. Use a kind-specific "
                     "token (e.g. affinity, presentation, immunogenicity) "
                     "instead of %r."
                     % (spec.field, existing.kind, pred.kind,
-                       pred.peptide, pred.allele, spec.field))
-            if (existing is not None
-                    and existing.measurement_context != pred.measurement_context):
+                       pred.peptide, allele, spec.field))
+            if existing.measurement_context != pred.measurement_context:
                 raise ValueError(
                     "Ambiguous %r field: predictor emits multiple measurement "
                     "contexts for peptide %r allele %r"
-                    % (spec.field, pred.peptide, pred.allele))
-            by_allele[pred.allele] = pred
-        else:
-            existing = allele_free
-            if (spec.kind is None and existing is not None
-                    and existing.kind != pred.kind):
+                    % (spec.field, pred.peptide, allele))
+            previous = getattr(existing, field)
+            if previous != value:
                 raise ValueError(
-                    "Ambiguous %r field: predictor emits multiple kinds "
-                    "(%s, %s) for peptide %r allele %r. Use a kind-specific "
-                    "token (e.g. affinity, presentation, immunogenicity) "
-                    "instead of %r."
-                    % (spec.field, existing.kind, pred.kind,
-                       pred.peptide, pred.allele, spec.field))
-            if (existing is not None
-                    and existing.measurement_context != pred.measurement_context):
-                raise ValueError(
-                    "Ambiguous %r field: predictor emits multiple measurement "
-                    "contexts for peptide %r allele %r"
-                    % (spec.field, pred.peptide, pred.allele))
-            allele_free = pred
+                    f"Conflicting {spec.field} values for peptide {pred.peptide!r}, "
+                    f"allele {allele!r}: {previous!r} and {value!r}")
+        by_allele[allele] = pred
+    allele_free = by_allele.pop("", None)
     return by_allele, allele_free
+
+
+def write_annotation(df, spec, row_keys, results_by_key, row_alleles):
+    """Reduce one output field and write values and winning alleles in row order."""
+    indexed_by_key = {
+        key: _index_result_for_spec(res, spec)
+        for key, res in results_by_key.items()
+    }
+    reducer = spec.direction_op()
+    field = spec.prediction_field
+
+    values = []
+    best_alleles = []
+    for i, row_key in enumerate(row_keys):
+        if row_key is None or row_key not in indexed_by_key:
+            values.append(float("nan"))
+            best_alleles.append(None)
+            continue
+        by_allele, allele_free = indexed_by_key[row_key]
+        if row_alleles is not None:
+            candidates = [
+                by_allele[a] for a in row_alleles[i] if a in by_allele
+            ]
+            if not candidates and allele_free is not None:
+                candidates = [allele_free]
+        else:
+            if allele_free is not None:
+                candidates = [allele_free]
+            else:
+                candidates = list(by_allele.values())
+        if candidates:
+            best = reducer(candidates, key=lambda p: getattr(p, field))
+            values.append(getattr(best, field))
+            best_alleles.append(best.allele or None)
+        else:
+            values.append(float("nan"))
+            best_alleles.append(None)
+
+    df[spec.output_column] = values
+    if spec.add_best_allele and row_alleles is not None:
+        # pandas 3 infers a string dtype and converts None to NaN unless
+        # the documented object/None provenance contract is explicit.
+        df[spec.resolved_best_allele_column()] = pd.Series(
+            best_alleles, index=df.index, dtype=object)
 
 
 def annotate_table(
@@ -819,25 +932,6 @@ def annotate_table(
 
     df = table.copy()
 
-    if peptide_column not in df.columns:
-        raise KeyError(
-            "peptide column %r not found; columns are: %s"
-            % (peptide_column, list(df.columns)))
-    if allele_column is not None and allele_column not in df.columns:
-        raise KeyError(
-            "allele column %r not found; columns are: %s"
-            % (allele_column, list(df.columns)))
-
-    resolved_n_flank = _resolve_optional_column(df, n_flank_column, "n_flank")
-    resolved_c_flank = _resolve_optional_column(df, c_flank_column, "c_flank")
-    resolved_ref = _resolve_optional_column(
-        df, reference_peptide_column, "reference_peptide")
-    resolved_var_pos = _resolve_optional_column(
-        df, variant_position_column, "variant_position")
-    resolved_abundance = _resolve_optional_column(
-        df, abundance_column, "abundance")
-    resolved_tcr = _resolve_optional_column(df, tcr_column, "tcr")
-
     expanded_specs = []
     for item in specs:
         expanded_specs.extend(specs_for_predictor(item))
@@ -862,42 +956,11 @@ def annotate_table(
                     "output column %r is produced by more than one spec" % column)
             planned_columns.add(column)
 
-    peptides = [_normalize_peptide(p) for p in df[peptide_column]]
-    if allele_column is not None:
-        row_alleles = [_split_alleles(cell, allele_sep) for cell in df[allele_column]]
-    else:
-        row_alleles = [[] for _ in peptides]
-
-    row_contexts = {
-        "peptides": peptides,
-        "alleles": row_alleles if allele_column is not None else None,
-        "n_flanks": (
-            [_normalize_optional_text(v) for v in df[resolved_n_flank]]
-            if resolved_n_flank is not None else None
-        ),
-        "c_flanks": (
-            [_normalize_optional_text(v) for v in df[resolved_c_flank]]
-            if resolved_c_flank is not None else None
-        ),
-        "reference_peptides": (
-            [_normalize_peptide(v) for v in df[resolved_ref]]
-            if resolved_ref is not None else None
-        ),
-        "variant_positions": (
-            [_normalize_optional_int(v) for v in df[resolved_var_pos]]
-            if resolved_var_pos is not None else None
-        ),
-        "abundances": (
-            [_normalize_optional_float(v) for v in df[resolved_abundance]]
-            if resolved_abundance is not None else None
-        ),
-        "tcrs": (
-            [_normalize_optional_tcr(v) for v in df[resolved_tcr]]
-            if resolved_tcr is not None else None
-        ),
-    }
-
-    union_alleles = sorted({a for alleles in row_alleles for a in alleles})
+    row_contexts = table_inputs(
+        df, peptide_column, allele_column, allele_sep, n_flank_column, c_flank_column,
+        reference_peptide_column, variant_position_column, abundance_column, tcr_column)
+    row_alleles = row_contexts["alleles"]
+    union_alleles = sorted({a for alleles in row_alleles or () for a in alleles})
 
     # Share built predictor instances and prediction results across specs
     # pointing to the same factory or predictor object (e.g. a multi-output
@@ -921,45 +984,6 @@ def annotate_table(
             runs_by_predictor_id[predictor_key] = (predictor, run_result)
             row_keys, results_by_key = run_result
 
-        indexed_by_key = {
-            key: _index_result_for_spec(res, spec)
-            for key, res in results_by_key.items()
-        }
-        reducer = spec.direction_op()
-        field = spec.prediction_field
-
-        values = []
-        best_alleles = []
-        for row_key, alleles in zip(row_keys, row_alleles):
-            if row_key is None or row_key not in indexed_by_key:
-                values.append(float("nan"))
-                best_alleles.append(None)
-                continue
-            by_allele, allele_free = indexed_by_key[row_key]
-            if allele_column is not None:
-                candidates = [
-                    by_allele[a] for a in alleles if a in by_allele
-                ]
-                if not candidates and allele_free is not None:
-                    candidates = [allele_free]
-            else:
-                if allele_free is not None:
-                    candidates = [allele_free]
-                else:
-                    candidates = list(by_allele.values())
-            if candidates:
-                best = reducer(candidates, key=lambda p: getattr(p, field))
-                values.append(getattr(best, field))
-                best_alleles.append(best.allele or None)
-            else:
-                values.append(float("nan"))
-                best_alleles.append(None)
-
-        df[spec.output_column] = values
-        if spec.add_best_allele and allele_column is not None:
-            # pandas 3 infers a string dtype and converts None to NaN unless
-            # the documented object/None provenance contract is explicit.
-            df[spec.resolved_best_allele_column()] = pd.Series(
-                best_alleles, index=df.index, dtype=object)
+        write_annotation(df, spec, row_keys, results_by_key, row_alleles)
 
     return df

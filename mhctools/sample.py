@@ -12,6 +12,7 @@
 
 """Multi-sample prediction runner across per-sample MHC allele sets."""
 
+from ._validation import sequence_list
 from .pred import sample_results_dataframe
 
 
@@ -50,8 +51,7 @@ class MultiSample:
         -------
         dict mapping sample_name -> list of PeptideResult
         """
-        if not isinstance(peptides, str):
-            peptides = list(peptides)
+        peptides = sequence_list(peptides)
         results = {}
         for sample_name, alleles in self.samples.items():
             predictor = self._make_predictor(alleles)

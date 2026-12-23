@@ -654,3 +654,21 @@ def test_cached_predictor_preserves_generators_and_batches_unique_misses():
         results = cached.predict(iter([second, first, second]))
         assert [r.peptide for r in results] == [second, first, second]
     assert model.calls == [[first], [second]]
+
+
+def test_panel_preserves_paired_and_positioned_records():
+    model = NeoAgGBM()
+    pair = ("MVMAYDHYV", "MVMAYDRYV")
+    requests = [pair, (*pair, 7)]
+    panel = Panel([model])
+    assert panel.predict(iter(requests)) == model.predict(requests)
+    pd.testing.assert_frame_equal(panel.predict_dataframe(requests), model.predict_dataframe(requests))
+
+
+def test_standalone_references_survive_empty_panel_scan():
+    peptide = "GILGFVFTL"
+    for step in (RandomBindingPredictor(), Panel([RandomBindingPredictor()])):
+        windows, refs = Panel([step]).predict_proteins_with_references(
+            {"short": "AAA"}, [9], [peptide])
+        assert windows == {}
+        assert refs[peptide].affinity.peptide == peptide

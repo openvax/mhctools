@@ -29,7 +29,7 @@ from subprocess import CalledProcessError, check_output
 import tempfile
 from typing import Literal
 
-from ._validation import require_items, require_type
+from ._validation import require_items, require_type, sequence_list
 from .allele_formats import format_allele, netmhc_allele_name, prefer_allele_spelling
 from .allele_normalization import (
     normalize_allele_name,
@@ -945,7 +945,7 @@ class BaseCommandlinePredictor(BasePredictor):
                 peptide_list.append(peptide)
                 allele_list.append(allele)
         else:
-            peptide_list = list(peptides)
+            peptide_list = sequence_list(peptides)
             if isinstance(alleles, str):
                 allele_list = [alleles]
             else:
@@ -1091,7 +1091,7 @@ class BaseCommandlinePredictor(BasePredictor):
 
     def predict_peptides(self, peptides):
         self._require_alleles()
-        peptides = list(peptides)
+        peptides = sequence_list(peptides)
         if not peptides:
             return BindingPredictionCollection([])
         return self._predict_binding_predictions_for_alleles(
