@@ -875,14 +875,14 @@ class PeptideResult:
                     f"got {type(res).__name__}")
             if not res.preds:
                 continue
-            pep = res.peptide
             if expected_peptide is None:
-                expected_peptide = pep
-            elif pep != expected_peptide:
-                raise ValueError(
-                    f"Cannot merge PeptideResult for {pep!r} with "
-                    f"{expected_peptide!r}")
-            merged.extend(res.preds)
+                expected_peptide = res.peptide
+            for prediction in res.preds:
+                if prediction.peptide != expected_peptide:
+                    raise ValueError(
+                        f"Cannot merge PeptideResult for {prediction.peptide!r} with "
+                        f"{expected_peptide!r}")
+                merged.append(prediction)
         return cls(preds=tuple(merged))
 
     # --- serialization ---
@@ -1013,29 +1013,49 @@ def sample_results_dataframe(samples):
     return frame
 
 
-def aligned_peptide_results(peptides, results):
+def aligned_peptide_results(peptides, results, *, n_flanks=None, c_flanks=None):
     """Yield one checked result per request, retaining empty result slots.
 
     Parameters
     ----------
-    peptides : iterable of str or PeptideInput
-        Requests in inference order.
+    peptides : iterable of str, PeptideInput or paired records
+        Requests in inference order. Paired records start with the query sequence.
     results : iterable of PeptideResult
         Predictor response in the same order.
+    n_flanks, c_flanks : sequence of str, optional
+        When supplied, nonempty flanks reported by a predictor must match
+        the corresponding input. Some predictors omit flank metadata.
 
     Yields
     ------
     PeptideResult
         Original result after checking every prediction in the group.
     """
-    for index, (request, result) in enumerate(zip(peptides, results, strict=True)):
+    contexts = {}
+    if n_flanks is not None:
+        contexts["n_flank"] = n_flanks
+    if c_flanks is not None:
+        contexts["c_flank"] = c_flanks
+    for index, row in enumerate(zip(peptides, results, *contexts.values(), strict=True)):
+        request, result = row[0], row[1]
+        if isinstance(request, (tuple, list)) and request:
+            request = request[0]
         peptide = request.sequence if isinstance(request, PeptideInput) else request
+        if not isinstance(peptide, str):
+            raise TypeError(f"Expected a peptide sequence at index {index}")
         expected = peptide.strip().upper()
         for prediction in result.preds:
             if prediction.peptide != expected and prediction.peptide.strip().upper() != expected:
                 raise ValueError(
                     f"Prediction at index {index} expected peptide {expected!r}, "
                     f"received {prediction.peptide!r}")
+            if contexts:
+                for position, field in enumerate(contexts, start=2):
+                    reported = getattr(prediction, field)
+                    if reported and reported != row[position]:
+                        raise ValueError(
+                            f"Prediction at index {index} for {expected!r} expected "
+                            f"{field} {row[position]!r}, received {reported!r}")
         yield result
 
 

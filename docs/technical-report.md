@@ -1,6 +1,29 @@
 # Technical report
 
-**MHCTools 4.38.4 · 2026-12-23**
+**MHCTools 4.38.5 · 2026-12-23**
+
+## Batch identity and table performance
+
+A protein scan now rejoins unflanked predictions to the original windows
+in source, length and offset order. Regression tests preserve empty
+MixMHCpred exclusions and separately requested references. The tests also
+swap repeated sequences with distinct flanks, feed conflicting measurements
+into a single output cell and exercise paired records through a panel.
+
+For a local comparison with 4.38.4, we used 10,000 rows alternating two
+peptides, one six-allele genotype and a seeded random predictor with fixed
+allele order. Median process time over six warm runs fell from 99 to 25 ms
+for `annotate_table` and from 111 to 28 ms for `Panel.annotate`. Peak
+Python allocations measured with `tracemalloc` fell from 5.78 to 1.81 MiB.
+CSV digests matched for both APIs, including a second case with alternating
+allele orders. This measures repeated-cell processing without model inference.
+
+The [PIRL-UNC NeoAg release](https://github.com/pirl-unc/neoag/tree/e14ba5803617973e49aa482e3960c8c5a69e6961)
+supplies the Apache 2.0 license for the model. We verified the feature order,
+initial value, hyperparameters and five arrays per tree against all 150 RDS
+trees. The corrected source description changes the JSON checksum. The
+numeric model is unchanged. Explicit variant positions must now agree with
+the single substitution in the supplied pair.
 
 See [benchmark coverage](benchmarks.md#benchmark-coverage) to choose a cohort
 and check which conclusions its controls support.

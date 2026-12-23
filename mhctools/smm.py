@@ -15,6 +15,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
+from ._validation import sequence_list
 from .allele_normalization import normalize_allele_name
 from .base_predictor import BasePredictor
 from .binding_prediction import BindingPrediction
@@ -83,7 +84,8 @@ class SMM(BasePredictor):
     predictor_version = "1.0"
 
     def __init__(self, alleles=None, default_peptide_lengths=None, program_name=None, timeout=120):
-        super().__init__(alleles=alleles, default_peptide_lengths=default_peptide_lengths or [9])
+        super().__init__(alleles=alleles, default_peptide_lengths=(
+            [9] if default_peptide_lengths is None else default_peptide_lengths))
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("timeout must be a finite positive number")
         self.program_name = resolve_smm_executable(program_name)
@@ -98,7 +100,7 @@ class SMM(BasePredictor):
             kind=self._default_pred_kind(), predictor_version=self.predictor_version)
 
     def predict_peptides(self, peptides):
-        peptides = list(peptides)
+        peptides = sequence_list(peptides)
         if not self.alleles:
             raise ValueError("SMM requires at least one MHC allele")
         self._check_peptide_inputs(peptides)

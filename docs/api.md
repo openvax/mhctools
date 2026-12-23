@@ -22,6 +22,11 @@ names for every supported model.
 
 ## Results
 
+Pass one peptide string or a batch of sequences. A single string is one
+request, including through `MultiSample`. Supply one flank per query. For
+paired models such as [NeoAg GBM](predictors/immunogenicity.md#neoag-gbm),
+`Panel.predict()` also accepts the model's query/reference records.
+
 `predict()` returns one [`PeptideResult`][mhctools.PeptideResult] per peptide.
 Its predictions are [`Prediction`][mhctools.Prediction] objects, each describing
 one endpoint and MHC or TCR context. [`Kind`][mhctools.Kind] names the endpoint;
@@ -59,6 +64,14 @@ that side supplies no residues. Explicit `predict_dataframe` flank strings are
 separate inputs and are not defined by the scan-window limits. Custom scanner
 subclasses should override this public method instead of the former private
 `_predict_protein_flank_lengths` hook.
+
+Base predictors return windows in source order, then requested length order,
+then increasing offset. Give repeated proteins distinct source names in a
+mapping. Explicit scan lengths must be positive and nonempty. Only `None`
+selects defaults. An excluded window keeps its empty `PeptideResult` in the
+list. A flattened DataFrame contains one row per prediction and therefore
+has no rows for that window. Standalone references are returned separately,
+even when the proteins have no windows.
 
 ### Preparing a protein fragment for a Panel
 
@@ -164,7 +177,15 @@ must cover the alleles in the table. Per-allele mode uses one shared batch.
 Panel steps and table predictors must return one result per request in
 input order. An empty result preserves its input position. A nonempty
 result containing another peptide raises `ValueError` before annotation
-or cache insertion.
+or cache insertion. If a predictor echoes a nonempty flank, it must match the
+requested context. Predictors that omit flanks cannot expose a swap between
+identical peptides through those fields.
+
+Both table APIs parse numeric metadata only for steps that use it. A blank
+optional position requests inference from the sequence pair. Blank required
+abundance leaves that step unscored. A fractional position or conflicting
+values for one peptide, endpoint and allele raise `ValueError` before a table
+is returned.
 
 Source: [table annotation](https://github.com/openvax/mhctools/blob/master/mhctools/annotate.py).
 

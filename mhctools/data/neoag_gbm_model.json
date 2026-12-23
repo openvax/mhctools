@@ -1,5 +1,5 @@
 {
-  "source": "Smith et al., Cancer Immunology Research 2019 (vincentlaboratories/neoag Final_gbm_model.rds)",
+  "source": "Smith et al., Cancer Immunology Research 2019 (pirl-unc/neoag@e14ba5803617973e49aa482e3960c8c5a69e6961 Final_gbm_model.rds, transformed to JSON)",
   "license": "Apache-2.0",
   "distribution": "gaussian",
   "n_trees": 150,

@@ -144,14 +144,15 @@ than class-I, so use the score to prioritize, not as ground truth.
 
 [NeoAg GBM](#neoag-gbm) implements the 7-feature gradient-boosted tree SNV
 neoantigen immunogenicity model from Smith et al. (*Cancer Immunology Research*
-2019; Apache-2.0 upstream `vincentlaboratories/neoag`). The 150 trained Gaussian
-GBM trees from `Final_gbm_model.rds` are bundled in JSON form and evaluated in
-pure Python/NumPy with zero R dependency, reproducing R's `predict(..., type="raw")`
-outputs bit-for-bit.
+2019). The [PIRL-UNC distribution](https://github.com/pirl-unc/neoag/tree/e14ba5803617973e49aa482e3960c8c5a69e6961)
+provides the model under Apache 2.0. The package includes its license and
+a JSON conversion of the 150 trees in `Final_gbm_model.rds`. Reference tests
+compare Python and NumPy scores with R's raw predictions within an absolute
+tolerance of `1e-10`.
 
 It is allele-independent and accepts class-I SNV pairs `(mut_peptide, ref_peptide)`
-of length 8–11 residues (with optional explicit 1-based `variant_position`,
-inferred automatically when the two sequences differ at one residue). It emits
+of length 8–11 residues. The sequences must differ at exactly one residue.
+If supplied, the 1-based `variant_position` must match that difference. It emits
 one `immunogenicity` prediction per pair (empty `allele`; higher = more
 immunogenic).
 

@@ -135,3 +135,78 @@ def test_random_predictor_preserves_occurrences_without_duplicating_allele_rows(
     results = RandomBindingPredictor(alleles=ALLELES).predict(PEPTIDES)
     assert [result.peptide for result in results] == PEPTIDES
     assert all(len(result.preds) == len(ALLELES) for result in results)
+
+
+def test_scalar_sequence_is_one_request(predictor):
+    peptide = PEPTIDES[0]
+    assert [r.peptide for r in predictor.predict(peptide)] == [peptide]
+
+
+def test_scalar_peptides_in_multisample_and_legacy_api():
+    from mhctools import MultiSample
+
+    peptide = PEPTIDES[0]
+    samples = MultiSample({"a": [ALLELES[0]], "b": [ALLELES[1]]}, RandomBindingPredictor)
+    assert samples.predict_dataframe(peptide).peptide.tolist() == [peptide, peptide]
+    rows = RandomBindingPredictor(ALLELES).predict_peptides(peptide)
+    assert [r.peptide for r in rows] == [peptide, peptide]
+
+
+def test_unflanked_batch_restores_source_length_and_offset_order():
+    proteins = {"second": "SIINFEKLAAA", "first": "AAAAAAAAAA"}
+    model = RandomBindingPredictor()
+    results = model.predict_proteins(proteins, peptide_lengths=iter([9, 8]))
+    assert list(results) == list(proteins)
+    for source, sequence in proteins.items():
+        assert [(r.peptide, r.offset, r.source_sequence_name) for r in results[source]] == [
+            (sequence[i:i + length], i, source)
+            for length in [9, 8] for i in range(len(sequence) - length + 1)]
+    assert results["first"][0].affinity.value == results["first"][1].affinity.value
+
+
+def test_scan_preserves_excluded_mixmhcpred_windows_and_empty_references():
+    from mhctools import MixMHCpred, Panel
+
+    model = MixMHCpred(alleles=[ALLELES[0]], exclude_peptides_with_cysteine=True)
+    peptide = "CILGFVFTL"
+    windows, refs = model.predict_proteins_with_references(
+        {"source": peptide}, [9], [peptide])
+    assert [r.preds for r in windows["source"]] == [()]
+    assert refs[peptide].preds == ()
+    panel = Panel([model, RandomBindingPredictor()])
+    row, = panel.predict_proteins({"source": peptide}, [9])["source"]
+    assert row.peptide == peptide and row.affinity is not None
+
+
+@pytest.mark.parametrize("fault", ["missing", "extra", "swapped", "mixed"])
+def test_unflanked_scan_rejects_bad_batch_before_relocation(fault):
+    class Broken(RandomBindingPredictor):
+        def predict(self, peptides):
+            x, y = super().predict(peptides)
+            if fault == "mixed":
+                x.preds += y.preds
+            return {"missing": [x], "extra": [x, y, x],
+                    "swapped": [y, x], "mixed": [x, y]}[fault]
+
+    with pytest.raises(ValueError):
+        Broken().predict_proteins({"s": "SIINFEKLAA"}, [9])
+
+
+@pytest.mark.parametrize("bad", [0, [], iter([]), [False], [-1]])
+def test_scan_rejects_invalid_explicit_lengths(bad):
+    with pytest.raises(ValueError, match="positive|non-empty"):
+        RandomBindingPredictor().predict_proteins({"s": "SIINFEKLAA"}, bad)
+
+
+def test_repeated_proteins_require_distinct_source_names():
+    peptide = PEPTIDES[0]
+    model = RandomBindingPredictor()
+    with pytest.raises(ValueError, match="distinct.*names"):
+        model.predict_proteins([peptide, peptide], [9])
+    assert list(model.predict_proteins({"x": peptide, "y": peptide}, 9)) == ["x", "y"]
+
+
+def test_canonical_allele_order_follows_first_occurrence_even_with_aliases():
+    for alleles in (ALLELES, ALLELES[::-1]):
+        model = RandomBindingPredictor([*alleles, "B0702", "A0201"])
+        assert [r.allele for r in model.predict(PEPTIDES[0])[0].preds] == alleles

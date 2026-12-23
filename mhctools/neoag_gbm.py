@@ -15,14 +15,14 @@
 Pure Python/NumPy implementation of the 7-feature gradient-boosted tree model
 from Smith et al., *Cancer Immunology Research* 2019 ("Machine-Learning
 Prediction of Tumor Antigen Immunogenicity in the Selection of Therapeutic
-Epitopes"), exported verbatim from the Apache-2.0 upstream R ``caret``/``gbm``
-artifact ``Final_gbm_model.rds`` (``vincentlaboratories/neoag``).
+Epitopes"), converted to JSON from the Apache-2.0 R ``caret``/``gbm``
+artifact ``Final_gbm_model.rds`` (``pirl-unc/neoag``).
 
 Inputs are MHC-I single-nucleotide-variant (SNV) neoantigen peptide pairs
 ``(mut_peptide, ref_peptide)`` of length 8–11 residues (with optional explicit
 1-based ``variant_position``). The model outputs raw Gaussian GBM scores
-(higher = more immunogenic), matching R ``predict(Final_model, type="raw")``
-bit-for-bit with zero R dependency.
+(higher = more immunogenic). Reference tests compare with R
+``predict(Final_model, type="raw")`` within floating-point tolerance.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ from .pred import Kind, MeasurementContext, PeptideResult, Prediction
 from .unsupported_residue import UnsupportedResidueError
 from .wrapper_base import AlleleFreePredictor
 
-MODEL_SHA256 = "c11ec81456f3b77b20799344bf27a5736cf7bba74b7fd50b60ad5c6a476d4d96"
+MODEL_SHA256 = "d53d192388e313dedb634e8738e1fbd9002b72dc93f16f6f920d1d57217a8f51"
 MODEL_VERSION = "smith2019-gbm@" + MODEL_SHA256[:12]
 
 MIN_PEPTIDE_LENGTH = 8
@@ -151,6 +151,11 @@ def derive_snv_variant_position(mut_peptide, ref_peptide):
     """
     mut = _validate_peptide(mut_peptide, "mut_peptide")
     ref = _validate_peptide(ref_peptide, "ref_peptide")
+    return substitution_position(mut, ref)
+
+
+def substitution_position(mut, ref):
+    """Locate the one difference between two already validated sequences."""
     if len(mut) != len(ref):
         raise ValueError(
             f"mut_peptide ({mut!r}, length {len(mut)}) and ref_peptide "
@@ -186,22 +191,16 @@ def extract_neoag_gbm_features(mut_peptide, ref_peptide, variant_position=None):
     mut = _validate_peptide(mut_peptide, "mut_peptide")
     ref = _validate_peptide(ref_peptide, "ref_peptide")
     length = len(mut)
-    if len(ref) != length:
-        raise ValueError(
-            f"mut_peptide ({mut!r}, length {length}) and ref_peptide "
-            f"({ref!r}, length {len(ref)}) must have the same length")
-    if variant_position is None:
-        pos = derive_snv_variant_position(mut, ref)
-    else:
+    pos = substitution_position(mut, ref)
+    if variant_position is not None:
         if isinstance(variant_position, bool) or not isinstance(
                 variant_position, Integral):
             raise ValueError(
                 f"variant_position must be an integer, got {variant_position!r}")
-        pos = int(variant_position)
-        if pos < 1 or pos > length:
+        if variant_position != pos:
             raise ValueError(
-                f"variant_position must be in 1..{length} for peptide "
-                f"{mut!r}, got {pos}")
+                f"variant_position {variant_position} does not match the substitution "
+                f"at position {pos} for peptide {mut!r} and reference {ref!r}")
 
     mut_res = mut[pos - 1]
     ref_res = ref[pos - 1]

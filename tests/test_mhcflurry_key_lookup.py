@@ -815,3 +815,15 @@ def test_table_composite_retains_affinities_for_both_genotypes():
     scored_table = panel.annotate(table, allele_column="allele")
     assert scored_table.fitness_best_allele.tolist() == [a, b]
     assert scored_table.fitness.notna().all()
+
+
+def test_scalar_peptide_and_flanks_remain_one_mhcflurry_input(allele_key_wrapper):
+    allele, peptide = "HLA-A*02:01", "SIINFEKLA"
+    fake = _make_fake_predictor(None, allele, [allele])
+    backend = fake if allele_key_wrapper is MHCflurry else fake.affinity_predictor
+    model = allele_key_wrapper([allele], predictor=backend)
+    assert [row.peptide for row in model.predict_peptides(peptide)] == [peptide]
+    row, = model.predict(peptide, n_flanks="MV", c_flanks="TT")
+    assert row.peptide == peptide
+    if allele_key_wrapper is MHCflurry:
+        assert (row.presentation.n_flank, row.presentation.c_flank) == ("MV", "TT")
