@@ -218,8 +218,10 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 | [Pepsickle](predictors/processing.md#pepsickle) | none | peptides with ≥3 C-flank residues or complete proteins |
 | [NetChop](predictors/processing.md#netchop) | none | peptides (flanks recommended) |
 | [NetCleave](predictors/processing.md#netcleave) | I or II | peptides + C-terminal flank (>= 3 residues) |
-| [DeepTAP](predictors/processing.md#deeptap) | none | peptides only |
-| [ERAMER](predictors/processing.md#eramer) | none (class I context) | peptides only (9-16mer precursors) |
+| [MHCflurry Processing](predictors/processing.md#mhcflurry-processing) | I | peptides (15-aa N/C flanks recommended) |
+| [Class1ProcessingPredictor](predictors/processing.md#class1processingpredictor) | I | trimmed epitopes + optional N/C flanks (returns composite + component parts) |
+| [DeepTAP](predictors/processing.md#deeptap) | none | peptides (optional N-flanks for k=0..4 precursor expansion) |
+| [ERAMER](predictors/processing.md#eramer) | none (class I context) | 9-16mer precursors, or 8-15mer epitopes + N-flanks (k=3..4) |
 
 ### PhageScout sequence profiles
 
@@ -275,12 +277,30 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 - Installation: `mhctools fetch netcleave --accept-license`
 - License: unlicensed
 
+### MHCflurry Processing
+
+- Python classes: `MHCflurry_Processing`
+- CLI names: `mhcflurry-processing`
+- Prediction kinds: `antigen_processing`
+- Default scanning lengths: 8-12 (8-15 supported)
+- Installation: `mhctools fetch mhcflurry`
+- License: open
+
+### Class1ProcessingPredictor
+
+- Python classes: `Class1ProcessingPredictor`
+- CLI names: `class1-processing`
+- Prediction kinds: `antigen_processing`, `tap_transport`, `proteasome_cleavage`, `erap_trimming`
+- Default scanning lengths: 8-12 (8-15 supported)
+- Installation: built in (composes `MHCflurry_Processing`, `DeepTAP`, optional `Pepsickle` / `ERAMER`)
+- License: builtin
+
 ### DeepTAP
 
 - Python classes: `DeepTAP`
 - CLI names: `deeptap`
 - Prediction kinds: `tap_transport`
-- Default scanning lengths: (any)
+- Default scanning lengths: 1-17
 - Installation: `mhctools fetch deeptap` + torch Python
 - License: open
 
@@ -289,7 +309,7 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 - Python classes: `ERAMER`
 - CLI names: `eramer`
 - Prediction kinds: `erap_trimming`
-- Default scanning lengths: (9-16 supported)
+- Default scanning lengths: 8-15 (flanked) / 9-16 (precursors)
 - Installation: `mhctools fetch eramer` + `openpyxl`
 - License: open
 

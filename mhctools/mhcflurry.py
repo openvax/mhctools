@@ -14,8 +14,10 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from copy import copy
+from dataclasses import replace
 import hashlib
 import json
 import logging
@@ -31,15 +33,21 @@ from .allele_normalization import (
 )
 
 from ._validation import require_items, sequence_list
-from .base_predictor import BasePredictor, DEFAULT_CLASS_I_PEPTIDE_LENGTHS
-from .base_predictor import _check_flank_inputs
+from .base_predictor import (
+    BasePredictor,
+    DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
+    _check_flank_inputs,
+    _normalize_sequence_dict,
+    _peptide_contexts,
+)
 from .binding_prediction import BindingPrediction
 from .binding_prediction_collection import BindingPredictionCollection
 from .optional_backend import ModelIdentity, sha256_file
 from .peptide_input import CANONICAL_AMINO_ACIDS
-from .pred import Kind, Prediction
+from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 from .unsupported_allele import UnsupportedAllele
 from .unsupported_residue import UnsupportedResidueError
+from .wrapper_base import AlleleFreePredictor
 
 logger = logging.getLogger(__name__)
 
@@ -974,3 +982,220 @@ class MHCflurry_Affinity(BasePredictor):
         return binding_predictions(
             self.predictor, peptides, self._allele_model_names,
             self.include_affinity_percentile_ranks)
+
+
+class MHCflurry_Processing(AlleleFreePredictor):
+    """Allele-free wrapper for MHCflurry's standalone class I processing model.
+
+    Runs ``Class1PresentationPredictor.processing_predictor_with_flanks`` (or
+    ``processing_predictor_without_flanks`` when flanks are omitted or
+    ``use_flanks=False``) directly without running MHCflurry's allele-specific
+    affinity neural network. Emits one ``Kind.antigen_processing`` prediction
+    per peptide.
+
+    Parameters
+    ----------
+    predictor : mhcflurry.Class1PresentationPredictor or Class1ProcessingPredictor, optional
+        Pre-loaded MHCflurry presentation or processing predictor.
+    models_path : str, optional
+        Models directory used when *predictor* is ``None``.
+    use_flanks : bool
+        When ``True`` (default), pass ``n_flanks`` and ``c_flanks`` to
+        MHCflurry's flank-aware processing model whenever flanks are provided.
+    predictor_version : str, optional
+        Explicit model version label.
+    """
+
+    mhc_class = "I"
+    flank_length = 15
+
+    @classmethod
+    def fetch(cls, version=None):
+        """Fetch MHCflurry presentation models (containing processing weights)."""
+        from .artifacts import fetch
+        return fetch("mhcflurry", version=version)
+
+    def __init__(
+            self,
+            predictor=None,
+            models_path=None,
+            use_flanks=True,
+            predictor_version=None):
+        self.use_flanks = bool(use_flanks)
+        if predictor is not None and not hasattr(predictor, "processing_predictor_with_flanks"):
+            self._proc_with_flanks = predictor if self.use_flanks else None
+            self._proc_without_flanks = predictor
+            self.predictor = predictor
+            self.predictor_version = predictor_version or ""
+            self.model_identity = ModelIdentity(model_name="mhcflurry_processing")
+        else:
+            loaded, version, identity = _load_predictor(
+                "presentation", predictor, models_path, predictor_version)
+            self.predictor = loaded
+            self._proc_with_flanks = getattr(
+                loaded, "processing_predictor_with_flanks", None)
+            self._proc_without_flanks = getattr(
+                loaded, "processing_predictor_without_flanks", None)
+            self.predictor_version = version or ""
+            self.model_identity = identity
+
+    def __str__(self):
+        return "MHCflurry_Processing(use_flanks=%r)" % (self.use_flanks,)
+
+    def _default_pred_kind(self):
+        return Kind.antigen_processing
+
+    def protein_input_flank_lengths(self):
+        """Return upstream/downstream flank residues needed for protein scanning."""
+        return (self.flank_length, self.flank_length) if self.use_flanks else (0, 0)
+
+    def predict(self, peptides, n_flanks=None, c_flanks=None):
+        """Predict MHCflurry class I antigen-processing scores for peptides.
+
+        Parameters
+        ----------
+        peptides : str or iterable of str
+            Candidate trimmed epitope sequences (8-15mers).
+        n_flanks : str or iterable of str, optional
+            Upstream N-terminal flanking sequences, one per peptide.
+        c_flanks : str or iterable of str, optional
+            Downstream C-terminal flanking sequences, one per peptide.
+
+        Returns
+        -------
+        list of PeptideResult
+            One entry per peptide holding a single ``Kind.antigen_processing``
+            prediction with ``score`` in ``[0, 1]`` (higher = better processing).
+        """
+        raw_peptides, raw_n_flanks, raw_c_flanks = _check_flank_inputs(
+            peptides, n_flanks, c_flanks)
+        peptide_list = [p.strip().upper() for p in raw_peptides]
+        if not peptide_list:
+            return []
+
+        n_flank_list = (
+            [f.strip().upper() for f in raw_n_flanks]
+            if raw_n_flanks is not None else [""] * len(peptide_list)
+        )
+        c_flank_list = (
+            [f.strip().upper() for f in raw_c_flanks]
+            if raw_c_flanks is not None else [""] * len(peptide_list)
+        )
+
+        has_flank_context = (
+            self.use_flanks
+            and (raw_n_flanks is not None or raw_c_flanks is not None)
+            and self._proc_with_flanks is not None
+        )
+        if has_flank_context:
+            proc_model = self._proc_with_flanks
+            call_kwargs = {
+                "peptides": peptide_list,
+                "n_flanks": n_flank_list,
+                "c_flanks": c_flank_list,
+            }
+        else:
+            proc_model = self._proc_without_flanks or self._proc_with_flanks
+            if proc_model is None:
+                raise ValueError(
+                    "Loaded MHCflurry model bundle has no processing predictor")
+            call_kwargs = {"peptides": peptide_list}
+
+        try:
+            raw_scores = proc_model.predict(**call_kwargs)
+        except ValueError as error:
+            translated = translate_mhcflurry_residue_error(error, peptide_list)
+            if translated is not None:
+                raise translated from error
+            raise
+
+        scores = list(raw_scores)
+        if len(scores) != len(peptide_list):
+            raise ValueError(
+                "MHCflurry processing returned %d score(s) for %d peptide(s)"
+                % (len(scores), len(peptide_list)))
+
+        identity = self.model_identity.identity_fields()
+        results = []
+        for pep, n_flank, c_flank, raw_val in zip(
+                peptide_list, n_flank_list, c_flank_list, scores):
+            score = mhcflurry_measurement(
+                raw_val,
+                field="processing_score",
+                peptide=pep,
+                allele="",
+                upper=1.0,
+            )
+            results.append(PeptideResult(preds=(Prediction(
+                kind=Kind.antigen_processing,
+                score=score,
+                peptide=pep,
+                allele="",
+                n_flank=n_flank,
+                c_flank=c_flank,
+                predictor_name="mhcflurry_processing",
+                predictor_version=self.predictor_version,
+                **identity,
+            ),)))
+        return results
+
+    def predict_proteins(
+            self,
+            sequence_dict,
+            peptide_lengths=None,
+            flank_length=15):
+        """Predict antigen processing across peptides scanned from full proteins."""
+        sequence_dict = _normalize_sequence_dict(sequence_dict)
+        lengths = (
+            DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+            if peptide_lengths is None else peptide_lengths
+        )
+        record_flank = int(flank_length)
+        model_flank = max(record_flank, self.flank_length) if self.use_flanks else record_flank
+        contexts = _peptide_contexts(
+            sequence_dict,
+            lengths,
+            n_flank_length=model_flank,
+            c_flank_length=model_flank,
+        )
+        if not contexts:
+            return {name: [] for name in sequence_dict}
+
+        batch_results = self.predict(
+            [ctx.peptide for ctx in contexts],
+            n_flanks=[ctx.n_flank for ctx in contexts] if self.use_flanks else None,
+            c_flanks=[ctx.c_flank for ctx in contexts] if self.use_flanks else None,
+        )
+        by_source = defaultdict(list)
+        for name in sequence_dict:
+            by_source[name] = []
+        for ctx, result in zip(contexts, batch_results):
+            recorded_n = ctx.n_flank[-record_flank:] if record_flank else ""
+            recorded_c = ctx.c_flank[:record_flank] if record_flank else ""
+            updated_preds = tuple(
+                replace(
+                    pred,
+                    n_flank=recorded_n,
+                    c_flank=recorded_c,
+                    source_sequence_name=ctx.source_sequence_name,
+                    offset=ctx.offset,
+                )
+                for pred in result.preds
+            )
+            by_source[ctx.source_sequence_name].append(
+                PeptideResult(preds=updated_preds))
+        return dict(by_source)
+
+    def predict_proteins_dataframe(
+            self,
+            sequence_dict,
+            peptide_lengths=None,
+            flank_length=15,
+            sample_name=""):
+        """``predict_proteins()`` flattened to a DataFrame."""
+        results = self.predict_proteins(
+            sequence_dict,
+            peptide_lengths=peptide_lengths,
+            flank_length=flank_length,
+        )
+        return peptide_results_dataframe(results, sample_name)

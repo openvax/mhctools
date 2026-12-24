@@ -22,7 +22,11 @@ mhctools otherwise has no TAP predictor; DeepTAP fills that gap and emits
 
 Like the cleavage predictors, DeepTAP is allele-independent: it scores each
 peptide once, so ``predict()`` returns one prediction per peptide (with an empty
-``allele``).
+``allele``). When ``n_flanks`` are provided (or via :meth:`predict_proteins`),
+DeepTAP evaluates N-terminally extended precursor substrates
+``n_flank[-k:] + peptide`` across ``precursor_overhangs`` (default ``0..4`` aa,
+matching cytosolic pre-ERAP1 substrates up to DeepTAP's 17-aa limit) and
+aggregates across valid precursors per trimmed mature epitope.
 
 DeepTAP ships its pretrained weights in-repo (Apache-2.0) but pins an old stack
 (pytorch-lightning==1.9.2, torch). To keep that out of the mhctools environment,
@@ -35,30 +39,37 @@ modern Lightning.
 Upstream: https://github.com/zjupgx/DeepTAP
 Cite: Chen et al., Comput. Biol. Med. 2023 — "DeepTAP: An RNN-based method of
 TAP-binding peptide prediction in the selection of tumor neoantigens".
-
-DeepTAP's evaluation is self-reported and no independent TAP benchmark exists —
-a useful pathway signal, not a validated oracle.
 """
 
+from collections import defaultdict
+from dataclasses import replace
 from os.path import exists, join
 from tempfile import mkdtemp
 
 import pandas as pd
 
 from .artifacts import resolve_artifact_path
+from .base_predictor import (
+    DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
+    _check_flank_inputs,
+    _normalize_sequence_dict,
+    _peptide_contexts,
+)
 from .cleanup_context import CleanupFiles
-from .pred import Kind, PeptideResult, Prediction
-from .unsupported_residue import UnsupportedResidueError
+from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 from .process_helpers import python_import_error, resolve_sidecar_python, run_command
+from .unsupported_residue import UnsupportedResidueError
 from .wrapper_base import AlleleFreePredictor
 
 # DeepTAP one-hot encodes the 20 standard amino acids plus "X" (unknown /
 # padding) and pads every peptide to a fixed width of 17; longer peptides
 # overflow its input tensor, so 17 is a hard model limit.
 DEEPTAP_MAX_PEPTIDE_LENGTH = 17
+DEFAULT_DEEPTAP_PRECURSOR_OVERHANGS = (0, 1, 2, 3, 4)
 _VALID_AMINO_ACIDS = frozenset("ACDEFGHIKLMNPQRSTVWYX")
 
 _TASK_TYPES = ("cla", "reg")
+_AGGREGATIONS = ("max", "mean")
 
 
 # Third-party modules DeepTAP's own CLI imports. Everything else it needs is
@@ -83,6 +94,86 @@ def deeptap_runtime_error(deeptap_python=None, timeout=120):
         timeout=timeout)
 
 
+def normalize_precursor_overhangs(overhangs, *, min_overhang=0):
+    """Validate and deduplicate N-terminal precursor overhang lengths.
+
+    Parameters
+    ----------
+    overhangs : int or iterable of int
+        Non-negative N-terminal overhang lengths (residues upstream of P1).
+    min_overhang : int
+        Minimum permitted overhang value (0 for DeepTAP, 1 for ERAMER).
+
+    Returns
+    -------
+    tuple of int
+        Deduplicated overhang lengths preserving input order.
+    """
+    if isinstance(overhangs, bool):
+        raise ValueError("precursor_overhangs must be integers, not bool")
+    if isinstance(overhangs, int):
+        raw = [overhangs]
+    else:
+        raw = list(overhangs)
+    if not raw:
+        raise ValueError("precursor_overhangs must be non-empty")
+    cleaned = []
+    seen = set()
+    for item in raw:
+        if isinstance(item, bool) or not isinstance(item, int):
+            raise ValueError(
+                "precursor_overhangs entries must be int, got %r" % (item,))
+        if item < min_overhang:
+            raise ValueError(
+                "precursor_overhangs entries must be >= %d, got %d"
+                % (min_overhang, item))
+        if item not in seen:
+            seen.add(item)
+            cleaned.append(item)
+    return tuple(cleaned)
+
+
+def expand_tap_precursors(
+        peptide,
+        n_flank="",
+        overhangs=DEFAULT_DEEPTAP_PRECURSOR_OVERHANGS,
+        max_peptide_length=DEEPTAP_MAX_PEPTIDE_LENGTH):
+    """Build valid N-terminally extended TAP precursor substrates for one epitope.
+
+    Parameters
+    ----------
+    peptide : str
+        Trimmed mature epitope sequence.
+    n_flank : str
+        Upstream N-terminal flanking sequence (immediately preceding P1).
+    overhangs : iterable of int
+        N-terminal overhang lengths ``k`` to evaluate (``k = 0`` yields the
+        mature epitope itself).
+    max_peptide_length : int
+        Upper length bound supported by DeepTAP (at most 17).
+
+    Returns
+    -------
+    list of str
+        Deduplicated valid precursor sequences of length ``<= max_peptide_length``.
+    """
+    precursors = []
+    seen = set()
+    for k in overhangs:
+        if k == 0:
+            candidate = peptide
+        else:
+            if len(n_flank) < k:
+                continue
+            candidate = n_flank[-k:] + peptide
+        if len(candidate) > max_peptide_length:
+            continue
+        if candidate not in seen:
+            seen.add(candidate)
+            precursors.append(candidate)
+    return precursors
+
+
 class DeepTAP(AlleleFreePredictor):
     """Wrapper for the DeepTAP TAP-transport predictor.
 
@@ -102,6 +193,14 @@ class DeepTAP(AlleleFreePredictor):
     max_peptide_length : int
         Peptides longer than this are rejected. Capped at DeepTAP's hard limit
         of 17. Default 17.
+    precursor_overhangs : tuple of int
+        N-terminal overhang lengths ``k`` evaluated as ``n_flank[-k:] + peptide``
+        when ``n_flanks`` are supplied (or in :meth:`predict_proteins`).
+        Default ``(0, 1, 2, 3, 4)``.
+    aggregation : str
+        How to aggregate across valid precursors when ``n_flanks`` are supplied:
+        ``"max"`` (default; takes max ``score`` and min affinity ``value``) or
+        ``"mean"``.
     """
 
     @classmethod
@@ -115,7 +214,9 @@ class DeepTAP(AlleleFreePredictor):
             task_type="cla",
             deeptap_home=None,
             deeptap_python=None,
-            max_peptide_length=DEEPTAP_MAX_PEPTIDE_LENGTH):
+            max_peptide_length=DEEPTAP_MAX_PEPTIDE_LENGTH,
+            precursor_overhangs=DEFAULT_DEEPTAP_PRECURSOR_OVERHANGS,
+            aggregation="max"):
         if task_type not in _TASK_TYPES:
             raise ValueError(
                 "task_type must be one of %s, got %r"
@@ -125,17 +226,32 @@ class DeepTAP(AlleleFreePredictor):
                 "DeepTAP pads peptides to %d residues; max_peptide_length "
                 "cannot exceed that (got %d)"
                 % (DEEPTAP_MAX_PEPTIDE_LENGTH, max_peptide_length))
+        if aggregation not in _AGGREGATIONS:
+            raise ValueError(
+                "aggregation must be one of %s, got %r"
+                % (_AGGREGATIONS, aggregation))
         self.task_type = task_type
         self.deeptap_home = str(resolve_artifact_path("deeptap", deeptap_home))
         self.deeptap_python = resolve_sidecar_python(deeptap_python, "DEEPTAP_PYTHON")
         self.max_peptide_length = max_peptide_length
+        self.precursor_overhangs = normalize_precursor_overhangs(
+            precursor_overhangs, min_overhang=0)
+        self.aggregation = aggregation
 
     def __str__(self):
-        return "DeepTAP(task_type=%r, deeptap_home=%r)" % (
-            self.task_type, self.deeptap_home)
+        return (
+            "DeepTAP(task_type=%r, precursor_overhangs=%r, aggregation=%r, "
+            "deeptap_home=%r)"
+            % (self.task_type, self.precursor_overhangs, self.aggregation,
+               self.deeptap_home)
+        )
 
     def _default_pred_kind(self):
         return Kind.tap_transport
+
+    def protein_input_flank_lengths(self):
+        """Return upstream/downstream flank residues needed for protein scanning."""
+        return (max(self.precursor_overhangs), 0)
 
     def _check_peptides(self, peptides):
         for index, peptide in enumerate(peptides):
@@ -158,22 +274,10 @@ class DeepTAP(AlleleFreePredictor):
                     predictor_name=self.__class__.__name__,
                 )
 
-    def predict(self, peptides):
-        """Predict TAP transport for a list of peptides.
-
-        Returns
-        -------
-        list of PeptideResult
-            One entry per input peptide, each holding a single
-            ``Kind.tap_transport`` prediction with an empty ``allele``. In
-            ``"reg"`` mode the prediction's ``value`` is the predicted affinity
-            in nM.
-        """
-        peptide_list = self._normalize_peptides(peptides)
-        self._check_peptides(peptide_list)
-        if not peptide_list:
-            return []
-
+    def _run_deeptap_batch(self, unique_peptides):
+        """Execute upstream ``deeptap.py`` once on a deduplicated sequence list."""
+        if not unique_peptides:
+            return {}
         temp_dir = mkdtemp(prefix="mhctools", suffix="deeptap")
         # DeepTAP derives the output basename from the input filename up to the
         # first ".", so keep the stem dot-free.
@@ -183,7 +287,7 @@ class DeepTAP(AlleleFreePredictor):
         rank_file_path = join(
             temp_dir,
             "deeptap_input_DeepTAP_%s_predresult_rank.csv" % self.task_type)
-        pd.DataFrame({"peptide": peptide_list}).to_csv(
+        pd.DataFrame({"peptide": unique_peptides}).to_csv(
             input_file_path, index=False)
 
         args = [
@@ -205,18 +309,210 @@ class DeepTAP(AlleleFreePredictor):
                 output_file_path, self.task_type)
 
         missing = [
-            peptide for peptide in dict.fromkeys(peptide_list)
+            peptide for peptide in unique_peptides
             if peptide not in preds_by_peptide
         ]
         if missing:
             raise ValueError(
                 "DeepTAP output missing %d requested peptide(s): %s"
                 % (len(missing), ", ".join(repr(p) for p in missing[:5])))
+        return preds_by_peptide
 
-        return [
-            PeptideResult(preds=tuple(preds_by_peptide[peptide]))
-            for peptide in peptide_list
-        ]
+    def predict(self, peptides, n_flanks=None, c_flanks=None):
+        """Predict TAP transport for a list of peptides.
+
+        Parameters
+        ----------
+        peptides : str or iterable of str
+            Candidate epitope sequences.
+        n_flanks : str or iterable of str, optional
+            Upstream N-terminal flanking sequences, one per peptide. When
+            supplied, DeepTAP evaluates N-extended precursors
+            ``n_flank[-k:] + peptide`` across ``self.precursor_overhangs`` and
+            aggregates scores back onto the trimmed mature peptide.
+        c_flanks : str or iterable of str, optional
+            Downstream C-terminal flanking sequences, accepted for interface
+            parity with flank-aware predictors and recorded on each
+            :class:`Prediction`.
+
+        Returns
+        -------
+        list of PeptideResult
+            One entry per input peptide, each holding a single
+            ``Kind.tap_transport`` prediction on the mature peptide (or empty
+            when no requested precursor overhang fits within
+            ``max_peptide_length``).
+        """
+        raw_peptides, raw_n_flanks, raw_c_flanks = _check_flank_inputs(
+            peptides, n_flanks, c_flanks)
+        peptide_list = [p.strip().upper() for p in raw_peptides]
+        self._check_peptides(peptide_list)
+        if not peptide_list:
+            return []
+
+        if raw_n_flanks is None and raw_c_flanks is None:
+            unique_peps = list(dict.fromkeys(peptide_list))
+            preds_by_peptide = self._run_deeptap_batch(unique_peps)
+            return [
+                PeptideResult(preds=tuple(preds_by_peptide[peptide]))
+                for peptide in peptide_list
+            ]
+
+        n_flank_list = (
+            [f.strip().upper() for f in raw_n_flanks]
+            if raw_n_flanks is not None else [""] * len(peptide_list)
+        )
+        c_flank_list = (
+            [f.strip().upper() for f in raw_c_flanks]
+            if raw_c_flanks is not None else [""] * len(peptide_list)
+        )
+
+        # Validate N-flank residues that enter precursors and collect unique batch.
+        max_k = max(self.precursor_overhangs)
+        per_item_precursors = []
+        unique_precursors = []
+        seen_precursors = set()
+        for index, (peptide, n_flank) in enumerate(zip(peptide_list, n_flank_list)):
+            if max_k > 0 and n_flank:
+                used_flank = n_flank[-max_k:]
+                invalid = set(used_flank) - _VALID_AMINO_ACIDS
+                if invalid:
+                    raise UnsupportedResidueError(
+                        "N-flank %r for peptide %r contains characters DeepTAP "
+                        "cannot encode: %s"
+                        % (n_flank, peptide, "".join(sorted(invalid))),
+                        peptides=(peptide,),
+                        residues=invalid,
+                        input_indices=(index,),
+                        field="n_flank",
+                        predictor_name=self.__class__.__name__,
+                    )
+            precs = (
+                expand_tap_precursors(
+                    peptide,
+                    n_flank,
+                    self.precursor_overhangs,
+                    self.max_peptide_length,
+                )
+                if raw_n_flanks is not None
+                else [peptide]
+            )
+            per_item_precursors.append(precs)
+            for prec in precs:
+                if prec not in seen_precursors:
+                    seen_precursors.add(prec)
+                    unique_precursors.append(prec)
+
+        preds_by_prec = self._run_deeptap_batch(unique_precursors)
+        predictor_name = "deeptap_%s" % self.task_type
+        results = []
+        for peptide, n_flank, c_flank, precs in zip(
+                peptide_list, n_flank_list, c_flank_list, per_item_precursors):
+            if not precs:
+                results.append(PeptideResult(preds=()))
+                continue
+            prec_preds = [preds_by_prec[p][0] for p in precs]
+            scores = [float(pr.score) for pr in prec_preds if pr.score is not None]
+            agg_score = (
+                max(scores) if self.aggregation == "max"
+                else sum(scores) / len(scores)
+            )
+            agg_value = None
+            if self.task_type == "reg":
+                vals = [float(pr.value) for pr in prec_preds if pr.value is not None]
+                if vals:
+                    agg_value = (
+                        min(vals) if self.aggregation == "max"
+                        else sum(vals) / len(vals)
+                    )
+            results.append(PeptideResult(preds=(Prediction(
+                kind=Kind.tap_transport,
+                score=float(agg_score),
+                value=agg_value,
+                peptide=peptide,
+                n_flank=n_flank,
+                c_flank=c_flank,
+                predictor_name=predictor_name,
+            ),)))
+        return results
+
+    def predict_proteins(
+            self,
+            sequence_dict,
+            peptide_lengths=None,
+            flank_length=None):
+        """Predict TAP transport across peptides scanned from full protein sequences.
+
+        Parameters
+        ----------
+        sequence_dict : dict or str
+            Mapping of sequence names to protein amino-acid sequences (or one
+            raw sequence string).
+        peptide_lengths : iterable of int, optional
+            Mature epitope lengths to scan. Default ``(8, 9, 10, 11, 12)``.
+        flank_length : int, optional
+            Residues of flanking context to record on each returned
+            :class:`Prediction`. Defaults to ``max(self.precursor_overhangs)``.
+
+        Returns
+        -------
+        dict mapping str -> list of PeptideResult
+        """
+        sequence_dict = _normalize_sequence_dict(sequence_dict)
+        lengths = (
+            DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+            if peptide_lengths is None else peptide_lengths
+        )
+        max_k = max(self.precursor_overhangs)
+        record_flank = max_k if flank_length is None else int(flank_length)
+        n_flank_len = max(record_flank, max_k)
+        contexts = _peptide_contexts(
+            sequence_dict,
+            lengths,
+            n_flank_length=n_flank_len,
+            c_flank_length=record_flank,
+        )
+        if not contexts:
+            return {name: [] for name in sequence_dict}
+
+        batch_results = self.predict(
+            [ctx.peptide for ctx in contexts],
+            n_flanks=[ctx.n_flank for ctx in contexts],
+            c_flanks=[ctx.c_flank for ctx in contexts],
+        )
+        by_source = defaultdict(list)
+        for name in sequence_dict:
+            by_source[name] = []
+        for ctx, result in zip(contexts, batch_results):
+            recorded_n = ctx.n_flank[-record_flank:] if record_flank else ""
+            recorded_c = ctx.c_flank[:record_flank] if record_flank else ""
+            updated_preds = tuple(
+                replace(
+                    pred,
+                    n_flank=recorded_n,
+                    c_flank=recorded_c,
+                    source_sequence_name=ctx.source_sequence_name,
+                    offset=ctx.offset,
+                )
+                for pred in result.preds
+            )
+            by_source[ctx.source_sequence_name].append(
+                PeptideResult(preds=updated_preds))
+        return dict(by_source)
+
+    def predict_proteins_dataframe(
+            self,
+            sequence_dict,
+            peptide_lengths=None,
+            flank_length=None,
+            sample_name=""):
+        """``predict_proteins()`` flattened to a DataFrame."""
+        results = self.predict_proteins(
+            sequence_dict,
+            peptide_lengths=peptide_lengths,
+            flank_length=flank_length,
+        )
+        return peptide_results_dataframe(results, sample_name)
 
 
 def parse_deeptap_results(filename, task_type="cla"):

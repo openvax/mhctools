@@ -217,3 +217,137 @@ def test_deeptap_end_to_end_reg_sets_value():
     assert pred.kind == Kind.tap_transport
     assert pred.value is not None and pred.value > 0  # affinity in nM
     assert pred.predictor_name == "deeptap_reg"
+
+
+# --- flank & N-precursor support (binary-free) ------------------------------
+
+def test_expand_tap_precursors_overhangs_and_length_cap():
+    from mhctools import expand_tap_precursors
+
+    precs = expand_tap_precursors("SIINFEKL", "SGLEQLK", overhangs=(0, 1, 2, 3, 4))
+    assert precs == [
+        "SIINFEKL",
+        "KSIINFEKL",
+        "LKSIINFEKL",
+        "QLKSIINFEKL",
+        "EQLKSIINFEKL",
+    ]
+    # 15mer capped at 17 aa: only k=0, 1, 2 fit.
+    long_precs = expand_tap_precursors("A" * 15, "BCDEF", overhangs=(0, 1, 2, 3, 4))
+    assert long_precs == ["A" * 15, "F" + "A" * 15, "EF" + "A" * 15]
+    # Short flank omits unavailable overhangs.
+    short_precs = expand_tap_precursors("SIINFEKL", "K", overhangs=(0, 1, 2, 3))
+    assert short_precs == ["SIINFEKL", "KSIINFEKL"]
+
+
+def test_deeptap_flank_validation_and_init(tmp_path):
+    home = _stub_home(tmp_path)
+    with pytest.raises(ValueError, match="aggregation"):
+        DeepTAP(deeptap_home=home, aggregation="median")
+    with pytest.raises(ValueError, match="precursor_overhangs"):
+        DeepTAP(deeptap_home=home, precursor_overhangs=())
+    with pytest.raises(ValueError, match=">= 0"):
+        DeepTAP(deeptap_home=home, precursor_overhangs=(-1, 0))
+
+    pred = DeepTAP(deeptap_home=home, precursor_overhangs=(0, 2, 4))
+    assert pred.protein_input_flank_lengths() == (4, 0)
+    with pytest.raises(ValueError, match="n_flanks"):
+        pred.predict(["SIINFEKL", "AEASAAAAY"], n_flanks=["AAA"])
+    with pytest.raises(Exception, match="cannot encode"):
+        pred.predict(["SIINFEKL"], n_flanks=["AA1A"])
+
+
+def test_deeptap_predict_with_flanks_aggregates_single_batch(tmp_path, monkeypatch):
+    home = _stub_home(tmp_path)
+    calls = []
+    scores = {
+        "EVLQRGETL": 0.28,
+        "KEVLQRGETL": 0.45,
+        "LKEVLQRGETL": 0.62,
+        "QLKEVLQRGETL": 0.94,
+        "EQLKEVLQRGETL": 0.88,
+    }
+
+    def fake_run(args, **kwargs):
+        calls.append(args)
+        in_path = args[args.index("-f") + 1]
+        out_dir = args[args.index("-o") + 1]
+        import pandas as pd
+        peps = list(pd.read_csv(in_path)["peptide"])
+        out_path = os.path.join(out_dir, "deeptap_input_DeepTAP_cla_predresult.csv")
+        with open(out_path, "w") as handle:
+            handle.write("peptide,pred_score,pred_label\n")
+            for p in peps:
+                handle.write(f"{p},{scores[p]},1\n")
+
+    monkeypatch.setattr("mhctools.deeptap.run_command", fake_run)
+
+    pred_max = DeepTAP(
+        deeptap_home=home, precursor_overhangs=(0, 1, 2, 3, 4), aggregation="max")
+    (res_max,) = pred_max.predict(
+        ["EVLQRGETL"], n_flanks=["GGEQLK"], c_flanks=["ASDF"])
+    assert len(calls) == 1
+    assert res_max.peptide == "EVLQRGETL"
+    p = res_max.tap_transport
+    assert p is not None
+    assert p.score == pytest.approx(0.94)
+    assert p.n_flank == "GGEQLK"
+    assert p.c_flank == "ASDF"
+
+    pred_mean = DeepTAP(
+        deeptap_home=home, precursor_overhangs=(3, 4), aggregation="mean")
+    (res_mean,) = pred_mean.predict(["EVLQRGETL"], n_flanks=["GGEQLK"])
+    assert res_mean.tap_transport.score == pytest.approx((0.94 + 0.88) / 2.0)
+
+    # When only overhangs (3, 4) are requested and N-flank is too short, emit empty result.
+    (res_empty,) = pred_mean.predict(["EVLQRGETL"], n_flanks=["K"])
+    assert res_empty.preds == ()
+
+
+def test_deeptap_predict_proteins_and_reg_min_affinity(tmp_path, monkeypatch):
+    home = _stub_home(tmp_path)
+
+    def fake_run(args, **kwargs):
+        in_path = args[args.index("-f") + 1]
+        out_dir = args[args.index("-o") + 1]
+        import pandas as pd
+        peps = list(pd.read_csv(in_path)["peptide"])
+        out_path = os.path.join(out_dir, "deeptap_input_DeepTAP_reg_predresult.csv")
+        with open(out_path, "w") as handle:
+            handle.write("peptide,pred_score,pred_affinity,pred_label\n")
+            for p in peps:
+                sc = min(0.99, 0.05 * len(p))
+                aff = max(10.0, 10000.0 / len(p))
+                handle.write(f"{p},{sc:.4f},{aff:.2f},1\n")
+
+    monkeypatch.setattr("mhctools.deeptap.run_command", fake_run)
+    pred = DeepTAP(
+        task_type="reg", deeptap_home=home,
+        precursor_overhangs=(0, 3), aggregation="max")
+    by_prot = pred.predict_proteins(
+        {"P1": "AAASIINFEKLGGG"}, peptide_lengths=[8], flank_length=3)
+    results = by_prot["P1"]
+    hit = next(r for r in results if r.peptide == "SIINFEKL")
+    p = hit.tap_transport
+    assert p is not None
+    assert p.source_sequence_name == "P1"
+    assert p.offset == 3
+    assert p.n_flank == "AAA"
+    assert p.c_flank == "GGG"
+    # 11mer precursor AAASIINFEKL has higher score (0.55) and lower affinity (909.09) than 8mer
+    assert p.score == pytest.approx(0.55)
+    assert p.value == pytest.approx(10000.0 / 11.0, abs=0.1)
+
+
+@pytest.mark.requires_external_tool
+@requires_deeptap
+def test_deeptap_end_to_end_flanked_precursors():
+    predictor = DeepTAP(
+        task_type="cla", deeptap_home=DEEPTAP_HOME,
+        precursor_overhangs=(0, 1, 2, 3, 4), aggregation="max")
+    (res_mature,) = predictor.predict(["SIINFEKL"])
+    (res_flanked,) = predictor.predict(
+        ["SIINFEKL"], n_flanks=["SGLEQLK"], c_flanks=["TEWTSSN"])
+    assert res_flanked.peptide == "SIINFEKL"
+    assert res_flanked.tap_transport.n_flank == "SGLEQLK"
+    assert res_flanked.tap_transport.score >= res_mature.tap_transport.score

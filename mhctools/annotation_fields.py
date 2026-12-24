@@ -107,6 +107,8 @@ PREDICTOR_DEFAULT_FIELDS = {
     # pMHC stability
     "netmhcstabpan": ("stability",),
     # Antigen processing
+    "mhcflurry-processing": ("processing",),
+    "class1-processing": ("processing", "tap_transport"),
     "pepsickle": ("proteasome_cleavage",),
     "netchop": ("proteasome_cleavage",),
     "netcleave": ("proteasome_cleavage",),
