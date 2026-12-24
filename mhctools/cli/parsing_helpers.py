@@ -23,15 +23,16 @@ def parse_int_list(string):
         parse_int_list("8 9 10,11-13") == [8,9,10,11,12,13]
     """
     integers = []
-    for comma_part in string.split(","):
-        for substring in comma_part.split(" "):
-            if len(substring) == 0:
-                continue
-            if "-" in substring:
-                left, right = substring.split("-")
-                left_val = int(left.strip())
-                right_val = int(right.strip())
-                integers.extend(range(left_val, right_val + 1))
-            else:
-                integers.append(int(substring.strip()))
+    for part in string.split(","):
+        if not part.strip():
+            raise ValueError("Expected a nonempty list of peptide lengths")
+        for token in part.split():
+            left, dash, right = token.partition("-")
+            start = int(left)
+            stop = int(right) if dash else start
+            if start <= 0 or stop < start:
+                raise ValueError(f"Expected a positive length or ascending range, got {token!r}")
+            integers.extend(range(start, stop + 1))
+    if len(set(integers)) != len(integers):
+        raise ValueError("Repeated peptide lengths or overlapping ranges")
     return integers

@@ -1,6 +1,29 @@
 # Technical report
 
-**MHCTools 4.38.5 · 2026-12-23**
+**MHCTools 4.38.8 · 2026-12-23**
+
+## Prediction integrity and native protein scans
+
+Versions 4.38.6 through 4.38.8 preserve FASTA and CSV record identity,
+validate predictor measurements and reuse the native protein scan in
+the CLI. Regression tests reorder the allele columns of a captured PRIME
+table and introduce invalid NetMHCpan measurements. The CLI checks result
+counts and peptide identity before mapping scores to window positions.
+A mixed panel uses a single set of source IDs, including when the same
+sequence occurs more than once.
+
+We compared the default Pepsickle model on a 100-residue test sequence
+generated with `random.Random(12).choices("ACDEFGHIKLMNPQRSTVWY", k=100)`.
+Scanning length 9 via the CLI prediction function produced 92 windows in
+both versions. The 4.38.6 path sent 92 overlapping sequences totalling
+3,348 residues to the backend. The 4.38.8 path sent the single source
+sequence. All scores and coordinates matched each other and the native
+Python API.
+
+After one warm-up per version, the median of three local calls fell from
+101.6 ms to 2.9 ms with one OpenMP thread. This comparison excludes
+process startup and file I/O. It measures one model on a short synthetic
+sequence. Whole-pipeline speed depends on model choice and workload.
 
 ## Batch identity and table performance
 

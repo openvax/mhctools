@@ -499,11 +499,19 @@ class NetCleave:
 
 class NetCleave_I(NetCleave):
     """NetCleave for the MHC-I (proteasomal) pathway."""
-    def __init__(self, mhc_allele="HLA", **kwargs):
-        NetCleave.__init__(self, mhc_class="I", mhc_allele=mhc_allele, **kwargs)
+    def __init__(self, mhc_allele="HLA", *, netcleave_path=None, model_path=None,
+                 python_executable=None, subprocess_timeout=NETCLEAVE_TIMEOUT_SECONDS):
+        super().__init__(
+            mhc_class="I", mhc_allele=mhc_allele, netcleave_path=netcleave_path,
+            model_path=model_path, python_executable=python_executable,
+            subprocess_timeout=subprocess_timeout)
 
 
 class NetCleave_II(NetCleave):
     """NetCleave for the MHC-II (endolysosomal) pathway."""
-    def __init__(self, mhc_allele="HLA", **kwargs):
-        NetCleave.__init__(self, mhc_class="II", mhc_allele=mhc_allele, **kwargs)
+    def __init__(self, mhc_allele="HLA", *, netcleave_path=None, model_path=None,
+                 python_executable=None, subprocess_timeout=NETCLEAVE_TIMEOUT_SECONDS):
+        super().__init__(
+            mhc_class="II", mhc_allele=mhc_allele, netcleave_path=netcleave_path,
+            model_path=model_path, python_executable=python_executable,
+            subprocess_timeout=subprocess_timeout)
