@@ -242,13 +242,21 @@ from mhctools import DeepTAP
 
 DeepTAP.fetch()
 predictor = DeepTAP(task_type="cla")       # resolves DEEPTAP_HOME / ~/DeepTAP
+# Mature epitope scoring (n_flanks omitted)
 results = predictor.predict(["SIINFEKL", "AEASAAAAY"])
 results[1].tap_transport.score             # 0-1, higher = stronger TAP binding
+
+# Precursor-aware scoring using N-terminal flanks (k = 0..4 aa overhangs, max)
+flanked = predictor.predict(
+    ["EVLQRGETL"], n_flanks=["KLMNPQR"], c_flanks=["ASDFG"])
+flanked[0].tap_transport.score
 ```
 
-DeepTAP's evaluation is self-reported, and no independent TAP benchmark exists
-for any tool. Treat the score as a pathway signal for prioritizing, not a
-validated one.
+When `n_flanks` are supplied (or via `predict_proteins()`), `DeepTAP` evaluates
+N-terminally extended cytosolic precursor substrates `n_flank[-k:] + peptide`
+across `precursor_overhangs` (default `(0, 1, 2, 3, 4)`, capped at 17 aa) and
+aggregates back onto the trimmed mature epitope (`aggregation="max"` or
+`"mean"`).
 
 ## ERAMER
 
@@ -271,9 +279,59 @@ from mhctools import ERAMER
 
 ERAMER.fetch()
 predictor = ERAMER(epitope_length=8)       # resolves ERAMER_HOME / ~/ERAMER
-results = predictor.predict(["GGGGGVVVVVVAAAEE"])   # a 9-16mer precursor
+results = predictor.predict(["GGGGGVVVVVVAAAEE"])   # direct 9-16mer precursor
 results[0].erap_trimming.score
+
+# Flanked mature epitopes: builds n_flank[-k:] + peptide (default k=3,4)
+# and trims toward len(peptide) automatically
+flanked = predictor.predict(["SIINFEKL"], n_flanks=["GLEQLK"])
+flanked[0].erap_trimming.score
 ```
 
-ERAMER's evaluation is self-reported and ERAP1 trimming is inherently noisy.
-Treat the score as a pathway prior, not a validated one.
+Note that raw ERAMER scores carry HLA-allele-specific motif offsets because the
+PWM scores internal epitope anchor positions; downstream allele-aware rankers
+should normalize ERAMER scores within each HLA allele.
+
+## MHCflurry Processing
+
+`MHCflurry_Processing` exposes MHCflurry's standalone allele-free class I
+antigen-processing neural network (`processing_predictor_with_flanks` /
+`processing_predictor_without_flanks`) directly, emitting
+`Kind.antigen_processing` without running the allele-specific affinity network.
+
+```python
+from mhctools import MHCflurry_Processing
+
+proc = MHCflurry_Processing(use_flanks=True)
+results = proc.predict(["SIINFEKL"], n_flanks=["SGLEQLK"], c_flanks=["TEWTSSN"])
+results[0].processing.score
+```
+
+## Class1ProcessingPredictor
+
+`Class1ProcessingPredictor` combines flank-aware MHC-I processing models into a
+calibrated, batch-invariant composite score on trimmed mature epitopes while
+also returning every active component prediction in the same `PeptideResult`:
+
+- `mode="default"`: `0.6 * z_ref(mhcflurry_processing) + 0.4 * z_ref(deeptap_precursor)`
+  using fixed Ensembl GRCh38 human-proteome reference calibration statistics.
+- `mode="mechanistic"`: `0.5 * z_ref(pepsickle_human_cterm) + 0.5 * z_ref(deeptap_precursor)`
+  (zero-MHCflurry composite for pairing orthogonally with NetMHCpan, MixMHCpred,
+  or BigMHC).
+
+```python
+from mhctools import Class1ProcessingPredictor
+
+predictor = Class1ProcessingPredictor(mode="default", include_pepsickle=True)
+results = predictor.predict(
+    ["SIINFEKL"], n_flanks=["SGLEQLK"], c_flanks=["TEWTSSN"])
+composite = results[0].filter(predictor_name="class1_processing")[0]
+composite.score, composite.percentile_rank
+# Individual component predictions are included on the same PeptideResult:
+results[0].tap_transport.score
+results[0].cleavage.score
+```
+
+When placed inside a `Panel` after `MHCflurry`, `DeepTAP`, `Pepsickle`, or
+`ERAMER`, `Class1ProcessingPredictor` automatically reuses cached upstream
+predictions via `CachedPredictor` without running any backend twice.

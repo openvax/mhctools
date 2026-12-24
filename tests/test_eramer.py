@@ -136,3 +136,68 @@ def test_eramer_epitope_length_changes_cascade():
     (r9,) = e9.predict(["GGGGGVVVVVVAAAEE"])
     assert r8.preds[0].score == pytest.approx(0.085322875, abs=1e-6)
     assert r9.preds[0].score == pytest.approx(0.078594142857, abs=1e-6)
+
+
+# --- flank & N-precursor support (binary-free) ------------------------------
+
+def test_expand_eramer_precursors():
+    from mhctools import expand_eramer_precursors
+
+    assert expand_eramer_precursors("SIINFEKL", "SGLEQLK", (3, 4)) == [
+        "QLKSIINFEKL",
+        "EQLKSIINFEKL",
+    ]
+    # 13mer + 4 = 17 > 16, so only k=3 fits.
+    assert expand_eramer_precursors("A" * 13, "BCDE", (3, 4)) == ["CDE" + "A" * 13]
+    # 16mer has no valid trimming precursor <= 16.
+    assert expand_eramer_precursors("A" * 16, "BCDE", (3, 4)) == []
+    # Short flank yields no precursor.
+    assert expand_eramer_precursors("SIINFEKL", "KL", (3, 4)) == []
+
+
+def test_eramer_flanked_predict_and_proteins(tmp_path):
+    pwm = tmp_path / "PWM.xlsx"
+    pwm.write_bytes(b"stub")
+    pred = ERAMER(pwm_path=str(pwm), precursor_overhangs=(3, 4), aggregation="mean")
+    assert pred.protein_input_flank_lengths() == (4, 0)
+
+    # Inject a deterministic synthetic PWM for precursor lengths 9..16
+    synth_weights = {}
+    for L in range(9, 17):
+        synth_weights[L] = {
+            aa: [0.1 * (L - 8) for _ in range(L)]
+            for aa in "ACDEFGHIKLMNPQRSTVWY"
+        }
+    pred._weights_by_length = synth_weights
+
+    # 8mer SIINFEKL with k=3 (11mer) and k=4 (12mer):
+    # k=3 intermediates: len 11 (0.3), 10 (0.2), 9 (0.1) -> mean 0.2
+    # k=4 intermediates: len 12 (0.4), 11 (0.3), 10 (0.2), 9 (0.1) -> mean 0.25
+    # mean(0.2, 0.25) = 0.225
+    results = pred.predict(
+        ["SIINFEKL", "SIINFEKL"], n_flanks=["EQLK", "K"], c_flanks=["TEW", "TEW"])
+    assert results[0].peptide == "SIINFEKL"
+    assert results[0].erap_trimming.score == pytest.approx(0.225)
+    assert results[0].erap_trimming.n_flank == "EQLK"
+    assert results[0].erap_trimming.c_flank == "TEW"
+    # Second peptide lacks >= 3 aa N-flank -> empty PeptideResult (never fabricated 0.0).
+    assert results[1].preds == ()
+
+    # predict_proteins records offsets and flanks cleanly.
+    by_prot = pred.predict_proteins(
+        {"OVA": "EQLKSIINFEKLTEW"}, peptide_lengths=[8], flank_length=4)
+    hit = next(r for r in by_prot["OVA"] if r.peptide == "SIINFEKL")
+    assert hit.erap_trimming.offset == 4
+    assert hit.erap_trimming.n_flank == "EQLK"
+    assert hit.erap_trimming.score == pytest.approx(0.225)
+
+
+@pytest.mark.requires_external_tool
+@requires_eramer
+def test_eramer_end_to_end_flanked():
+    pred = ERAMER(eramer_home=ERAMER_HOME, precursor_overhangs=(3, 4), aggregation="mean")
+    (res,) = pred.predict(["SIINFEKL"], n_flanks=["SGLEQLK"], c_flanks=["TEW"])
+    assert res.peptide == "SIINFEKL"
+    assert res.erap_trimming is not None
+    assert res.erap_trimming.n_flank == "SGLEQLK"
+    assert -2.0 < res.erap_trimming.score < 2.0

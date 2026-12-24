@@ -839,7 +839,7 @@ class PeptideResult:
 
     # --- filtering ---
 
-    def filter(self, kind=None, allele=None):
+    def filter(self, kind=None, allele=None, predictor_name=None):
         """Filter preds. None means don't filter on that field."""
         legacy_kind = (
             kind if kind in _LEGACY_HALF_LIFE_CONTEXT else None)
@@ -849,7 +849,8 @@ class PeptideResult:
                 if (kind is None or p.kind == kind)
                 and (legacy_kind is None
                      or _matches_legacy_half_life_context(p, legacy_kind))
-                and (allele is None or p.allele == allele)]
+                and (allele is None or p.allele == allele)
+                and (predictor_name is None or p.predictor_name == predictor_name)]
 
     # --- merging ---
 

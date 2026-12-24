@@ -21,6 +21,15 @@ mhctools. ERAMER (Al-okaily 2024) models ERAP1 specificity as a per-length
 position-weight matrix and scores a precursor by averaging the PWM specificity
 over each residue trimmed off as it is cut down to a target epitope length.
 
+When ``n_flanks`` are supplied to :meth:`ERAMER.predict` (or via
+:meth:`ERAMER.predict_proteins`), input ``peptides`` are treated as trimmed
+mature epitopes and evaluated across N-extended precursors
+``n_flank[-k:] + peptide`` for ``precursor_overhangs`` (default ``(3, 4)`` aa),
+setting ``epitope_length = len(peptide)`` automatically per peptide. Note that
+raw ERAMER scores contain HLA-allele-specific motif offsets because the PWM
+scores internal epitope anchor positions; downstream allele-aware rankers
+(such as ``topiary``) should normalize ERAMER scores within each HLA allele.
+
 Licensing: ERAMER is GPLv3 and its PWM ships in a GPL-licensed ``PWM.xlsx``;
 mhctools is Apache-2.0 and vendors neither. This is a clean-room Python-3
 reimplementation of the trimming-cascade average (the upstream tool is Python
@@ -31,16 +40,21 @@ with ``ERAMER_HOME`` (or pass ``eramer_home=`` / ``pwm_path=``).
 Upstream: https://github.com/aalokaily/ERAMER
 Cite: Al-okaily et al., Comput. Biol. Med. 2024 — "ERAMER: A novel in silico
 tool for prediction of ERAP1 enzyme trimming".
-
-ERAMER's evaluation is self-reported and ERAP1 trimming is intrinsically noisy —
-treat the score (roughly -1..1, higher = more likely trimmed) as a pathway
-prior, not a validated oracle.
 """
 
+from collections import defaultdict
+from dataclasses import replace
 import importlib
 
 from .artifacts import resolve_artifact_path
-from .pred import Kind, PeptideResult, Prediction
+from .base_predictor import (
+    DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
+    _check_flank_inputs,
+    _normalize_sequence_dict,
+    _peptide_contexts,
+)
+from .deeptap import normalize_precursor_overhangs
+from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 from .unsupported_residue import UnsupportedResidueError
 from .wrapper_base import AlleleFreePredictor
 
@@ -48,9 +62,11 @@ from .wrapper_base import AlleleFreePredictor
 # per precursor length in [9, 16].
 ERAMER_MIN_PRECURSOR_LENGTH = 9
 ERAMER_MAX_PRECURSOR_LENGTH = 16
+DEFAULT_ERAMER_PRECURSOR_OVERHANGS = (3, 4)
 _PWM_LENGTHS = tuple(range(
     ERAMER_MIN_PRECURSOR_LENGTH, ERAMER_MAX_PRECURSOR_LENGTH + 1))
 _VALID_AMINO_ACIDS = frozenset("ACDEFGHIKLMNPQRSTVWY")
+_AGGREGATIONS = ("mean", "max")
 
 
 def load_pwm(pwm_path):
@@ -123,25 +139,72 @@ def eramer_score(precursor, epitope_length, weights_by_length):
     return sum(scores) / len(scores)
 
 
+def expand_eramer_precursors(
+        peptide,
+        n_flank="",
+        overhangs=DEFAULT_ERAMER_PRECURSOR_OVERHANGS):
+    """Build valid 9-16mer N-extended ERAP1 precursors for one trimmed epitope.
+
+    Parameters
+    ----------
+    peptide : str
+        Trimmed mature epitope sequence (length 8-15).
+    n_flank : str
+        Upstream N-terminal flanking sequence.
+    overhangs : iterable of int
+        Positive N-terminal overhang lengths ``k >= 1`` to evaluate.
+
+    Returns
+    -------
+    list of str
+        Deduplicated valid precursor sequences of length 9-16.
+    """
+    epitope_len = len(peptide)
+    if not (8 <= epitope_len <= ERAMER_MAX_PRECURSOR_LENGTH - 1):
+        return []
+    precursors = []
+    seen = set()
+    for k in overhangs:
+        if len(n_flank) < k:
+            continue
+        candidate = n_flank[-k:] + peptide
+        if not (ERAMER_MIN_PRECURSOR_LENGTH <= len(candidate)
+                <= ERAMER_MAX_PRECURSOR_LENGTH):
+            continue
+        if candidate not in seen:
+            seen.add(candidate)
+            precursors.append(candidate)
+    return precursors
+
+
 class ERAMER(AlleleFreePredictor):
     """ERAMER ERAP1-trimming predictor (clean-room reimplementation).
 
     Allele-independent: ``predict()`` returns one ``Kind.erap_trimming``
-    prediction per peptide (the peptide is treated as an ERAP1 *precursor*),
-    with an empty ``allele``.
+    prediction per peptide with an empty ``allele``. When ``n_flanks`` is
+    omitted, input peptides are treated directly as 9-16mer ERAP1 precursors
+    trimmed down to ``epitope_length``. When ``n_flanks`` is supplied (or in
+    :meth:`predict_proteins`), input peptides are treated as trimmed mature
+    epitopes and scored across ``n_flank[-k:] + peptide`` for
+    ``precursor_overhangs`` with target trimming length ``len(peptide)``.
 
     Parameters
     ----------
     epitope_length : int
-        Target epitope length the precursor is trimmed toward; the cascade runs
-        from the precursor length down to ``epitope_length + 1``. Default 8 (so
-        every valid 9-16mer precursor yields a score). Must be in 8-15.
+        Target epitope length used when ``n_flanks`` is omitted. Default 8
+        (must be in 8-15).
     eramer_home : str, optional
         Path to an ERAMER checkout (containing ``PWM.xlsx``). If omitted, the PWM
         is resolved from ``$ERAMER_PWM``, then ``$ERAMER_HOME``, then
         ``~/ERAMER``.
     pwm_path : str, optional
         Direct path to ``PWM.xlsx`` (overrides *eramer_home*).
+    precursor_overhangs : tuple of int
+        Positive N-terminal overhang lengths ``k`` evaluated when ``n_flanks``
+        are supplied (default ``(3, 4)``).
+    aggregation : str
+        How to aggregate across valid precursors when ``n_flanks`` are supplied:
+        ``"mean"`` (default) or ``"max"``.
     """
 
     mhc_class = "I"
@@ -152,22 +215,43 @@ class ERAMER(AlleleFreePredictor):
         from .artifacts import fetch
         return fetch("eramer", version=version, data_dir=data_dir)
 
-    def __init__(self, epitope_length=8, eramer_home=None, pwm_path=None):
+    def __init__(
+            self,
+            epitope_length=8,
+            eramer_home=None,
+            pwm_path=None,
+            precursor_overhangs=DEFAULT_ERAMER_PRECURSOR_OVERHANGS,
+            aggregation="mean"):
         if not (8 <= epitope_length <= ERAMER_MAX_PRECURSOR_LENGTH - 1):
             raise ValueError(
                 "epitope_length must be in 8-%d (the shortest trimmed "
                 "intermediate must still be a >=9mer with a PWM); got %d"
                 % (ERAMER_MAX_PRECURSOR_LENGTH - 1, epitope_length))
+        if aggregation not in _AGGREGATIONS:
+            raise ValueError(
+                "aggregation must be one of %s, got %r"
+                % (_AGGREGATIONS, aggregation))
         self.epitope_length = epitope_length
         self.pwm_path = str(resolve_artifact_path("eramer", pwm_path or eramer_home))
+        self.precursor_overhangs = normalize_precursor_overhangs(
+            precursor_overhangs, min_overhang=1)
+        self.aggregation = aggregation
         self._weights_by_length = None
 
     def __str__(self):
-        return "ERAMER(epitope_length=%d, pwm_path=%r)" % (
-            self.epitope_length, self.pwm_path)
+        return (
+            "ERAMER(epitope_length=%d, precursor_overhangs=%r, "
+            "aggregation=%r, pwm_path=%r)"
+            % (self.epitope_length, self.precursor_overhangs,
+               self.aggregation, self.pwm_path)
+        )
 
     def _default_pred_kind(self):
         return Kind.erap_trimming
+
+    def protein_input_flank_lengths(self):
+        """Return upstream/downstream flank residues needed for protein scanning."""
+        return (max(self.precursor_overhangs), 0)
 
     def _ensure_loaded(self):
         if self._weights_by_length is None:
@@ -200,30 +284,174 @@ class ERAMER(AlleleFreePredictor):
                     predictor_name=self.__class__.__name__,
                 )
 
-    def predict(self, peptides):
-        """Predict ERAP1 trimming for a list of precursor peptides.
+    def _check_flanked_inputs(self, peptides, n_flanks):
+        max_k = max(self.precursor_overhangs)
+        for index, (peptide, n_flank) in enumerate(zip(peptides, n_flanks)):
+            if not peptide:
+                raise ValueError("Empty peptide is not allowed")
+            invalid_p = set(peptide) - _VALID_AMINO_ACIDS
+            if invalid_p:
+                raise UnsupportedResidueError(
+                    "Peptide %r contains non-standard amino acid(s): %s"
+                    % (peptide, "".join(sorted(invalid_p))),
+                    peptides=(peptide,),
+                    residues=invalid_p,
+                    input_indices=(index,),
+                    field="peptide",
+                    predictor_name=self.__class__.__name__,
+                )
+            used_flank = n_flank[-max_k:] if n_flank else ""
+            invalid_f = set(used_flank) - _VALID_AMINO_ACIDS
+            if invalid_f:
+                raise UnsupportedResidueError(
+                    "N-flank %r for peptide %r contains non-standard amino "
+                    "acid(s): %s"
+                    % (n_flank, peptide, "".join(sorted(invalid_f))),
+                    peptides=(peptide,),
+                    residues=invalid_f,
+                    input_indices=(index,),
+                    field="n_flank",
+                    predictor_name=self.__class__.__name__,
+                )
+
+    def predict(self, peptides, n_flanks=None, c_flanks=None):
+        """Predict ERAP1 trimming for precursor peptides or flanked mature epitopes.
+
+        Parameters
+        ----------
+        peptides : str or iterable of str
+            When ``n_flanks`` is ``None``, 9-16mer precursor sequences trimmed
+            toward ``self.epitope_length``. When ``n_flanks`` is provided,
+            trimmed mature epitope sequences (8-15mers).
+        n_flanks : str or iterable of str, optional
+            Upstream N-terminal flanking sequences, one per peptide.
+        c_flanks : str or iterable of str, optional
+            Downstream C-terminal flanking sequences, accepted for interface
+            parity and recorded on each :class:`Prediction`.
 
         Returns
         -------
         list of PeptideResult
-            One entry per input peptide, each holding a single
-            ``Kind.erap_trimming`` prediction (empty ``allele``; ``score`` is the
-            ERAMER trimming score, higher = more likely trimmed).
+            One entry per input peptide, holding a single ``Kind.erap_trimming``
+            prediction (or empty when no valid 9-16mer N-extended precursor can
+            be constructed in flanked mode).
         """
-        peptide_list = self._normalize_peptides(peptides)
-        self._check_peptides(peptide_list)
+        raw_peptides, raw_n_flanks, raw_c_flanks = _check_flank_inputs(
+            peptides, n_flanks, c_flanks)
+        peptide_list = [p.strip().upper() for p in raw_peptides]
         if not peptide_list:
             return []
+
+        if raw_n_flanks is None:
+            self._check_peptides(peptide_list)
+            weights_by_length = self._ensure_loaded()
+            c_flank_list = (
+                [f.strip().upper() for f in raw_c_flanks]
+                if raw_c_flanks is not None else [""] * len(peptide_list)
+            )
+            return [
+                PeptideResult(preds=(Prediction(
+                    kind=Kind.erap_trimming,
+                    score=float(eramer_score(
+                        peptide, self.epitope_length, weights_by_length)),
+                    peptide=peptide,
+                    c_flank=c_flank,
+                    predictor_name="eramer"),))
+                for peptide, c_flank in zip(peptide_list, c_flank_list)
+            ]
+
+        n_flank_list = [f.strip().upper() for f in raw_n_flanks]
+        c_flank_list = (
+            [f.strip().upper() for f in raw_c_flanks]
+            if raw_c_flanks is not None else [""] * len(peptide_list)
+        )
+        self._check_flanked_inputs(peptide_list, n_flank_list)
         weights_by_length = self._ensure_loaded()
 
-        # _check_peptides guarantees each precursor is longer than
-        # epitope_length, so eramer_score always yields a value here.
-        return [
-            PeptideResult(preds=(Prediction(
+        results = []
+        for peptide, n_flank, c_flank in zip(
+                peptide_list, n_flank_list, c_flank_list):
+            precs = expand_eramer_precursors(
+                peptide, n_flank, self.precursor_overhangs)
+            if not precs:
+                results.append(PeptideResult(preds=()))
+                continue
+            scores = [
+                float(eramer_score(prec, len(peptide), weights_by_length))
+                for prec in precs
+            ]
+            agg = (
+                max(scores) if self.aggregation == "max"
+                else sum(scores) / len(scores)
+            )
+            results.append(PeptideResult(preds=(Prediction(
                 kind=Kind.erap_trimming,
-                score=float(eramer_score(
-                    peptide, self.epitope_length, weights_by_length)),
+                score=float(agg),
                 peptide=peptide,
-                predictor_name="eramer"),))
-            for peptide in peptide_list
-        ]
+                n_flank=n_flank,
+                c_flank=c_flank,
+                predictor_name="eramer",
+            ),)))
+        return results
+
+    def predict_proteins(
+            self,
+            sequence_dict,
+            peptide_lengths=None,
+            flank_length=None):
+        """Predict ERAP1 trimming across epitopes scanned from protein sequences."""
+        sequence_dict = _normalize_sequence_dict(sequence_dict)
+        lengths = (
+            DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+            if peptide_lengths is None else peptide_lengths
+        )
+        max_k = max(self.precursor_overhangs)
+        record_flank = max_k if flank_length is None else int(flank_length)
+        n_flank_len = max(record_flank, max_k)
+        contexts = _peptide_contexts(
+            sequence_dict,
+            lengths,
+            n_flank_length=n_flank_len,
+            c_flank_length=record_flank,
+        )
+        if not contexts:
+            return {name: [] for name in sequence_dict}
+
+        batch_results = self.predict(
+            [ctx.peptide for ctx in contexts],
+            n_flanks=[ctx.n_flank for ctx in contexts],
+            c_flanks=[ctx.c_flank for ctx in contexts],
+        )
+        by_source = defaultdict(list)
+        for name in sequence_dict:
+            by_source[name] = []
+        for ctx, result in zip(contexts, batch_results):
+            recorded_n = ctx.n_flank[-record_flank:] if record_flank else ""
+            recorded_c = ctx.c_flank[:record_flank] if record_flank else ""
+            updated_preds = tuple(
+                replace(
+                    pred,
+                    n_flank=recorded_n,
+                    c_flank=recorded_c,
+                    source_sequence_name=ctx.source_sequence_name,
+                    offset=ctx.offset,
+                )
+                for pred in result.preds
+            )
+            by_source[ctx.source_sequence_name].append(
+                PeptideResult(preds=updated_preds))
+        return dict(by_source)
+
+    def predict_proteins_dataframe(
+            self,
+            sequence_dict,
+            peptide_lengths=None,
+            flank_length=None,
+            sample_name=""):
+        """``predict_proteins()`` flattened to a DataFrame."""
+        results = self.predict_proteins(
+            sequence_dict,
+            peptide_lengths=peptide_lengths,
+            flank_length=flank_length,
+        )
+        return peptide_results_dataframe(results, sample_name)

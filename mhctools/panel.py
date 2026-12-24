@@ -48,6 +48,7 @@ from .annotate import (
     write_annotation,
 )
 from .base_predictor import BasePredictor, _normalize_sequence_dict, _peptide_contexts
+from .class1_processing import Class1ProcessingPredictor
 from .cleavage_peptide import CleavagePeptidePredictor
 from .foreignness import IEDBForeignness, NeoantigenFitness
 from .peptide_input import PeptideInput
@@ -94,6 +95,8 @@ def _merge_mhc_dependence(first: str, second: str) -> str:
 class CachedPredictor:
     """In-memory view over an already-executed upstream Panel step."""
 
+    _is_panel_cache = True
+
     def __init__(self, source_predictor: Any, results_by_peptide: MutableMapping[str, PeptideResult]):
         self._source = source_predictor
         self._results_by_peptide = results_by_peptide
@@ -103,13 +106,37 @@ class CachedPredictor:
     def kind_support(self):
         return self._source.kind_support()
 
-    def predict(self, peptides):
+    def predict(self, peptides, n_flanks=None, c_flanks=None):
         if isinstance(peptides, str):
             peptides = [peptides]
         keys = [str(pep).strip().upper() for pep in peptides]
-        missing = list(dict.fromkeys(key for key in keys if key not in self._results_by_peptide))
-        if missing:
-            fresh = aligned_peptide_results(missing, self._source.predict(missing))
+        missing_indices = [
+            idx for idx, key in enumerate(keys)
+            if key not in self._results_by_peptide
+        ]
+        if missing_indices:
+            seen_missing: set[str] = set()
+            dedup_indices = []
+            for idx in missing_indices:
+                key = keys[idx]
+                if key not in seen_missing:
+                    seen_missing.add(key)
+                    dedup_indices.append(idx)
+            missing = [keys[idx] for idx in dedup_indices]
+            accepted, accepts_var_kw = _predict_signature_info(self._source)
+            extra: dict[str, Any] = {}
+            if n_flanks is not None and (accepts_var_kw or "n_flanks" in accepted):
+                nf_list = sequence_list(n_flanks)
+                extra["n_flanks"] = [nf_list[idx] for idx in dedup_indices]
+            if c_flanks is not None and (accepts_var_kw or "c_flanks" in accepted):
+                cf_list = sequence_list(c_flanks)
+                extra["c_flanks"] = [cf_list[idx] for idx in dedup_indices]
+            fresh = aligned_peptide_results(
+                missing,
+                self._source.predict(missing, **extra),
+                n_flanks=extra.get("n_flanks"),
+                c_flanks=extra.get("c_flanks"),
+            )
             # Populate only after validating the whole response.
             self._results_by_peptide.update(dict(zip(missing, fresh, strict=True)))
         return [self._results_by_peptide[key] for key in keys]
@@ -260,7 +287,7 @@ def _predict_signature_info(step: Any) -> tuple[set[str], bool]:
 
 def is_composite_step(step: Any) -> bool:
     """Return True if ``step`` consumes upstream ``Kind`` predictions."""
-    return isinstance(step, (TESLAClassifier, NeoantigenFitness))
+    return isinstance(step, (TESLAClassifier, NeoantigenFitness, Class1ProcessingPredictor))
 
 
 def resolve_upstream_dependency(
@@ -382,6 +409,51 @@ def bind_composite_step(
             foreignness_predictor=foreign,
             correction_factor=step.correction_factor,
         )
+    if isinstance(step, Class1ProcessingPredictor):
+        mf = (
+            resolve_upstream_dependency(
+                step_name, step, "mhcflurry_predictor", step.mhcflurry_predictor,
+                Kind.antigen_processing, prior_runs, required=False,
+            )
+            if step.uses_mhcflurry else None
+        )
+        tap = (
+            resolve_upstream_dependency(
+                step_name, step, "deeptap_predictor", step.deeptap_predictor,
+                Kind.tap_transport, prior_runs, required=False,
+            )
+            if step.uses_deeptap else None
+        )
+        pep = (
+            resolve_upstream_dependency(
+                step_name, step, "pepsickle_predictor", step.pepsickle_predictor,
+                Kind.proteasome_cleavage, prior_runs, required=False,
+            )
+            if step.uses_pepsickle else None
+        )
+        er = (
+            resolve_upstream_dependency(
+                step_name, step, "eramer_predictor", step.eramer_predictor,
+                Kind.erap_trimming, prior_runs, required=False,
+            )
+            if step.uses_eramer else None
+        )
+        return Class1ProcessingPredictor(
+            mode=step.mode,
+            weights=step.weights,
+            mhcflurry_predictor=mf,
+            deeptap_predictor=tap,
+            pepsickle_predictor=pep,
+            eramer_predictor=er,
+            include_pepsickle=step.include_pepsickle,
+            include_eramer=step.include_eramer,
+            precursor_overhangs=step.precursor_overhangs,
+            deeptap_aggregation=step.deeptap_aggregation,
+            eramer_overhangs=step.eramer_overhangs,
+            eramer_aggregation=step.eramer_aggregation,
+            flank_length=step.flank_length,
+            calibration=step._calibration,
+        )
     return step
 
 
@@ -394,6 +466,8 @@ def affinity_steps_needing_refs(
     seen_aff_steps: list[tuple[str, Any]] = []
     for name, step in named_steps:
         if is_composite_step(step):
+            if not hasattr(step, "affinity_predictor"):
+                continue
             spec = step.affinity_predictor
             if isinstance(spec, str):
                 needing.add(spec)

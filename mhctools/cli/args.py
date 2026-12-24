@@ -127,6 +127,8 @@ _PREDICTORS = {
     "netmhciipan-iedb": _LazyPredictor(".iedb", "IedbNetMHCIIpan"),
     "mhcflurry": _LazyPredictor(".mhcflurry", "MHCflurry"),
     "mhcflurry-affinity": _LazyPredictor(".mhcflurry", "MHCflurry_Affinity"),
+    "mhcflurry-processing": _LazyPredictor(".mhcflurry", "MHCflurry_Processing"),
+    "class1-processing": _LazyPredictor(".class1_processing", "Class1ProcessingPredictor"),
     "mixmhcpred": _LazyPredictor(".mixmhcpred", "MixMHCpred"),
     "mixmhc2pred": _LazyPredictor(".mixmhc2pred", "MixMHC2pred"),
     "prime": _LazyPredictor(".prime", "PRIME"),
@@ -148,7 +150,8 @@ _PREDICTORS = {
 # Parser construction needs only names and must not initialize that registry.
 _HEAVY_PREDICTORS = frozenset((
     "bigmhc", "bigmhc-el", "bigmhc-im", "caphla", "caphla-ba", "caphla-el",
-    "mhcflurry", "mhcflurry-affinity",
+    "mhcflurry", "mhcflurry-affinity", "mhcflurry-processing",
+    "class1-processing",
 ))
 
 

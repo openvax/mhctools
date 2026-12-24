@@ -123,6 +123,7 @@ if TYPE_CHECKING:
     )
     from .deeptap import (
         DeepTAP as DeepTAP,
+        expand_tap_precursors as expand_tap_precursors,
     )
     from .calis import (
         Calis as Calis,
@@ -172,6 +173,7 @@ if TYPE_CHECKING:
     )
     from .eramer import (
         ERAMER as ERAMER,
+        expand_eramer_precursors as expand_eramer_precursors,
     )
     from .deepimmuno import (
         DeepImmuno as DeepImmuno,
@@ -434,9 +436,21 @@ if TYPE_CHECKING:
     from .mhcflurry import (
         MHCflurry as MHCflurry,
         MHCflurry_Affinity as MHCflurry_Affinity,
+        MHCflurry_Processing as MHCflurry_Processing,
         mhcflurry_composite_version as mhcflurry_composite_version,
         mhcflurry_model_versions as mhcflurry_model_versions,
         mhcflurry_weights_sha256 as mhcflurry_weights_sha256,
+    )
+    from .class1_processing import (
+        CLASS1_PROCESSING_MODES as CLASS1_PROCESSING_MODES,
+        Class1ProcessingPredictor as Class1ProcessingPredictor,
+        DEFAULT_CLASS1_PROCESSING_WEIGHTS as DEFAULT_CLASS1_PROCESSING_WEIGHTS,
+        MECHANISTIC_CLASS1_PROCESSING_WEIGHTS as MECHANISTIC_CLASS1_PROCESSING_WEIGHTS,
+        combine_processing_scores as combine_processing_scores,
+        load_processing_calibration as load_processing_calibration,
+        processing_percentile_rank as processing_percentile_rank,
+        processing_score_from_z as processing_score_from_z,
+        standardize_processing_score as standardize_processing_score,
     )
     from .mixtcrpred import (
         MixTCRpred as MixTCRpred,
@@ -715,9 +729,21 @@ _LAZY_IMPORTS = {
     "CapHLA_EL": (".caphla", "CapHLA_EL"),
     "MHCflurry": (".mhcflurry", "MHCflurry"),
     "MHCflurry_Affinity": (".mhcflurry", "MHCflurry_Affinity"),
+    "MHCflurry_Processing": (".mhcflurry", "MHCflurry_Processing"),
     "mhcflurry_composite_version": (".mhcflurry", "mhcflurry_composite_version"),
     "mhcflurry_model_versions": (".mhcflurry", "mhcflurry_model_versions"),
     "mhcflurry_weights_sha256": (".mhcflurry", "mhcflurry_weights_sha256"),
+    "CLASS1_PROCESSING_MODES": (".class1_processing", "CLASS1_PROCESSING_MODES"),
+    "Class1ProcessingPredictor": (".class1_processing", "Class1ProcessingPredictor"),
+    "DEFAULT_CLASS1_PROCESSING_WEIGHTS": (".class1_processing", "DEFAULT_CLASS1_PROCESSING_WEIGHTS"),
+    "MECHANISTIC_CLASS1_PROCESSING_WEIGHTS": (".class1_processing", "MECHANISTIC_CLASS1_PROCESSING_WEIGHTS"),
+    "combine_processing_scores": (".class1_processing", "combine_processing_scores"),
+    "load_processing_calibration": (".class1_processing", "load_processing_calibration"),
+    "processing_percentile_rank": (".class1_processing", "processing_percentile_rank"),
+    "processing_score_from_z": (".class1_processing", "processing_score_from_z"),
+    "standardize_processing_score": (".class1_processing", "standardize_processing_score"),
+    "expand_tap_precursors": (".deeptap", "expand_tap_precursors"),
+    "expand_eramer_precursors": (".eramer", "expand_eramer_precursors"),
     "MixTCRpred": (".mixtcrpred", "MixTCRpred"),
     "MixTCRpredModel": (".mixtcrpred", "MixTCRpredModel"),
     "MixTCRpredNonSpecificModel": (".mixtcrpred", "MixTCRpredNonSpecificModel"),
@@ -743,7 +769,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.39.0"
+__version__ = "4.40.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;
