@@ -112,8 +112,11 @@ mhctools --sequence AAAQQQSIINFEKL --extract-subsequences \
 ```
 
 Use distinct positive lengths or ascending inclusive ranges, for example
-`--mhc-peptide-lengths 8,9,11-13`. The deprecated `--mhc-epitope-lengths`
-option is mutually exclusive with `--mhc-peptide-lengths`.
+`--mhc-peptide-lengths 8,9,11-13`. Repeated flags add lengths in order.
+For example, `--mhc-peptide-lengths 8-9 --mhc-peptide-lengths 10` selects
+8, 9 and 10. Overlapping ranges and duplicate lengths raise an error.
+The deprecated `--mhc-epitope-lengths` option follows the same rules and
+is mutually exclusive with `--mhc-peptide-lengths`.
 
 When scanning unnamed sequences from the command line or a peptide file,
 the first source is `seq_0`, the second is `seq_1` and so on. Repeated
