@@ -1,5 +1,5 @@
 
-from mhctools import RandomBindingPredictor
+from mhctools import RandomBindingPredictor, __version__
 from .common import eq_
 
 
@@ -20,6 +20,13 @@ def test_random_mhc_binding_predictions():
     eq_(set(df.allele), set(alleles))
     # make sure all entries from the fasta dict are present
     eq_(set(df.source_sequence_name), set(fasta_dict.keys()))
+
+
+def test_random_version_survives_peptide_and_protein_predictions():
+    for frame in (predictor.predict_dataframe(["SIINFEKL"]),
+                  predictor.predict_proteins_dataframe(fasta_dict)):
+        assert set(frame.predictor_name) == {"random"}
+        assert set(frame.predictor_version) == {__version__}
 
 
 def test_default_peptide_lengths_are_not_shared_between_instances():

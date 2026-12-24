@@ -201,13 +201,6 @@ def test_legacy_conversion_accepts_provenance_without_changing_legacy_schema():
     assert collection.to_peptide_preds()[0].preds[0].predictor_version == ""
 
 
-def test_unversioned_legacy_predictor_retains_the_original_empty_string():
-    from mhctools import RandomBindingPredictor
-
-    model = RandomBindingPredictor(alleles=["HLA-A*02:01"])
-    assert model.predict_dataframe(["SIINFEKLA"]).predictor_version.tolist() == [""]
-
-
 @pytest.mark.parametrize("custom", [False, True])
 def test_affinity_fallback_uses_the_presentation_objects_actual_provenance(
     installed_models, tmp_path, custom, capsys, monkeypatch,

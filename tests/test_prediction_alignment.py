@@ -31,6 +31,11 @@ class _LegacyPredictor(BasePredictor):
         return BindingPredictionCollection(_binding_rows(peptides, self.alleles))
 
 
+def test_unversioned_legacy_predictor_retains_the_original_empty_string():
+    model = _LegacyPredictor(alleles=ALLELES, default_peptide_lengths=[9])
+    assert model.predict_dataframe(["GILGFVFTL"]).predictor_version.tolist() == ["", ""]
+
+
 @pytest.fixture(params=["base", "commandline-legacy", "commandline-native"])
 def predictor(request, monkeypatch):
     if request.param == "base":

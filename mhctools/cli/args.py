@@ -17,7 +17,7 @@
 Commandline options for MHC Binding Prediction
 """
 
-from argparse import Action
+from argparse import Action, ArgumentError
 from .help import HelpArgumentParser as ArgumentParser
 import inspect
 import logging
@@ -205,6 +205,20 @@ def _complete_predictor_names(prefix, **kwargs):
             if name.startswith(tail.lower())]
 
 
+class ExtendPeptideLengths(Action):
+    """Collect distinct lengths in command-line order across repeated options."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        previous = getattr(namespace, self.dest, None)
+        if previous is None or previous is self.default:
+            setattr(namespace, self.dest, values)
+            return
+        overlap = sorted(set(previous).intersection(values))
+        if overlap:
+            raise ArgumentError(self, f"Repeated peptide lengths: {overlap}")
+        setattr(namespace, self.dest, [*previous, *values])
+
+
 class _StoreAlleleArguments(Action):
     """Accept multiple arguments while retaining the embedded CLI's string API."""
 
@@ -276,7 +290,9 @@ def add_mhc_args(arg_parser, *, predictor_required=True):
     lengths.add_argument(
         "--mhc-peptide-lengths",
         type=parse_int_list,
+        action=ExtendPeptideLengths,
         help="Distinct positive lengths or ascending ranges, e.g. '9' or '8-12' or '8,9,10'. "
+             "Repeat to add more lengths without overlap. "
              "Defaults to each predictor's own default lengths (8-12 for "
              "class I predictors supporting 8-12mers such as MHCflurry, "
              "NetMHCpan, MixMHCpred, PRIME, and Pepsickle; 9 for legacy "
@@ -285,6 +301,7 @@ def add_mhc_args(arg_parser, *, predictor_required=True):
     lengths.add_argument(
         "--mhc-epitope-lengths",
         type=parse_int_list,
+        action=ExtendPeptideLengths,
         help="Deprecated name for --mhc-peptide-lengths")
 
     mhc_options_arg_group.add_argument(

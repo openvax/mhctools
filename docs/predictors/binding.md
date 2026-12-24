@@ -471,7 +471,9 @@ then `iedb-mhci` on `PATH`. To install the pinned IEDB subset, see
 
 A built-in predictor that returns random class I affinities. It needs no
 install and exists as a null baseline for evaluations and for testing code
-that consumes predictions. Never use its output as a prediction.
+that consumes predictions. Its synthetic results identify the method as
+`random` and use the mhctools package version as `predictor_version`.
+Never use its output as a biological prediction.
 
 ```python
 from mhctools import RandomBindingPredictor

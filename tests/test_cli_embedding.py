@@ -1,5 +1,6 @@
 """Embedding the shared options in cached-report and fresh-prediction workflows."""
 
+import csv
 from argparse import ArgumentParser
 
 import pytest
@@ -62,6 +63,43 @@ def test_allele_option_requires_a_value():
     with pytest.raises(SystemExit) as exc:
         _optional_parser().parse_args(["--mhc-alleles", "--mhc-predictor", "random"])
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("option", ["--mhc-peptide-lengths", "--mhc-epitope-lengths"])
+def test_repeated_length_groups_reach_the_predictor_in_order(option):
+    parser = _optional_parser()
+    args = parser.parse_args([
+        "--predictor", "random", "--mhc-alleles", "A0201", option, "10-11", option, "8,9"])
+    predictor, = predictors_from_args(args)
+    assert predictor.default_peptide_lengths == [10, 11, 8, 9]
+    assert parser.parse_args([]).mhc_peptide_lengths is None
+
+
+@pytest.mark.parametrize("option", ["--mhc-peptide-lengths", "--mhc-epitope-lengths"])
+def test_overlapping_length_groups_are_rejected(option, capsys):
+    with pytest.raises(SystemExit) as error:
+        _optional_parser().parse_args([option, "8-10", option, "10-11"])
+    assert error.value.code == 2
+    assert "Repeated peptide lengths: [10]" in capsys.readouterr().err
+
+
+def test_explicit_lengths_replace_an_embedding_app_default():
+    parser = _optional_parser()
+    parser.set_defaults(mhc_peptide_lengths=[12])
+    args = parser.parse_args(["--mhc-peptide-lengths", "8", "--mhc-peptide-lengths", "9"])
+    assert args.mhc_peptide_lengths == [8, 9]
+    assert parser.parse_args([]).mhc_peptide_lengths == [12]
+
+
+def test_repeated_lengths_preserve_all_scan_windows(tmp_path):
+    output = tmp_path / "predictions.csv"
+    main(["--sequence", "SIINFEKLA", "--extract-subsequences",
+          "--predictor", "random", "--mhc-alleles", "A0201",
+          "--mhc-peptide-lengths", "8", "--mhc-peptide-lengths", "9",
+          "--output-csv", str(output)])
+    with output.open(newline="") as stream:
+        peptides = sorted(row["peptide"] for row in csv.DictReader(stream))
+    assert peptides == ["IINFEKLA", "SIINFEKL", "SIINFEKLA"]
 
 
 def test_cached_report_parses_options_without_loading_models(monkeypatch, tmp_path):

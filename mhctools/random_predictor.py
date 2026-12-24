@@ -14,6 +14,7 @@
 
 import random
 
+from . import __version__
 from ._validation import sequence_list
 from .base_predictor import BasePredictor, DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 from .binding_prediction import BindingPrediction
@@ -33,6 +34,8 @@ class RandomBindingPredictor(BasePredictor):
     default_peptide_lengths : iterable of int, optional
         Default peptide lengths for protein scanning. Defaults to ``[8, 9, 10, 11, 12]``.
     """
+
+    predictor_version = __version__
 
     def __init__(
             self,
