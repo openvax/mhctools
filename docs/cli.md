@@ -98,6 +98,13 @@ source_sequence_name	offset	peptide	allele	score	affinity	percentile_rank	predic
 `--input-peptides-file` for one peptide per line (blank lines ignored), or
 `--input-fasta-file` for protein sequences. Pick exactly one of the three.
 
+[Pepsickle](predictors/processing.md#scoring-peptides) uses the human epitope
+model by default. For complete proteins, use `--input-fasta-file` or
+`--sequence` with `--extract-subsequences`. Standalone peptides have no
+downstream context, so the score column is blank. To supply flanks, use
+`predict-table` with `n_flank` and `c_flank` columns. Include at least
+three residues in `c_flank`.
+
 FASTA source names use the first whitespace-delimited token, including
 pipes in names such as `sp|P00001|A`. GENCODE headers use the leading
 Ensembl ID. Duplicate source names, empty records and sequence data before

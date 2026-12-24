@@ -159,7 +159,9 @@ def add_input_args(arg_parser):
         action="extend",
         nargs="+",
         help=(
-            "Peptide sequences; may be repeated"))
+            "Peptide sequences. May be repeated. For Pepsickle, scan complete "
+            "proteins with --extract-subsequences or supply flanks through "
+            "predict-table. Unflanked peptides get a blank Pepsickle score."))
     input_group.add_argument(
         "--extract-subsequences",
         default=False,

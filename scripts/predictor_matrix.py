@@ -204,7 +204,7 @@ ROWS = [
     dict(family="processing", name="Pepsickle",
          classes=["Pepsickle"], cli=["pepsickle"],
          kinds=["proteasome_cleavage"], mhc_class="none",
-         inputs="peptides (flanks recommended)", lengths="8-12",
+         inputs="peptides with ≥3 C-flank residues or complete proteins", lengths="8-12",
          artifact="pepsickle", install="isolated worker via `PEPSICKLE_PYTHON`",
          license="open", page="predictors/processing.md#pepsickle"),
     dict(family="processing", name="NetChop",

@@ -24,6 +24,7 @@ import sys
 
 from .process_helpers import resolve_sidecar_python
 from .cleavage import CleavageModel, CleavageResult, CleavageSite, coerce_peptide
+from .processing_predictor import score_internal_survival
 from .proteasome_predictor import ProteasomePredictor
 from .pepsickle_runtime import load_pepsickle_model, runtime_identity
 
@@ -34,6 +35,7 @@ _identity_cache = {}
 logger = logging.getLogger(__name__)
 
 PEPSICKLE_SUBPROCESS_TIMEOUT_SECONDS = 300
+PEPSICKLE_DEFAULT_MODEL = "pepsickle-in-vivo-human-only"
 PEPSICKLE_SETUP = (
     "Set PEPSICKLE_PYTHON to a compatible Python or launcher "
     "(PEPSICKLE_GB_PYTHON overrides it for in-vitro only). "
@@ -50,6 +52,15 @@ for _family in ("in-vitro", "in-vitro-2"):
         for _label, _type in (("constitutive", "C"), ("immunoproteasome", "I")):
             PEPSICKLE_MODELS["pepsickle-%s-%s-%s" % (_family, _population, _label)] = dict(
                 model_type=_family, human_only=_human, proteasome_type=_type)
+
+
+def resolve_pepsickle_human_only(model_type, human_only=None):
+    """Select human epitope weights by default and retain mammalian digestion models."""
+    if model_type not in ("epitope", "in-vitro", "in-vitro-2"):
+        raise ValueError("Unknown Pepsickle model_type %r" % model_type)
+    if model_type == "in-vitro" and human_only:
+        raise ValueError("The gradient-boosted model does not support human_only")
+    return model_type == "epitope" if human_only is None else human_only
 
 
 def resolve_pepsickle_python(model_type, python_executable=None):
@@ -128,7 +139,7 @@ class PepsickleRuntimeStatus:
         return self.identity is not None
 
 
-def pepsickle_runtime_status(model_type="epitope", *, human_only=False,
+def pepsickle_runtime_status(model_type="epitope", *, human_only=None,
                              python_executable=None,
                              timeout=PEPSICKLE_SUBPROCESS_TIMEOUT_SECONDS) -> PepsickleRuntimeStatus:
     """Try loading one Pepsickle model in a short-lived worker without scoring.
@@ -137,8 +148,9 @@ def pepsickle_runtime_status(model_type="epitope", *, human_only=False,
     ----------
     model_type : {"epitope", "in-vitro", "in-vitro-2"}
         Model family used for both interpreter and weight selection.
-    human_only : bool
-        Select human-only neural models. Unsupported for gradient boosting.
+    human_only : bool, optional
+        Defaults to True for epitope and False for digestion. Gradient
+        boosting supports only False.
     python_executable : str or None
         Explicit interpreter or launcher. Defaults to the prediction settings.
     timeout : float
@@ -151,10 +163,7 @@ def pepsickle_runtime_status(model_type="epitope", *, human_only=False,
         worker's package version, model key, executable, code and weight hashes.
         A missing or incompatible runtime yields a diagnostic in ``detail``.
     """
-    if model_type not in ("epitope", "in-vitro", "in-vitro-2"):
-        raise ValueError("Unknown Pepsickle model_type %r" % model_type)
-    if model_type == "in-vitro" and human_only:
-        raise ValueError("The gradient-boosted model does not support human_only")
+    human_only = resolve_pepsickle_human_only(model_type, human_only)
     if timeout <= 0:
         raise ValueError("timeout must be greater than zero")
     try:
@@ -169,25 +178,32 @@ class Pepsickle(ProteasomePredictor):
     """
     Proteasomal cleavage predictor using an explicit upstream model family.
 
-    Uses the in-vivo epitope model from Weeder et al. (Bioinformatics
-    2021), which the paper shows outperforms the in-vitro alternatives
-    and NetChop for neoantigen identification.
+    Defaults to the human epitope model from Weeder et al. (Bioinformatics
+    2021). The peptide score combines boundary evidence. The upstream
+    epitope model was trained on C termini.
+
+    For peptide inputs, supply at least three downstream residues or the
+    score is missing, except for ``internal_survival``. Use ``predict_proteins``
+    for complete sequences. A peptide ending at the protein C terminus
+    requires no cut and receives a C-terminal factor of 1.
 
     Parameters
     ----------
     default_peptide_lengths : list of int, optional
         Peptide lengths used when scanning proteins. Default ``[8, 9, 10, 11, 12]``.
 
-    scoring : callable, optional
-        See :class:`ProcessingPredictor`.  Default:
-        ``score_cterm_anti_max_internal``.
+    scoring : str or callable, optional
+        Defaults to ``"nterm_cterm"``, the geometric mean of the two boundary
+        scores, or the C-terminal score alone when there is no N flank.
+        See :class:`ProcessingPredictor` for alternative scoring functions.
 
     threshold : float
         Cleavage probability threshold used by pepsickle internally
         (default 0.5).
 
-    human_only : bool
-        If True, use human-only trained model instead of all-mammal.
+    human_only : bool, optional
+        Defaults to True for epitope and False for digestion. Set False
+        for the all-mammal epitope model.
 
     isolate_subprocess : bool
         If True, run pepsickle inference in a short-lived Python subprocess.
@@ -218,27 +234,23 @@ class Pepsickle(ProteasomePredictor):
             default_peptide_lengths=None,
             scoring=None,
             threshold=0.5,
-            human_only=False,
+            human_only=None,
             isolate_subprocess=False,
             subprocess_timeout=PEPSICKLE_SUBPROCESS_TIMEOUT_SECONDS,
             model_type="epitope",
             proteasome_type=None,
             python_executable=None):
-        if model_type not in ("epitope", "in-vitro", "in-vitro-2"):
-            raise ValueError("Unknown Pepsickle model_type %r" % model_type)
+        self.human_only = resolve_pepsickle_human_only(model_type, human_only)
         if model_type == "epitope" and proteasome_type is not None:
             raise ValueError("The epitope model is proteasome-type agnostic")
         if model_type != "epitope" and proteasome_type not in ("C", "I"):
             raise ValueError("Digestion models require proteasome_type C or I")
-        if model_type == "in-vitro" and human_only:
-            raise ValueError("The gradient-boosted model does not support human_only")
         ProteasomePredictor.__init__(
             self,
             default_peptide_lengths=default_peptide_lengths,
-            scoring=scoring,
+            scoring="nterm_cterm" if scoring is None else scoring,
         )
         self.threshold = threshold
-        self.human_only = human_only
         self.python_executable = resolve_pepsickle_python(model_type, python_executable)
         self.isolate_subprocess = bool(isolate_subprocess or self.python_executable)
         self.subprocess_timeout = subprocess_timeout
@@ -247,8 +259,10 @@ class Pepsickle(ProteasomePredictor):
         self._model = None
 
     def __str__(self):
-        return "%s(scoring=%s, isolate_subprocess=%s)" % (
+        return "%s(model_type=%s, human_only=%s, scoring=%s, isolate_subprocess=%s)" % (
             self.__class__.__name__,
+            self.model_type,
+            self.human_only,
             getattr(self.scoring, "__name__", repr(self.scoring)),
             self.isolate_subprocess)
 
@@ -257,6 +271,18 @@ class Pepsickle(ProteasomePredictor):
             return self._cleavage_model_from_identity(
                 self.human_only, None, self.model_type, self.proteasome_type).name
         return "pepsickle"
+
+    def _peptide_score(self, probs, offset, length, *, full_protein=False):
+        """Keep Pepsickle's final zero sentinel out of peptide scores."""
+        downstream = len(probs) - (offset + length)
+        if full_protein and downstream == 0:
+            # No cut is needed here. Preserve the raw per-residue profile.
+            return self.scoring(
+                1.0, self.n_term_prob(probs, offset, length),
+                self.internal_probs(probs, offset, length))
+        if not full_protein and downstream < 3 and self.scoring is not score_internal_survival:
+            return None
+        return super()._peptide_score(probs, offset, length, full_protein=full_protein)
 
     @staticmethod
     def _cleavage_model_from_identity(human_only, identity, model_type="epitope",
@@ -318,8 +344,9 @@ class Pepsickle(ProteasomePredictor):
         )
 
     @classmethod
-    def catalog_cleavage_model(cls, human_only=False, model_type="epitope", proteasome_type=None):
+    def catalog_cleavage_model(cls, human_only=None, model_type="epitope", proteasome_type=None):
         """Describe a known optional model without claiming absent assets."""
+        human_only = resolve_pepsickle_human_only(model_type, human_only)
         try:
             # A catalog/motif-only batch must not boot configured containers.
             # Selected predictors resolve their real identity before inference.

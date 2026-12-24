@@ -173,7 +173,10 @@ def _probe_python(name, timeout):
 
 
 def _probe_pepsickle(timeout):
-    from .pepsickle import _pepsickle_identity, resolve_pepsickle_python
+    from .pepsickle import (
+        PEPSICKLE_DEFAULT_MODEL, _pepsickle_identity,
+        resolve_pepsickle_human_only, resolve_pepsickle_python,
+    )
     try:
         # In-vitro-2 shares the epitope interpreter. The original GB model may
         # use a different environment; neither check may silently use the host.
@@ -190,7 +193,8 @@ def _probe_pepsickle(timeout):
             return _ProbeResult(False, None, f"Pepsickle checks timed out before checking {python}. "
                                 "Retry with a longer --timeout.", identity)
         try:
-            assets = _pepsickle_identity(False, family, python, remaining, operation="inventory")
+            assets = _pepsickle_identity(
+                resolve_pepsickle_human_only(family), family, python, remaining, operation="inventory")
         except RuntimeError as error:
             variable = "PEPSICKLE_GB_PYTHON" if family == "in-vitro" else "PEPSICKLE_PYTHON"
             source = variable if os.getenv(variable) else "current Python"
@@ -198,7 +202,7 @@ def _probe_pepsickle(timeout):
         if family == "epitope":
             identity = ModelIdentity(
                 software_version=assets["package_version"],
-                model_name="pepsickle-in-vivo-all-mammal",
+                model_name=PEPSICKLE_DEFAULT_MODEL,
                 weights_sha256=assets["weights_sha256"])
     return _ProbeResult(
         True, None, "Pepsickle package imports succeeded in %s; inference not tested"

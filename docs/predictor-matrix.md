@@ -215,7 +215,7 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 | [PhageScout sequence profiles](cleavage/phagescout.md) | none | canonical sequence; human ELANE/CTSG, inferred site contexts |
 | [ITCell cathepsin profiles](cleavage/itcell.md) | none | canonical sequence; B/S internal, H initial N-terminal trimming |
 | [CleaveNet](cleavage/cleavenet.md) | none | whole substrates or ten-residue windows; dedicated native result |
-| [Pepsickle](predictors/processing.md#pepsickle) | none | peptides (flanks recommended) |
+| [Pepsickle](predictors/processing.md#pepsickle) | none | peptides with ≥3 C-flank residues or complete proteins |
 | [NetChop](predictors/processing.md#netchop) | none | peptides (flanks recommended) |
 | [NetCleave](predictors/processing.md#netcleave) | I or II | peptides + C-terminal flank (>= 3 residues) |
 | [DeepTAP](predictors/processing.md#deeptap) | none | peptides only |

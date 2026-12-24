@@ -279,8 +279,8 @@ class ProcessingPredictor:
     # Scoring
     # ------------------------------------------------------------------
 
-    def _peptide_score(self, probs, offset, length):
-        """Extract components and delegate to ``self.scoring``."""
+    def _peptide_score(self, probs, offset, length, *, full_protein=False):
+        """Combine cleavage components. Only a full protein establishes its termini."""
         c = self.c_term_prob(probs, offset, length)
         n = self.n_term_prob(probs, offset, length)
         internal = self.internal_probs(probs, offset, length)
@@ -407,7 +407,7 @@ class ProcessingPredictor:
             sequence = sequence_dict[context.source_sequence_name]
             probs = probs_by_sequence[sequence]
             score = self._peptide_score(
-                probs, offset=context.offset, length=len(context.peptide))
+                probs, offset=context.offset, length=len(context.peptide), full_protein=True)
             pred = Prediction(
                 kind=self._pred_kind(),
                 score=score,

@@ -20,6 +20,7 @@ from mhctools.pepsickle import Pepsickle, PepsickleCleavage
 from mhctools.processing_predictor import (
     score_cterm,
     score_cterm_anti_max_internal,
+    score_nterm_cterm,
     score_nterm_cterm_anti_max_internal,
 )
 from mhctools.proteasome_predictor import ProteasomePredictor
@@ -51,10 +52,10 @@ PEPTIDES = ["SIINFEKL", "GILGFVFTL", "NLVPMVATV"]
 def test_init_defaults():
     p = Pepsickle()
     assert p.threshold == 0.5
-    assert p.human_only is False
+    assert p.human_only is True
     assert p.isolate_subprocess is False
     assert p.default_peptide_lengths == [8, 9, 10, 11, 12]
-    assert p.scoring is score_cterm_anti_max_internal
+    assert p.scoring is score_nterm_cterm
     assert not hasattr(p, "alleles")
 
 
@@ -158,7 +159,9 @@ def test_predict_returns_peptide_preds(predictor):
         assert len(pp.preds) == 1
         pred = pp.preds[0]
         assert pred.kind == Kind.proteasome_cleavage
-        assert 0.0 <= pred.score <= 1.0
+        assert pred.score is None
+        assert pred.measurement_context.status == "missing"
+        assert pp.cleavage is None
         assert pred.predictor_name == "pepsickle"
 
 
@@ -181,9 +184,58 @@ def test_predict_dataframe(predictor):
     assert len(df) == len(PEPTIDES)
     assert (df["kind"] == "proteasome_cleavage").all()
     assert (df["predictor_name"] == "pepsickle").all()
+    assert df.score.isna().all()
+
+
+def test_boundary_scores_and_previous_mode_on_mage_a3(predictor):
+    # Same MAGE-A3 substrate as the isolated worker conformance test.
+    sequence = "LSRKVAELVHFLLLKYRAR"
+    peptide = sequence[3:-3]
+    profile = Pepsickle(human_only=True).cleavage_probs(sequence)
+    result = predictor.predict([peptide], n_flanks=["LSR"], c_flanks=["RAR"])[0]
+    assert result.cleavage.model_name == "pepsickle-in-vivo-human-only"
+    assert result.cleavage.score == pytest.approx((profile[2] * profile[-4]) ** 0.5)
+    unflanked_n = predictor.predict([sequence[:-3]], c_flanks=["RAR"])[0]
+    assert unflanked_n.cleavage.score == pytest.approx(profile[-4])
+
+    legacy = Pepsickle(human_only=False, scoring="cterm_max_internal")
+    profile = legacy.cleavage_probs(sequence)
+    result = legacy.predict([peptide], n_flanks=["LSR"], c_flanks=["RAR"])[0]
+    assert result.cleavage.model_name == "pepsickle-in-vivo-all-mammal"
+    assert result.cleavage.score == pytest.approx(profile[-4] * (1 - max(profile[3:-4])))
+
+
+@pytest.mark.parametrize("scoring", [None, "cterm", "cterm_max_internal"])
+def test_short_fragment_flanks_preserve_missing_rows(scoring):
+    predictor = Pepsickle(scoring=scoring)
+    frame = predictor.predict_dataframe(
+        ["VAELVHFLL"] * 4, n_flanks=["LSRK"] * 4, c_flanks=["", "L", "LK", "LKY"])
+    assert frame.c_flank.tolist() == ["", "L", "LK", "LKY"]
+    assert frame.score.isna().tolist() == [True, True, True, False]
+
+
+def test_internal_survival_does_not_require_a_c_flank():
+    predictor = Pepsickle(scoring="internal_survival")
+    profile = predictor.cleavage_probs("VAELVHFLL")
+    result = predictor.predict(["VAELVHFLL"])[0]
+    assert result.cleavage.score == pytest.approx(1 - max(profile[:-1]))
 
 
 # -- predict_proteins --
+
+@pytest.mark.parametrize("flank_length", [0, 5])
+def test_protein_end_requires_no_cut_and_preserves_nearby_bonds(predictor, flank_length):
+    protein = "LSRKVAELVHFLLLKYRAR"
+    profile = predictor.cleavage_probs(protein)
+    assert profile[-1] == 0.0
+    windows = predictor.predict_proteins(
+        protein, peptide_lengths=9, flank_length=flank_length)["seq"]
+    for offset, window in enumerate(windows):
+        c = 1.0 if offset + 9 == len(protein) else profile[offset + 8]
+        expected = (profile[offset - 1] * c) ** 0.5 if offset else c
+        assert window.cleavage.score == pytest.approx(expected)
+    assert predictor.predict([protein[-9:]], n_flanks=[protein[:-9]])[0].cleavage is None
+
 
 def test_predict_proteins(predictor):
     result = predictor.predict_proteins({"spike": PROTEIN})
