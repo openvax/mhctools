@@ -25,11 +25,13 @@ backend omits a requested peptide-allele pair rather than returning a shorter
 list. If you scan proteins, remember the window is narrow by default; see
 [peptide lengths](predictors/index.md#peptide-lengths).
 
-## A cleavage score is exactly 0.0
+## A cleavage score is missing or zero
 
-[Pepsickle](predictors/processing.md#pepsickle) and [NetChop](predictors/processing.md#netchop) score the C-terminal bond using the residues that
-follow the peptide. Without `c_flanks=` there is no downstream context, so the
-score is 0.0. Pass flanks or use `predict_proteins()`.
+[Pepsickle](predictors/processing.md#scoring-peptides) leaves the default score
+blank when fewer than three residues follow a supplied peptide.
+[NetChop](predictors/processing.md#netchop) can return zero without downstream
+context. Pass `c_flanks=` for fragments or use `predict_proteins()` for
+complete sequences.
 
 ## `env: python2: No such file or directory`
 

@@ -1,6 +1,20 @@
 # Migration guide
 
-Old spellings that still work, and what replaces them.
+## Pepsickle scoring and weights (4.39.0)
+
+`Pepsickle()` now selects the human epitope weights and combines the two
+boundary scores with `scoring="nterm_cterm"`. To reproduce the previous
+model and formula on fully flanked peptides, use
+`Pepsickle(human_only=False, scoring="cterm_max_internal")`.
+The digestion models retain their population defaults and also use
+`nterm_cterm` for peptide scores. NetChop is unchanged.
+
+For [peptide inputs](predictors/processing.md#scoring-peptides), check
+`result.cleavage is None` before reading its score. Fewer than three
+downstream residues now yield a missing boundary score even with the
+previous formula. For complete proteins, use `predict_proteins()` so
+the final window gets a C-terminal factor of 1. Raw per-site predictions
+from a given set of weights are unchanged.
 
 ## Optional Pepsickle runtime (4.31.0)
 

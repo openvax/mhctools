@@ -569,7 +569,7 @@ def _calis_status():
 
 
 def _pepsickle_status():
-    from .pepsickle import PEPSICKLE_SETUP, resolve_pepsickle_python
+    from .pepsickle import PEPSICKLE_DEFAULT_MODEL, PEPSICKLE_SETUP, resolve_pepsickle_python
 
     # Inventory must neither launch an external worker nor report a host
     # installation's version for an externally configured epitope model.
@@ -582,7 +582,7 @@ def _pepsickle_status():
         return ArtifactStatus(
             "pepsickle", "configured", "pepsickle package", "", worker, False,
             "External interpreter configured. Run mhctools predictors pepsickle "
-            "to inspect the selected worker.", model_name="pepsickle-in-vivo-all-mammal")
+            "to inspect the selected worker.", model_name=PEPSICKLE_DEFAULT_MODEL)
     spec = util.find_spec("pepsickle")
     if spec is None or spec.origin is None:
         return ArtifactStatus(
@@ -608,7 +608,7 @@ def _pepsickle_status():
         manager="pepsickle package",
         version=version,
         software_version=version,
-        model_name="pepsickle-in-vivo-all-mammal",
+        model_name=PEPSICKLE_DEFAULT_MODEL,
         weights_sha256=sha256_file(weights) if ready else "",
         path=str(package_dir),
         fetchable=False,

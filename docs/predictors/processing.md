@@ -55,9 +55,21 @@ and `n_flanks=` where supported, or scan a protein with `predict_proteins()`.
 
 ## Pepsickle
 
-[Pepsickle](#pepsickle) is the in-vivo epitope proteasome model of [Weeder et al.
-(2021)](https://doi.org/10.1093/bioinformatics/btab628). As of 4.31.0, the
-base installation omits the upstream Pepsickle package. Use a separate
+As of 4.39.0, `Pepsickle()` uses the human epitope model and
+`scoring="nterm_cterm"`. It takes the geometric mean of the scores at the
+two peptide boundaries, `sqrt(p_N * p_C)`. Without an N flank it uses
+`p_C` alone. [Weeder et al.](https://doi.org/10.1093/bioinformatics/btab628)
+trained the epitope model on C termini. The N-boundary term is a heuristic
+for ranking peptides. Use `scoring="cterm"` to examine only the C boundary.
+
+For nonhuman or mixed mammalian inputs, select `human_only=False` explicitly.
+[Upstream](https://github.com/pdxgx/pepsickle) describes the smaller human
+training set as experimental. Both digestion families still default to
+all-mammal weights. Only `in-vitro-2` supports human-only digestion weights.
+
+### Setup
+
+The base installation omits the upstream Pepsickle package. Use a separate
 interpreter so its dependencies stay isolated from the host.
 
 With Docker running, run these commands from the
@@ -92,30 +104,41 @@ The other family names are `in-vitro` and `in-vitro-2`. Use the same
 The identity includes the worker's Python executable, model key, package
 versions and SHA-256 hashes of its weights, inference and feature code.
 
+### Scoring peptides
+
 ```python
 from mhctools import Pepsickle
 
 predictor = Pepsickle()
-results = predictor.predict(["SIINFEKL"], c_flanks=["GGG"])
-results[0].cleavage.score        # C-terminal cleavage score
-
-by_protein = predictor.predict_proteins({"TP53": "MEEPQSDPSVEPPLSQETFS"},
-                                        peptide_lengths=[9])
+results = predictor.predict(["VAELVHFLL"], n_flanks=["LSRK"], c_flanks=["LKYRAR"])
+results[0].cleavage.score
 ```
 
-Without `c_flanks` the C-terminal position has no downstream context and
-scores 0.0, so a flank-free call is not a prediction that the peptide is not
-cleaved. For a declared human organism context, prefer
-`Pepsickle(human_only=True)`; use `human_only=False` for nonhuman, mixed, or
-uncertain context. This is a population-selection policy, not an accuracy
-claim: [upstream](https://github.com/pdxgx/pepsickle) labels human-only
-experimental and notes its smaller training set. All-mammal does not establish
-validity for arbitrary non-mammalian organisms. Use
-`isolate_subprocess=True` to run inference in a subprocess (this avoids macOS
-OpenMP crashes). The epitope models are proteasome-type agnostic. The separate
-digestion-trained families support explicit constitutive/immunoproteasome
-selection. These families are exposed per bond through the
-[cleavage API](../cleavage/models.md#proteasome-models).
+* **Peptides or truncated fragments.** Supply at least three C-flank residues.
+  With fewer, `predict()` keeps the row. Its `result.preds[0]` has a score
+  of `None` and `measurement_context.status == "missing"`. The convenience
+  accessor `result.cleavage` returns `None`.
+  Tables show a missing value. This cutoff follows the
+  [two-cohort analysis](https://github.com/openvax/mhctools/issues/815).
+  Supply eight residues on each side when available for the epitope model.
+* **Complete proteins.** Pass a mapping of names to full sequences to
+  `predict_proteins()`. A peptide that ends at the protein C terminus needs
+  no cut, so its C factor is 1. Nearby bonds use the model's terminal padding,
+  even when only one or two residues follow. `flank_length` controls the
+  recorded flanks only. The raw profile still ends in Pepsickle's zero sentinel.
+
+To use the previous model and formula, pass
+`Pepsickle(human_only=False, scoring="cterm_max_internal")`.
+The `*_max_internal` modes penalize the strongest predicted internal site.
+That can suppress hydrophobic ligands with strong internal anchor motifs.
+The `*_mean_internal` modes spread that penalty across sites.
+`internal_survival` returns `1 - max(internal)` and needs no C flank.
+These are optional heuristics. See the [evidence and limits](../technical-report.md#pepsickle-peptide-scores).
+
+Use `isolate_subprocess=True` to avoid macOS OpenMP clashes. The epitope
+models are proteasome-type agnostic. Digestion models require a constitutive
+or immunoproteasome choice. All families support the
+[per-bond cleavage API](../cleavage/models.md#proteasome-models).
 
 ## NetChop
 

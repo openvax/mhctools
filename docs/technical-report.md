@@ -1,6 +1,32 @@
 # Technical report
 
-**MHCTools 4.38.8 · 2026-12-23**
+**MHCTools 4.39.0 · 2026-12-23**
+
+## Pepsickle peptide scores
+
+Version 4.39.0 changes the [Pepsickle](predictors/processing.md#pepsickle)
+peptide score to the geometric mean of the N- and C-boundary scores. The
+epitope family now selects human weights by default. The upstream
+[epitope model](https://doi.org/10.1093/bioinformatics/btab628) learned from
+C termini. Applying it at the N boundary is a ranking heuristic. It does
+not model precursor trimming.
+
+The [analysis in issue 815](https://github.com/openvax/mhctools/issues/815)
+reported 12 observed somatic ligands among 15,126 binding-screened candidates
+across two human tumor cohorts, COLO829 and HCC1395. All 12 had at least one
+strong predicted internal site. Penalizing the strongest site reduced the
+score of observed ligands. On candidates with sufficient flanks, the reported
+mean area under the ROC curve across cohorts was 0.576 for the previous
+all-mammal default, 0.652 for human `nterm_cterm` and 0.666 for human `cterm`.
+The two-boundary score had higher mean area under the precision-recall
+curve than human `cterm` (0.0104 versus 0.0035).
+
+The small positive count limits comparisons. These results motivated the
+Pepsickle defaults only. [Issue 849](https://github.com/openvax/mhctools/issues/849)
+tracks independent evaluation across processing predictors. Regression
+tests use the MAGE-A3 substrate to check aggregation against raw model
+outputs, including the distinction between incomplete context and a
+known protein end.
 
 ## Prediction integrity and native protein scans
 

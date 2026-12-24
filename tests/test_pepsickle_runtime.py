@@ -51,6 +51,7 @@ def test_external_runtime_provenance_and_changed_asset_rejection(monkeypatch):
     for wrapped in (predictor, Panel([predictor])):
         calls.clear()
         pred = wrapped.predict(["SIINFEKL"])[0].preds[0]
+        assert pred.score is None and pred.measurement_context.status == "missing"
         assert pred.predictor_version == result.model.version
         assert pred.software_version == "foreign-package"
         assert pred.weights_sha256 == "a" * 64
@@ -60,6 +61,7 @@ def test_external_runtime_provenance_and_changed_asset_rejection(monkeypatch):
         frame = wrapped.predict_proteins_dataframe(
             {"a": "SIINFEKL", "b": "SIINFEKL"}, peptide_lengths=8)
         assert frame.software_version.tolist() == ["foreign-package"] * 2
+        assert frame.score.tolist() == [1.0, 1.0]
         assert frame.weights_sha256.tolist() == ["a" * 64] * 2
         assert frame.predictor_version.tolist() == [pred.predictor_version] * 2
         assert [request["sequences"] for request in calls] == [["SIINFEKL"], ["SIINFEKL"]]
@@ -95,6 +97,29 @@ def test_runtime_status_validates_family_and_population():
         pepsickle_runtime_status("other")
     with pytest.raises(ValueError, match="human_only"):
         pepsickle_runtime_status("in-vitro", human_only=True)
+
+
+def test_default_population_agrees_across_runtime_catalog_and_inference(monkeypatch):
+    monkeypatch.setenv("PEPSICKLE_PYTHON", sys.executable)
+    monkeypatch.delenv("PEPSICKLE_GB_PYTHON", raising=False)
+    calls = []
+
+    def run(args, input, **kwargs):
+        request = json.loads(input)
+        calls.append((request["model_type"], request["human_only"]))
+        return subprocess.CompletedProcess(args, 0, json.dumps({"identity": foreign_identity()}), "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    for family, human in [("epitope", True), ("in-vitro-2", False), ("in-vitro", False)]:
+        options = dict(model_type=family, proteasome_type=None if family == "epitope" else "I")
+        assert pepsickle_runtime_status(family).available
+        assert calls.pop() == (family, human)
+        assert Pepsickle(**options).human_only is human
+        model = Pepsickle.catalog_cleavage_model(**options)
+        if human:
+            assert model.name == artifact_status("pepsickle").model_name == "pepsickle-in-vivo-human-only"
+        else:
+            assert "all-mammal" in model.name
 
 
 def test_runtime_status_rejects_incomplete_worker_identity(tmp_path):

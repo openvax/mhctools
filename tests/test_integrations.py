@@ -394,6 +394,7 @@ def test_pepsickle_probes_the_interpreters_prediction_selects(tmp_path, monkeypa
         calls.append((command[0], kwargs["timeout"]))
         request = json.loads(kwargs["input"])
         assert request["operation"] == "inventory"
+        assert request["human_only"] is (command[0] == str(normal))
         response = {"identity": dict(
             executable=command[0], package_version="external-1", model_key=request["model_type"],
             weights_sha256=("a" if command[0] == str(normal) else "b") * 64,
@@ -412,6 +413,7 @@ def test_pepsickle_probes_the_interpreters_prediction_selects(tmp_path, monkeypa
     if broken:
         assert status.detail.startswith("PEPSICKLE_GB_PYTHON")
     assert status.software_version == "external-1"
+    assert status.model_name == "pepsickle-in-vivo-human-only"
     assert status.weights_sha256 == "a" * 64
     calls.clear()
     assert artifact_status("pepsickle").status == "configured" and not calls
