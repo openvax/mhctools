@@ -49,12 +49,13 @@ def test_multiple_allele_arguments_combine_with_file_and_predict(tmp_path):
         "HLA-A*02:01", "HLA-B*07:02", "HLA-C*07:02"}
 
 
-def test_repeated_allele_option_keeps_the_last_occurrence():
+def test_repeated_allele_option_keeps_the_last_occurrence(caplog):
     args = _optional_parser().parse_args([
         "--mhc-alleles", "HLA-A*02:01", "HLA-B*07:02",
         "--mhc-alleles", "HLA-C*07:02",
     ])
     assert mhc_alleles_from_args(args) == ["HLA-C*07:02"]
+    assert "Repeated --mhc-alleles replaces earlier values" in caplog.text
 
 
 def test_allele_option_requires_a_value():

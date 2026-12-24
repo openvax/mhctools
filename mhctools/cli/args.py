@@ -209,6 +209,10 @@ class _StoreAlleleArguments(Action):
     """Accept multiple arguments while retaining the embedded CLI's string API."""
 
     def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, ""):
+            logger.warning(
+                "Repeated --mhc-alleles replaces earlier values. "
+                "Supply all alleles after one --mhc-alleles option.")
         setattr(namespace, self.dest, " ".join(values))
 
 
@@ -251,7 +255,7 @@ def add_mhc_args(arg_parser, *, predictor_required=True):
         "--predictor-path",
         "--mhc-predictor-path",
         dest="mhc_predictor_path",
-        help="Path to executable program or model directory "
+        help="Executable or BigMHC, CapHLA or NetCleave installation path "
              "('--mhc-predictor-path' is an alias)",
         default=None,
         required=False)
@@ -260,7 +264,7 @@ def add_mhc_args(arg_parser, *, predictor_required=True):
         "--predictor-models-path",
         "--mhc-predictor-models-path",
         dest="mhc_predictor_models_path",
-        help="Path to models to use with predictor, e.g. mhcflurry "
+        help="Model path for MHCflurry, WEIRDO or NetCleave "
              "('--mhc-predictor-models-path' is an alias).")
 
     mhc_options_arg_group.add_argument(
@@ -268,16 +272,17 @@ def add_mhc_args(arg_parser, *, predictor_required=True):
         help="Isolated pandas<3 Python executable for MixMHCpred or PRIME; "
              "overrides MIXMHCPRED_PYTHON without changing host dependencies.")
 
-    mhc_options_arg_group.add_argument(
+    lengths = mhc_options_arg_group.add_mutually_exclusive_group()
+    lengths.add_argument(
         "--mhc-peptide-lengths",
         type=parse_int_list,
-        help="Peptide lengths to predict, e.g. '9' or '8-12' or '8,9,10'. "
+        help="Distinct positive lengths or ascending ranges, e.g. '9' or '8-12' or '8,9,10'. "
              "Defaults to each predictor's own default lengths (8-12 for "
              "class I predictors supporting 8-12mers such as MHCflurry, "
              "NetMHCpan, MixMHCpred, PRIME, and Pepsickle; 9 for legacy "
              "allele-specific NetMHC/SMM; 15-20 for NetMHCIIpan).")
 
-    mhc_options_arg_group.add_argument(
+    lengths.add_argument(
         "--mhc-epitope-lengths",
         type=parse_int_list,
         help="Deprecated name for --mhc-peptide-lengths")
@@ -296,7 +301,7 @@ def add_mhc_args(arg_parser, *, predictor_required=True):
              "comma/space-separated list. Quote '*' to prevent shell expansion. "
              "E.g. --mhc-alleles 'HLA-A*02:01' 'HLA-B*07:02'. Required (here or via "
              "--mhc-alleles-file) for every allele-specific predictor; "
-             "there is no default allele.")
+             "there is no default allele. Repeating --mhc-alleles replaces earlier values.")
 
     return mhc_options_arg_group
 
@@ -337,6 +342,12 @@ def _flatten_predictor_names(args):
         raise ValueError("MHC predictor required (use --predictor or --mhc-predictor)")
     return names
 
+PATH_PARAMETERS = {
+    "mhc_predictor_path": ("bigmhc_path", "caphla_path", "netcleave_path", "program_name"),
+    "mhc_predictor_models_path": ("models_path", "model_path"),
+}
+
+
 def _build_predictor(cls, name, alleles, peptide_lengths, args):
     """Build a single predictor instance, passing only kwargs it accepts."""
     kwargs = {}
@@ -344,15 +355,13 @@ def _build_predictor(cls, name, alleles, peptide_lengths, args):
         kwargs["alleles"] = alleles
     if peptide_lengths is not None and _cls_accepts(cls, "default_peptide_lengths"):
         kwargs["default_peptide_lengths"] = peptide_lengths
-    if getattr(args, "mhc_predictor_models_path", None) and _cls_accepts(cls, "models_path"):
-        kwargs["models_path"] = args.mhc_predictor_models_path
-    if getattr(args, "mhc_predictor_path", None):
-        if _cls_accepts(cls, "bigmhc_path"):
-            kwargs["bigmhc_path"] = args.mhc_predictor_path
-        elif _cls_accepts(cls, "caphla_path"):
-            kwargs["caphla_path"] = args.mhc_predictor_path
-        elif _cls_accepts(cls, "program_name"):
-            kwargs["program_name"] = args.mhc_predictor_path
+    for attr, parameters in PATH_PARAMETERS.items():
+        path = getattr(args, attr, None)
+        if path:
+            for parameter in parameters:
+                if _cls_accepts(cls, parameter):
+                    kwargs[parameter] = path
+                    break
     if getattr(args, "mixmhcpred_python", None):
         if name == "mixmhcpred":
             kwargs["python_executable"] = args.mixmhcpred_python
@@ -373,6 +382,20 @@ def predictors_from_args(args):
         raise ValueError("--mixmhcpred-python requires MixMHCpred or PRIME selection")
 
     mhc_predictors = _predictor_registry()
+
+    for attr, parameters in PATH_PARAMETERS.items():
+        path = getattr(args, attr, None)
+        if path is None:
+            continue
+        option = "--" + attr.removeprefix("mhc_").replace("_", "-")
+        if not path or not any(_cls_accepts(mhc_predictors[n], param)
+                               for n in names for param in parameters):
+            hint = ""
+            if attr == "mhc_predictor_path" and {"mhcflurry", "mhcflurry-affinity"}.intersection(names):
+                hint = " Use --predictor-models-path for MHCflurry weights."
+            raise ValueError(
+                f"{option} requires a nonempty path and a compatible predictor "
+                f"(selected {', '.join(names)}).{hint}")
 
     # Fetch alleles only if at least one predictor needs them
     needs_alleles = any(_cls_accepts(mhc_predictors[n], "alleles") for n in names)

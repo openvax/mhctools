@@ -176,28 +176,39 @@ def add_input_args(arg_parser):
         help="Path to FASTA file which contains protein sequences")
     return input_group
 
+def finite_threshold(value):
+    """Parse a finite numeric cutoff for a prediction filter."""
+    from argparse import ArgumentTypeError
+
+    number = float(value)
+    if not math.isfinite(number):
+        raise ArgumentTypeError("filter threshold must be finite")
+    return number
+
+
 def add_filter_args(parser):
     filter_group = parser.add_argument_group(
         "Filtering",
         description="Filter predictions before output. "
-        "All active filters must pass for a row to be kept.")
+        "Each cutoff applies only to rows with that measurement. "
+        "Rows missing a filtered field are kept if they pass the other filters.")
     filter_group.add_argument(
         "--max-affinity",
-        type=float,
+        type=finite_threshold,
         default=None,
         help="Keep predictions with affinity (IC50 nM) <= this value. "
              "E.g. --max-affinity 500")
     filter_group.add_argument(
         "--max-percentile-rank",
-        type=float,
+        type=finite_threshold,
         default=None,
         help="Keep predictions with percentile rank <= this value. "
              "E.g. --max-percentile-rank 2")
     filter_group.add_argument(
         "--min-score",
-        type=float,
+        type=finite_threshold,
         default=None,
-        help="Keep predictions with normalized score >= this value. "
+        help="Keep predictions with predictor-specific score >= this value. "
              "E.g. --min-score 0.5")
     return filter_group
 
@@ -221,222 +232,149 @@ def parse_args(args_list=None):
         args_list = sys.argv[1:]
     return arg_parser.parse_args(args_list)
 
-def _extract_sequence_windows(sequence_dict, lengths, flank_length=15):
-    """Extract ``(source_name, offset, peptide, n_flank, c_flank)`` windows."""
-    windows = []
-    for source_name, sequence in sequence_dict.items():
-        seq_len = len(sequence)
-        for length in lengths:
-            for offset in range(0, seq_len - length + 1):
-                peptide = sequence[offset : offset + length]
-                n_flank = sequence[max(0, offset - flank_length) : offset]
-                c_flank = sequence[offset + length : offset + length + flank_length]
-                windows.append((source_name, offset, peptide, n_flank, c_flank))
-    return windows
+def prediction_inputs(args):
+    """Load the CLI input once, naming each occurrence in protein scan mode."""
+    from .._fasta import parse_fasta_dictionary
+
+    fasta = getattr(args, "input_fasta_file", None)
+    if fasta:
+        sequences = parse_fasta_dictionary(fasta)
+        if not sequences:
+            raise ValueError(f"No sequences could be parsed from fasta file: {fasta}")
+        return {name: seq.upper() for name, seq in sequences.items()}
+
+    peptides = getattr(args, "sequence", None)
+    path = getattr(args, "input_peptides_file", None)
+    if path:
+        with open(path) as handle:
+            peptides = [line.strip() for line in handle if line.strip()]
+        if not peptides:
+            raise ValueError(f"No peptide sequences found in file: {path}")
+    if not peptides:
+        raise ValueError(
+            "No input sequences provided, use --sequence, --input-fasta-file, "
+            "or --input-peptides-file")
+    if getattr(args, "extract_subsequences", False):
+        return {f"seq_{i}": seq.upper() for i, seq in enumerate(peptides)}
+    return peptides
 
 
-def _predictions_to_binding_predictions(results, predictor_name, coords=None):
-    """Convert ``PeptideResult`` entries from ``predict()`` into ``BindingPrediction`` rows."""
-    from ..binding_prediction import BindingPrediction
-    from ..pred import Kind
-
-    distinct_kinds = {
-        pred.kind for result in results for pred in result.preds
-    }
-    multi_kind = len(distinct_kinds) > 1
-    rows = []
-    for idx, result in enumerate(results):
-        source_name, offset = coords[idx] if coords is not None else ("", 0)
-        for pred in result.preds:
-            method_name = (
-                "%s:%s" % (predictor_name, pred.kind)
-                if multi_kind else predictor_name
-            )
-            rows.append(BindingPrediction(
-                peptide=pred.peptide,
-                allele=pred.allele or "",
-                score=pred.score,
-                affinity=pred.value if pred.kind == Kind.pMHC_affinity else None,
-                percentile_rank=pred.percentile_rank,
-                source_sequence_name=source_name,
-                offset=offset,
-                prediction_method_name=method_name,
-            ))
-    return rows
-
-
-def _run_new_model_predictor(predictor, predictor_name, args):
-    """Run a new-model predictor implementing ``predict()`` on CLI inputs."""
+def protein_scan_results(predictor, sequences, lengths):
+    """Yield checked (source, offset, result) triples for a protein scan."""
     import inspect
 
-    input_fasta_file = getattr(args, "input_fasta_file", None)
-    sequence = getattr(args, "sequence", None)
-    input_peptides_file = getattr(args, "input_peptides_file", None)
-    extract_subsequences = bool(getattr(args, "extract_subsequences", False))
+    from ..base_predictor import _peptide_contexts
+    from ..pred import aligned_peptide_results
 
-    if input_fasta_file:
-        from .._fasta import parse_fasta_dictionary
+    if callable(getattr(predictor, "predict_proteins", None)):
+        # Native scans can share inference across a protein and use its full
+        # context. Validate locations without building a second window list.
+        batches = predictor.predict_proteins(sequences, peptide_lengths=lengths)
+        unexpected = batches.keys() - sequences.keys()
+        if unexpected:
+            raise ValueError(f"Unexpected protein sources: {unexpected}")
+        for name, sequence in sequences.items():
+            positions = ((offset, length) for length in lengths
+                         for offset in range(len(sequence) - length + 1))
+            for (offset, length), result in zip(positions, batches.get(name, ()), strict=True):
+                for pred in result.preds:
+                    if (pred.source_sequence_name != name or pred.offset != offset
+                            or pred.peptide != sequence[offset:offset + length]):
+                        raise ValueError(
+                            f"Prediction does not match {name} at offset {offset} "
+                            f"for peptide length {length}")
+                yield name, offset, result
+        return
 
-        sequence_dict = parse_fasta_dictionary(input_fasta_file)
-        if not sequence_dict:
-            raise ValueError(
-                "No sequences could be parsed from fasta file: %s" % (
-                    input_fasta_file,))
-        sequence_dict = {
-            key: value.upper() for key, value in sequence_dict.items()
-        }
-        needs_windows = True
-    elif sequence:
-        peptides = [str(seq) for seq in sequence]
-        if extract_subsequences:
-            sequence_dict = {
-                "seq_%d" % i: seq.upper() for i, seq in enumerate(peptides)
-            }
-            needs_windows = True
-        else:
-            needs_windows = False
-    elif input_peptides_file:
-        with open(input_peptides_file) as f:
-            peptides = [line.strip() for line in f if line.strip()]
-        if not peptides:
-            raise ValueError(
-                "No peptide sequences found in file: %s" % (
-                    input_peptides_file,))
-        if extract_subsequences:
-            sequence_dict = {
-                "seq_%d" % i: seq.upper() for i, seq in enumerate(peptides)
-            }
-            needs_windows = True
-        else:
-            needs_windows = False
-    else:
-        raise ValueError(
-            ("No input sequences provided, "
-             "use --sequence, --input-fasta-file, or input-peptides-file"))
-
-    if not needs_windows:
-        results = predictor.predict(peptides)
-        return _predictions_to_binding_predictions(results, predictor_name)
-
-    lengths = (
-        getattr(args, "mhc_peptide_lengths", None)
-        or getattr(args, "mhc_epitope_lengths", None)
-        or getattr(predictor, "default_peptide_lengths", None)
-    )
-    if not lengths:
-        raise ValueError(
-            "%s has no default_peptide_lengths for subsequence extraction; "
-            "pass --mhc-peptide-lengths, supply whole peptides without "
-            "--extract-subsequences, or use `mhctools predict-table`."
-            % type(predictor).__name__)
-    if isinstance(lengths, int):
-        lengths = [lengths]
-
-    windows = _extract_sequence_windows(sequence_dict, lengths)
+    parameters = inspect.signature(predictor.predict).parameters
+    use_flanks = ("n_flanks" in parameters and "c_flanks" in parameters
+                  and getattr(predictor, "uses_flanking_sequences", True))
+    windows = _peptide_contexts(sequences, lengths, flank_length=15 if use_flanks else 0)
     if not windows:
-        return []
-
-    sig = inspect.signature(predictor.predict)
-    accepts_flanks = (
-        "n_flanks" in sig.parameters and "c_flanks" in sig.parameters
-    )
-    if accepts_flanks:
-        keys = [(pep, nf, cf) for _, _, pep, nf, cf in windows]
-        unique_keys = list(dict.fromkeys(keys))
-        unique_results = predictor.predict(
-            [k[0] for k in unique_keys],
-            n_flanks=[k[1] for k in unique_keys],
-            c_flanks=[k[2] for k in unique_keys],
-        )
-        result_by_key = dict(zip(unique_keys, unique_results))
-        expanded = [result_by_key[key] for key in keys]
-    else:
-        peps = [pep for _, _, pep, _, _ in windows]
-        unique_peps = list(dict.fromkeys(peps))
-        unique_results = predictor.predict(unique_peps)
-        result_by_pep = dict(zip(unique_peps, unique_results))
-        expanded = [result_by_pep[pep] for pep in peps]
-
-    coords = [(source_name, offset) for source_name, offset, _, _, _ in windows]
-    return _predictions_to_binding_predictions(
-        expanded, predictor_name, coords=coords)
+        return
+    keys = [(w.peptide, w.n_flank, w.c_flank) for w in windows]
+    unique = dict.fromkeys(keys)
+    peptides = [key[0] for key in unique]
+    flanks = {}
+    if use_flanks:
+        flanks = dict(n_flanks=[key[1] for key in unique], c_flanks=[key[2] for key in unique])
+    checked = aligned_peptide_results(peptides, predictor.predict(peptides, **flanks), **flanks)
+    by_key = dict(zip(unique, checked, strict=True))
+    for window, key in zip(windows, keys, strict=True):
+        yield window.source_sequence_name, window.offset, by_key[key]
 
 
-def _run_single_predictor(predictor, args, predictor_name=None):
-    if not hasattr(predictor, "predict_peptides"):
-        if hasattr(predictor, "predict"):
-            return _run_new_model_predictor(
-                predictor,
-                predictor_name or type(predictor).__name__.lower(),
-                args,
-            )
+def _run_single_predictor(predictor, args, predictor_name=None, *, inputs=None):
+    from .._validation import scan_lengths
+    from ..base_predictor import BasePredictor
+    from ..binding_prediction import BindingPrediction
+    from ..pred import Kind, aligned_peptide_results
+
+    legacy = getattr(predictor, "predict_peptides", None)
+    has_legacy = (
+        callable(legacy)
+        and getattr(legacy, "__func__", legacy) is not BasePredictor.predict_peptides)
+    if not has_legacy and not callable(getattr(predictor, "predict", None)):
         raise ValueError(
-            "%s does not support this command. Use `mhctools predict-table` instead."
-            % type(predictor).__name__)
-    if args.input_fasta_file:
-        from .._fasta import parse_fasta_dictionary
+            f"{type(predictor).__name__} does not support this command. "
+            "Use `mhctools predict-table` instead.")
+    if inputs is None:
+        inputs = prediction_inputs(args)
+    name = predictor_name or type(predictor).__name__.lower()
+    scanning = isinstance(inputs, dict)
 
-        input_dictionary = parse_fasta_dictionary(args.input_fasta_file)
-        if not input_dictionary:
+    if has_legacy:
+        # Preserve the established affinity-only CLI for dual-API predictors.
+        rows = predictor.predict_subsequences(inputs) if scanning else predictor.predict_peptides(inputs)
+        updates = {} if scanning else dict(source_sequence_name="", offset=0)
+        return [row.clone_with_updates(prediction_method_name=name, **updates) for row in rows]
+
+    if scanning:
+        lengths = (getattr(args, "mhc_peptide_lengths", None)
+                   or getattr(args, "mhc_epitope_lengths", None)
+                   or getattr(predictor, "default_peptide_lengths", None))
+        if not lengths:
             raise ValueError(
-                "No sequences could be parsed from fasta file: %s" % (
-                    args.input_fasta_file,))
-        # Capitalize sequences
-        input_dictionary = dict(
-            (key, value.upper()) for (key, value) in input_dictionary.items())
-        return predictor.predict_subsequences(input_dictionary)
-    elif args.sequence:
-        if args.extract_subsequences:
-            return predictor.predict_subsequences(args.sequence)
-        else:
-            return predictor.predict_peptides(args.sequence)
-    elif args.input_peptides_file:
-        with open(args.input_peptides_file) as f:
-            peptides = [line.strip() for line in f if line.strip()]
-        if not peptides:
-            raise ValueError(
-                "No peptide sequences found in file: %s" % (
-                    args.input_peptides_file,))
-        if args.extract_subsequences:
-            return predictor.predict_subsequences(peptides)
-        else:
-            return predictor.predict_peptides(peptides)
+                f"{name} has no default_peptide_lengths for subsequence extraction. "
+                "Pass --mhc-peptide-lengths or supply whole peptides.")
+        results = protein_scan_results(predictor, inputs, scan_lengths(lengths))
     else:
-        raise ValueError(
-            ("No input sequences provided, "
-             "use --sequence, --input-fasta-file, or input-peptides-file"))
+        checked = aligned_peptide_results(inputs, predictor.predict(inputs))
+        results = (("", 0, result) for result in checked)
+
+    # A predictor can return a one-shot iterator. Keep each position paired
+    # with the result while determining whether kind labels are needed.
+    located = list(results)
+    kinds = {pred.kind for _, _, result in located for pred in result.preds}
+    return [
+        BindingPrediction(
+            peptide=pred.peptide,
+            allele=pred.allele or "",
+            score=pred.score,
+            affinity=pred.value if pred.kind == Kind.pMHC_affinity else None,
+            percentile_rank=pred.percentile_rank,
+            source_sequence_name=source,
+            offset=offset,
+            prediction_method_name=f"{name}:{pred.kind}" if len(kinds) > 1 else name)
+        for source, offset, result in located for pred in result.preds
+    ]
 
 
 def run_predictor(args):
     from mhctools.binding_prediction_collection import BindingPredictionCollection
+
+    inputs = prediction_inputs(args)
     predictors = predictors_from_args(args)
-    predictor_names = _flatten_predictor_names(args)
-    has_source_coordinates = bool(
-        args.input_fasta_file or args.extract_subsequences)
     all_predictions = []
-    for predictor_name, predictor in zip(predictor_names, predictors):
-        results = _run_single_predictor(
-            predictor, args, predictor_name=predictor_name)
-        is_new_model = not hasattr(predictor, "predict_peptides")
-        for prediction in results:
-            updates = {}
-            if not is_new_model:
-                updates["prediction_method_name"] = predictor_name
-            if not has_source_coordinates:
-                # Names such as PEPLIST / Sequence and row-number offsets are
-                # scratch-file details emitted by some wrapped tools. Plain
-                # peptide input has no source coordinates, so expose the same
-                # representation regardless of predictor.
-                updates.update(source_sequence_name="", offset=0)
-            all_predictions.append(
-                prediction.clone_with_updates(**updates)
-                if updates else prediction)
-    if has_source_coordinates:
+    for name, predictor in zip(_flatten_predictor_names(args), predictors, strict=True):
+        all_predictions.extend(_run_single_predictor(predictor, args, name, inputs=inputs))
+    if isinstance(inputs, dict):
         all_predictions.sort(key=lambda prediction: (
             prediction.source_sequence_name or "",
             prediction.offset,
         ))
     return BindingPredictionCollection(all_predictions)
+
 
 def apply_filters(df, args):
     """Apply --max-affinity, --max-percentile-rank, --min-score filters."""

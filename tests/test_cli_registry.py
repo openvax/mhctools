@@ -547,3 +547,50 @@ def test_predictor_without_predict_methods_still_directs_to_predict_table():
 
     with pytest.raises(ValueError, match="predict-table"):
         _run_single_predictor(_Unsupported(), Namespace())
+
+
+@pytest.mark.parametrize("option", ["--mhc-peptide-lengths", "--mhc-epitope-lengths"])
+@pytest.mark.parametrize("lengths", ["", ",", "11-8", "9,11-8", "0", "9,9", "8-10,10", "9,"])
+def test_shared_parser_rejects_bad_lengths(option, lengths):
+    with pytest.raises(SystemExit):
+        make_mhc_arg_parser().parse_args(["--predictor", "random", option, lengths])
+
+
+def test_shared_parser_rejects_competing_length_options():
+    with pytest.raises(SystemExit):
+        make_mhc_arg_parser().parse_args([
+            "--predictor", "random", "--mhc-peptide-lengths", "9", "--mhc-epitope-lengths", "8"])
+
+
+@pytest.mark.parametrize("model,flag", [
+    ("mhcflurry", "--predictor-path"), ("calis", "--mhc-predictor-path"),
+    ("random,calis", "--predictor-models-path"), ("calis", "--mhc-predictor-models-path")])
+def test_predictor_paths_require_a_consumer(model, flag):
+    args = make_mhc_arg_parser().parse_args([
+        "--predictor", model, "--mhc-alleles", "A0201", flag, "/absent"])
+    with pytest.raises(ValueError, match="compatible predictor"):
+        predictors_from_args(args)
+
+
+@pytest.mark.parametrize("name,mhc_class", [("netcleave-i", "I"), ("netcleave-ii", "II")])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_netcleave_alias_constructor_uses_real_parameters(tmp_path, name, mhc_class, mixed):
+    from mhctools.netcleave import NetCleave
+
+    from tests.snapshot_fixtures import populate_snapshot
+
+    populate_snapshot(tmp_path, "netcleave")
+    model = tmp_path / "weights"
+    model.mkdir()
+    (model / "weights_model.h5").touch()
+    argv = ["--predictor", name, "--predictor-path", str(tmp_path),
+            "--predictor-models-path", str(model), "--mhc-peptide-lengths", "9"]
+    if mixed:
+        argv.extend(["--predictor", "random", "--mhc-alleles", "A0201"])
+    models = predictors_from_args(make_mhc_arg_parser().parse_args(argv))
+    assert isinstance(models[0], NetCleave)
+    assert models[0].mhc_class == mhc_class
+    assert models[0].netcleave_dir == str(tmp_path)
+    assert models[0].model_path == str(model)
+    if mixed:
+        assert models[1].alleles == ["HLA-A*02:01"]

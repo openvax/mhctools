@@ -72,7 +72,15 @@ their input is a peptide plus a TCR.
 ```
 
 Keep the quotes so the shell does not expand `*` to filenames or reject an
-unmatched pattern. `--mhc-alleles-file` takes one allele per line.
+unmatched pattern. Use one `--mhc-alleles` flag with all the values.
+Repeating it replaces the previous values and emits a warning.
+`--mhc-alleles-file` adds one allele per line.
+
+Use `--predictor-path` for an executable or a BigMHC, CapHLA or NetCleave
+installation. Use `--predictor-models-path` for MHCflurry, WEIRDO or
+NetCleave model files. In a mixed panel each override applies to every
+compatible predictor. If no selected predictor accepts it, the CLI fails
+before loading a model.
 
 ## Predict for peptides you supply
 
@@ -102,6 +110,26 @@ including peptide and allele files.
 mhctools --sequence AAAQQQSIINFEKL --extract-subsequences \
     --mhc-peptide-lengths 8-10 --mhc-predictor mhcflurry --mhc-alleles A0201
 ```
+
+Use distinct positive lengths or ascending inclusive ranges, for example
+`--mhc-peptide-lengths 8,9,11-13`. The deprecated `--mhc-epitope-lengths`
+option is mutually exclusive with `--mhc-peptide-lengths`.
+
+When scanning unnamed sequences from the command line or a peptide file,
+the first source is `seq_0`, the second is `seq_1` and so on. Repeated
+sequences keep distinct IDs. Every predictor sees the same uppercase
+source sequence and reports zero-based offsets. Processing predictors
+with a native protein scanner use the same context as `predict_proteins`.
+The CLI uses the legacy affinity output for predictors that implement
+both interfaces. Use `predict-table` to select additional measurements.
+
+## Filter predictions
+
+`--max-affinity`, `--max-percentile-rank` and `--min-score` take finite
+cutoffs. Each row must pass all cutoffs for fields it reports. Missing
+fields are exempt. For example, `--max-affinity 500` leaves Calis rows in
+the output because Calis reports no affinity. Score scales are specific
+to each predictor.
 
 ## Annotate a table (`predict-table`)
 
