@@ -441,8 +441,13 @@ if TYPE_CHECKING:
         mhcflurry_model_versions as mhcflurry_model_versions,
         mhcflurry_weights_sha256 as mhcflurry_weights_sha256,
     )
+    from .class1_presentation import (
+        Class1Presentation as Class1Presentation,
+        presentation_contributions as presentation_contributions,
+    )
     from .class1_processing import (
         CLASS1_PROCESSING_MODES as CLASS1_PROCESSING_MODES,
+        Class1Processing as Class1Processing,
         Class1ProcessingPredictor as Class1ProcessingPredictor,
         DEFAULT_CLASS1_PROCESSING_WEIGHTS as DEFAULT_CLASS1_PROCESSING_WEIGHTS,
         MECHANISTIC_CLASS1_PROCESSING_WEIGHTS as MECHANISTIC_CLASS1_PROCESSING_WEIGHTS,
@@ -733,7 +738,10 @@ _LAZY_IMPORTS = {
     "mhcflurry_composite_version": (".mhcflurry", "mhcflurry_composite_version"),
     "mhcflurry_model_versions": (".mhcflurry", "mhcflurry_model_versions"),
     "mhcflurry_weights_sha256": (".mhcflurry", "mhcflurry_weights_sha256"),
+    "Class1Presentation": (".class1_presentation", "Class1Presentation"),
+    "presentation_contributions": (".class1_presentation", "presentation_contributions"),
     "CLASS1_PROCESSING_MODES": (".class1_processing", "CLASS1_PROCESSING_MODES"),
+    "Class1Processing": (".class1_processing", "Class1Processing"),
     "Class1ProcessingPredictor": (".class1_processing", "Class1ProcessingPredictor"),
     "DEFAULT_CLASS1_PROCESSING_WEIGHTS": (".class1_processing", "DEFAULT_CLASS1_PROCESSING_WEIGHTS"),
     "MECHANISTIC_CLASS1_PROCESSING_WEIGHTS": (".class1_processing", "MECHANISTIC_CLASS1_PROCESSING_WEIGHTS"),
@@ -769,7 +777,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.40.0"
+__version__ = "4.41.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

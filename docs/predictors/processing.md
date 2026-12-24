@@ -45,9 +45,11 @@ Each emits one kind, available through a dedicated result accessor:
 | `tap_transport` | `result.tap_transport` | [DeepTAP](#deeptap) |
 | `erap_trimming` | `result.erap_trimming` | [ERAMER](#eramer) |
 
-The `antigen_processing` kind is specifically [MHCflurry](binding.md#mhcflurry)'s combined processing
-score (`result.processing`); it is not the name of a compartment or a complete
-simulation of antigen processing. See [MHCflurry](binding.md#mhcflurry).
+The `antigen_processing` kind covers both [MHCflurry](binding.md#mhcflurry)
+and [Class1Processing](#class1processingpredictor). When both are present,
+`result.processing` and the processing column in `predict-table` select
+the composite. Use `result.filter(predictor_name="mhcflurry_processing")`
+to inspect the standalone MHCflurry component.
 
 Proteasome predictors summarize cleavage evidence into a peptide-level score.
 C-terminal scores depend on the residues after the peptide. Pass `c_flanks=`
@@ -225,7 +227,7 @@ TAP (transporter associated with antigen processing) shuttles cytosolic
 peptides into the ER for MHC-I loading. It is a distinct step from proteasomal
 cleavage.
 
-[DeepTAP](#deeptap) is a BiGRU that scores each peptide once, independent of allele,
+[DeepTAP](https://pubmed.ncbi.nlm.nih.gov/37454505/) is a BiGRU that scores each peptide once, independent of allele,
 like the cleavage predictors. It emits one `tap_transport` prediction per
 peptide with an empty `allele`. `score` is in 0-1 (higher = stronger TAP
 binding); in `task_type="reg"` mode the predicted affinity in nM is also
@@ -256,14 +258,17 @@ When `n_flanks` are supplied (or via `predict_proteins()`), `DeepTAP` evaluates
 N-terminally extended cytosolic precursor substrates `n_flank[-k:] + peptide`
 across `precursor_overhangs` (default `(0, 1, 2, 3, 4)`, capped at 17 aa) and
 aggregates back onto the trimmed mature epitope (`aggregation="max"` or
-`"mean"`).
+`"mean"`). The mature peptide is the candidate for `k=0`. A C-terminal
+flank is recorded as metadata and never enters the TAP substrate.
+The [presentation model](binding.md#class1presentation) uses the mean
+for `k=3,4`. When neither extension fits it omits the TAP contribution.
 
 ## ERAMER
 
 ERAP1 trims the N-termini of 9–16mer precursor peptides in the ER down to the
 8–10mers MHC-I presents, the step between TAP transport and MHC loading.
 
-[ERAMER](#eramer) scores a precursor by averaging a per-length position-weight-matrix
+[ERAMER](https://pubmed.ncbi.nlm.nih.gov/38925438/) scores a precursor by averaging a per-length position-weight-matrix
 specificity over each residue trimmed off as it is cut toward a target epitope
 length. It is allele-independent, emitting one `erap_trimming` prediction per
 peptide, with `score` roughly −1…1 (higher = more likely trimmed).
@@ -309,28 +314,39 @@ results[0].processing.score
 
 ## Class1ProcessingPredictor
 
-`Class1ProcessingPredictor` combines flank-aware MHC-I processing models into a
-calibrated, batch-invariant composite score on trimmed mature epitopes while
-also returning every active component prediction in the same `PeptideResult`:
+`Class1Processing` (also exported as `Class1ProcessingPredictor`) combines flank-aware MHC-I processing models into a
+calibrated, batch-invariant composite score on trimmed mature epitopes.
+Each `PeptideResult` includes all available components.
 
-- `mode="default"`: `0.6 * z_ref(mhcflurry_processing) + 0.4 * z_ref(deeptap_precursor)`
-  using fixed Ensembl GRCh38 human-proteome reference calibration statistics.
-- `mode="mechanistic"`: `0.5 * z_ref(pepsickle_human_cterm) + 0.5 * z_ref(deeptap_precursor)`
-  (zero-MHCflurry composite for pairing orthogonally with NetMHCpan, MixMHCpred,
-  or BigMHC).
+- `mode="default"` assigns 60% to MHCflurry processing and 40% to DeepTAP.
+- `mode="mechanistic"` assigns 50% to Pepsickle human C-terminal cleavage
+  and 50% to DeepTAP.
+
+Both modes standardize the component scores against the Ensembl GRCh38
+human proteome. The default DeepTAP aggregation takes the maximum over
+the mature peptide and available extensions of one to four residues.
 
 ```python
-from mhctools import Class1ProcessingPredictor
+from mhctools import Class1Processing
 
-predictor = Class1ProcessingPredictor(mode="default", include_pepsickle=True)
+predictor = Class1Processing(mode="mechanistic", include_eramer=True)
 results = predictor.predict(
     ["SIINFEKL"], n_flanks=["SGLEQLK"], c_flanks=["TEWTSSN"])
-composite = results[0].filter(predictor_name="class1_processing")[0]
+composite = results[0].processing
 composite.score, composite.percentile_rank
 # Individual component predictions are included on the same PeptideResult:
 results[0].tap_transport.score
 results[0].cleavage.score
+results[0].erap_trimming.score
 ```
+
+ERAMER adds a separate estimate of trimming toward the requested length
+when a valid upstream precursor exists. It does not evaluate whether
+trimming stops there.
+These models aggregate precursor scores independently. A high score
+therefore does not establish that one particular precursor was produced,
+transported, trimmed and loaded onto MHC. Neither mode requires an allele,
+binding predictor or RNA measurement.
 
 When placed inside a `Panel` after `MHCflurry`, `DeepTAP`, `Pepsickle`, or
 `ERAMER`, `Class1ProcessingPredictor` automatically reuses cached upstream

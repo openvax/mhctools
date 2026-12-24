@@ -52,6 +52,7 @@ from .base_predictor import (
 from .deeptap import (
     DEFAULT_DEEPTAP_PRECURSOR_OVERHANGS,
     DeepTAP,
+    expand_tap_precursors,
     normalize_precursor_overhangs,
 )
 from .eramer import DEFAULT_ERAMER_PRECURSOR_OVERHANGS, ERAMER
@@ -353,6 +354,7 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
     """
 
     mhc_class = "I"
+    default_peptide_lengths = DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 
     def __init__(
             self,
@@ -599,7 +601,9 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
         mf_pred = self._get_mhcflurry() if self.uses_mhcflurry else None
         tap_pred = self._get_deeptap() if self.uses_deeptap else None
         pep_pred = self._get_pepsickle() if self.uses_pepsickle else None
-        er_pred = self._get_eramer() if self.uses_eramer else None
+        # Without upstream sequence ERAMER would interpret the mature target
+        # itself as a precursor for a different, shorter epitope.
+        er_pred = self._get_eramer() if self.uses_eramer and any(recorded_n) else None
 
         mf_results = (
             _call_component_predictor(
@@ -628,13 +632,17 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
         emit_er = not getattr(er_pred, "_is_panel_cache", False)
 
         cal = load_processing_calibration() if self._calibration is None else self._calibration
-        ref_keys = self._reference_keys(
-            has_n_flanks=n_flank_list is not None and any(n_flank_list),
-            has_flanks=(
-                (n_flank_list is not None and any(n_flank_list))
-                or (c_flank_list is not None and any(c_flank_list))
-            ),
-        )
+        # MHCflurry selects its flanked model even at an explicitly supplied
+        # empty protein boundary. DeepTAP needs an actual extension per peptide.
+        mf_source = getattr(mf_pred, "_source", mf_pred)
+        flanked = (n_flank_list is not None or c_flank_list is not None) and getattr(
+            mf_source, "use_flanks", True)
+        references = {
+            extended: self._reference_keys(has_n_flanks=extended, has_flanks=flanked)
+            for extended in (False, True)}
+        tap_source = getattr(tap_pred, "_source", tap_pred)
+        extensions = tuple(k for k in getattr(
+            tap_source, "precursor_overhangs", self.precursor_overhangs) if k > 0)
 
         results: list[PeptideResult] = []
         for idx, (pep, nf, cf) in enumerate(zip(peptide_list, recorded_n, recorded_c)):
@@ -682,8 +690,9 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
             has_weighted = any(
                 name in component_scores for name in self.weights)
             if has_weighted:
+                extended = bool(nf and expand_tap_precursors(pep, nf, extensions))
                 comp_score, _z_val, comp_pct = combine_processing_scores(
-                    component_scores, self.weights, ref_keys, cal)
+                    component_scores, self.weights, references[extended], cal)
                 all_preds.append(Prediction(
                     kind=Kind.antigen_processing,
                     score=comp_score,
@@ -698,6 +707,10 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
             results.append(PeptideResult(preds=tuple(all_preds)))
         return results
 
+    def predict_with_flanks(self, peptides, n_flanks, c_flanks):
+        """Score mature epitopes with aligned upstream and downstream sequences."""
+        return self.predict(peptides, n_flanks=n_flanks, c_flanks=c_flanks)
+
     def predict_proteins(
             self,
             sequence_dict: Any,
@@ -705,10 +718,7 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
             flank_length: int | None = None) -> dict[str, list[PeptideResult]]:
         """Predict combined and per-component processing across protein sequences."""
         sequence_dict = _normalize_sequence_dict(sequence_dict)
-        lengths = (
-            DEFAULT_CLASS_I_PEPTIDE_LENGTHS
-            if peptide_lengths is None else peptide_lengths
-        )
+        lengths = self.default_peptide_lengths if peptide_lengths is None else peptide_lengths
         record_flank = self.flank_length if flank_length is None else int(flank_length)
         need_n, need_c = self.protein_input_flank_lengths()
         n_flank_len = max(record_flank, need_n)
@@ -759,3 +769,7 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
             flank_length=flank_length,
         )
         return peptide_results_dataframe(results, sample_name)
+
+
+# Both names denote the same panel-compatible predictor introduced in 4.40.
+Class1Processing = Class1ProcessingPredictor

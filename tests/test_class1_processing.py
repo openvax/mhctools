@@ -372,3 +372,34 @@ def test_class1_processing_end_to_end_positive_controls():
     }
     assert by_pep["SIINFEKL"] > by_pep["KADDDKPGA"]
     assert by_pep["YLSVILLKY"] > by_pep["KADDDKPGA"]
+
+
+def test_processing_boundary_reference_and_composite_in_tables():
+    import pandas as pd
+
+    predictor = mhctools.Class1Processing(
+        mhcflurry_predictor=_StubProcessing(
+            Kind.antigen_processing, "mhcflurry_processing", lambda *args: 0.9),
+        deeptap_predictor=_StubProcessing(
+            Kind.tap_transport, "deeptap_cla", lambda *args: 0.1))
+    row = predictor.predict(["SLLQHLIGL"], n_flanks=[""])[0]
+    assert row.processing.predictor_name == "class1_processing"
+    assert row.filter(predictor_name="mhcflurry_processing")[0].score == 0.9
+    table = pd.DataFrame({"peptide": ["SLLQHLIGL"] * 2, "n_flank": ["", "LQCL"]})
+    annotated = mhctools.annotate_table(
+        table, [mhctools.AnnotationSpec(predictor, "combined", "processing")])
+    assert annotated.combined.iloc[0] == row.processing.score
+    assert annotated.combined.iloc[0] != annotated.combined.iloc[1]
+
+
+def test_eramer_never_trims_unflanked_mature_inputs():
+    eramer = _StubProcessing(Kind.erap_trimming, "eramer", lambda *args: 0.21)
+    predictor = mhctools.Class1Processing(
+        weights={"deeptap": 1}, eramer_predictor=eramer,
+        deeptap_predictor=_StubProcessing(
+            Kind.tap_transport, "deeptap_cla", lambda *args: 0.5))
+    rows = predictor.predict(["SIINFEKL", "SLLQHLIGL"], c_flanks=["T", "L"])
+    assert eramer.calls == 0 and all(row.erap_trimming is None for row in rows)
+    [row] = predictor.predict_with_flanks(["SIINFEKL"], ["GLEQLK"], ["T"])
+    assert row.erap_trimming.score == 0.21
+    assert eramer.last_flanks == (["GLEQLK"], ["T"])
