@@ -42,7 +42,9 @@ def make_arg_parser():
     parser.add_argument(
         "--input",
         required=True,
-        help="Input CSV (.csv, .bz2, .gz). Each row must match the header width.")
+        help="Input CSV (.csv, .bz2, .gz). Each row must match the header width. "
+             "class1-presentation uses optional n_flank, c_flank and alt_tpm columns. "
+             "Blank alt_tpm cells use the RNA-free model.")
     parser.add_argument(
         "--out",
         required=True,

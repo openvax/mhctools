@@ -204,6 +204,65 @@ active default release. The modern prediction and DataFrame APIs retain the
 version; legacy `BindingPrediction` objects keep their original unversioned
 schema.
 
+## Class1Presentation
+
+`Class1Presentation` ranks class I candidates using MHCflurry presentation,
+NetMHCpan 4.2 binding and eluted-ligand ranks, and [DeepTAP](processing.md#deeptap)
+when an upstream extension fits. It accepts the same peptide and flank inputs
+as [MHCflurry](#mhcflurry). Install the MHCflurry presentation weights and
+licensed [NetMHCpan 4.2](#netmhcpan) executable. Flanked predictions also
+need the DeepTAP runtime when an eligible precursor exists.
+
+```python
+from mhctools import Class1Presentation
+
+model = Class1Presentation(alleles=["HLA-A*02:01", "HLA-B*07:02"])
+peptides = ["SLLQHLIGL", "EVDPIGHLY"]
+rows = model.predict(peptides, n_flanks=["LQCL", "KVAEL"],
+                     c_flanks=["L", "R"], alt_tpm=[8.0, 0.0])
+scores = [row.presentation.score for row in rows]
+
+# Inspect the same model without RNA.
+for result, evidence in model.predict_with_contributions(
+        peptides, n_flanks=["LQCL", "KVAEL"], c_flanks=["L", "R"]):
+    for record in evidence:
+        print(result.peptide, record["precursors"], record["contributions"])
+```
+
+The example uses illustrative flanks and expression. Supply real upstream
+and downstream context in sequence order. `alt_tpm` is the expression
+attributable to the variant in transcripts per million. Pass a scalar for
+all inputs or one value per peptide. Zero is a measurement. Omit the
+argument or use `None` for an occurrence with unknown expression. The
+two models have different weights, so use one RNA setting throughout a
+ranking when possible. `predict_proteins` and `predict_proteins_dataframe`
+accept a scalar or a mapping from protein name to TPM.
+
+The default allele mode follows MHCflurry. For a joint genotype, the
+model takes the best BA and EL ranks independently. Different alleles
+can contribute, so multi-allele joint scores have an empty `allele`.
+Use `presentation_allele_mode="per_allele"` to require all terms to refer
+to the same allele. The evidence records include the three contributing
+alleles, raw scores, ranks, precursors and additive contributions.
+
+Only the composite occupies `result.presentation`. Its higher-is-better
+score has no calibrated percentile or probability interpretation.
+`result.processing` contains the MHCflurry component. Use
+[Class1Processing](processing.md#class1processingpredictor) for the independent
+processing composite. The legacy `predict_peptides` API returns affinity.
+
+```bash
+mhctools --predictor class1-presentation --mhc-alleles HLA-A*02:01 \
+  --sequence SLLQHLIGL EVDPIGHLY --alt-tpm 8 0
+mhctools predict-table --input peptides.csv --out scores.csv \
+  --alleles-column alleles --predictor class1-presentation
+```
+
+The table command reads `peptide` and the indicated allele column, plus
+optional `n_flank`, `c_flank` and `alt_tpm`. Blank TPM cells select the
+RNA-free score. See the [technical report](../technical-report.md#class-i-presentation-ranking)
+for the formula, reference populations and evaluation limits.
+
 ## MHCPrime
 
 [MHCPrime](https://github.com/ntranoslab/MHCPrime) scores class I presentation

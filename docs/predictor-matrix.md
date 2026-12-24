@@ -23,6 +23,7 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 | [NetMHCIIpan 4.3 / 4.1 / 4.0 / 3.x](predictors/binding.md#netmhciipan) | II | peptides + alleles |
 | [NetMHCstabpan](predictors/binding.md#netmhcstabpan) | I | peptides + alleles |
 | [MHCflurry](predictors/binding.md#mhcflurry) | I | peptides + alleles (flanks optional) |
+| [Class1Presentation](predictors/binding.md#class1presentation) | I | peptides + alleles (optional flanks and alt_tpm) |
 | [BigMHC](predictors/binding.md#bigmhc) | I | peptides + alleles |
 | [CapHLA](predictors/binding.md#caphla) | I and II | peptides + alleles |
 | [MixMHCpred](predictors/binding.md#mixmhcpred) | I | peptides + alleles |
@@ -106,6 +107,15 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 - Default scanning lengths: 8-12 (8-15 supported)
 - Installation: `mhctools fetch mhcflurry`
 - License: open
+
+### Class1Presentation
+
+- Python classes: `Class1Presentation`
+- CLI names: `class1-presentation`
+- Prediction kinds: `pMHC_presentation`, `pMHC_affinity`, `antigen_processing`, `tap_transport`
+- Default scanning lengths: 8-12 (8-15 supported)
+- Installation: MHCflurry, licensed NetMHCpan 4.2 and DeepTAP for N-extensions
+- License: dtu
 
 ### BigMHC
 
@@ -219,7 +229,7 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 | [NetChop](predictors/processing.md#netchop) | none | peptides (flanks recommended) |
 | [NetCleave](predictors/processing.md#netcleave) | I or II | peptides + C-terminal flank (>= 3 residues) |
 | [MHCflurry Processing](predictors/processing.md#mhcflurry-processing) | I | peptides (15-aa N/C flanks recommended) |
-| [Class1ProcessingPredictor](predictors/processing.md#class1processingpredictor) | I | trimmed epitopes + optional N/C flanks (returns composite + component parts) |
+| [Class1Processing](predictors/processing.md#class1processingpredictor) | I | trimmed epitopes + optional N/C flanks (returns composite + component parts) |
 | [DeepTAP](predictors/processing.md#deeptap) | none | peptides (optional N-flanks for k=0..4 precursor expansion) |
 | [ERAMER](predictors/processing.md#eramer) | none (class I context) | 9-16mer precursors, or 8-15mer epitopes + N-flanks (k=3..4) |
 
@@ -286,9 +296,9 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 - Installation: `mhctools fetch mhcflurry`
 - License: open
 
-### Class1ProcessingPredictor
+### Class1Processing
 
-- Python classes: `Class1ProcessingPredictor`
+- Python classes: `Class1Processing`, `Class1ProcessingPredictor`
 - CLI names: `class1-processing`
 - Prediction kinds: `antigen_processing`, `tap_transport`, `proteasome_cleavage`, `erap_trimming`
 - Default scanning lengths: 8-12 (8-15 supported)

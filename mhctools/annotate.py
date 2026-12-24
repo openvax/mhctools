@@ -601,6 +601,7 @@ def table_inputs(
             df[resolved_abundance].tolist()
             if resolved_abundance is not None else None
         ),
+        "alt_tpm": df["alt_tpm"].tolist() if "alt_tpm" in df else None,
         "tcrs": (
             [_normalize_optional_tcr(v) for v in df[resolved_tcr]]
             if resolved_tcr is not None else None
@@ -667,6 +668,7 @@ def _run_predictor_for_rows(predictor, row_contexts):
         "abundances" in accepted
         and row_contexts["abundances"] is not None
     )
+    use_alt_tpm = "alt_tpm" in accepted and row_contexts["alt_tpm"] is not None
     use_tcrs = (
         "tcrs" in accepted
         and row_contexts["tcrs"] is not None
@@ -707,6 +709,8 @@ def _run_predictor_for_rows(predictor, row_contexts):
     var_pos = [variant_position(v) for v in row_contexts["variant_positions"]] if use_var_pos else []
     abundances = ([_normalize_optional_float(v) for v in row_contexts["abundances"]]
                   if use_abundances else [])
+    alt_tpm = ([_normalize_optional_float(v) for v in row_contexts["alt_tpm"]]
+               if use_alt_tpm else [])
     tcrs = row_contexts["tcrs"] or ([None] * n_rows)
 
     row_keys = []
@@ -735,6 +739,8 @@ def _run_predictor_for_rows(predictor, row_contexts):
             key_parts.append(var_pos[idx])
         if use_abundances:
             key_parts.append(abundances[idx])
+        if use_alt_tpm:
+            key_parts.append(alt_tpm[idx])
         if use_tcrs:
             key_parts.append(tcrs[idx])
         key = tuple(key_parts)
@@ -758,6 +764,8 @@ def _run_predictor_for_rows(predictor, row_contexts):
         call_kwargs["variant_positions"] = [var_pos[i] for i in batch_indices]
     if use_abundances:
         call_kwargs["abundances"] = [abundances[i] for i in batch_indices]
+    if use_alt_tpm:
+        call_kwargs["alt_tpm"] = [alt_tpm[i] for i in batch_indices]
     if use_tcrs:
         call_kwargs["tcrs"] = [tcrs[i] for i in batch_indices]
 
@@ -776,7 +784,9 @@ def _index_result_for_spec(peptide_result, spec):
     """Extract allele-keyed and allele-free matching predictions for one row."""
     by_allele = {}
     field = spec.prediction_field
-    for pred in peptide_result.filter(kind=spec.kind):
+    predictions = (peptide_result.processing_predictions() if spec.kind == Kind.antigen_processing
+                   else peptide_result.filter(kind=spec.kind))
+    for pred in predictions:
         value = getattr(pred, field)
         if value is None or not spec.matches_context(pred):
             continue
@@ -873,7 +883,7 @@ def annotate_table(
     (e.g. ``"mhcflurry"``, ``"calis:imm"``).
 
     Optional context columns in ``table`` (``n_flank``, ``c_flank``,
-    ``reference_peptide``, ``variant_position``, ``abundance``, ``tcr`` — or
+    ``reference_peptide``, ``variant_position``, ``abundance``, ``alt_tpm``, ``tcr`` — or
     explicit column names) are routed automatically to predictors whose
     ``predict()`` method accepts them, while ignoring them for predictors that
     do not.

@@ -176,6 +176,10 @@ def add_input_args(arg_parser):
     input_source.add_argument(
         "--input-fasta-file",
         help="Path to FASTA file which contains protein sequences")
+    input_group.add_argument(
+        "--alt-tpm", type=float, nargs="+",
+        help="Variant-supporting RNA TPM for class1-presentation. Supply one value "
+             "for all inputs or one per peptide or protein, in input order.")
     return input_group
 
 def finite_threshold(value):
@@ -261,7 +265,7 @@ def prediction_inputs(args):
     return peptides
 
 
-def protein_scan_results(predictor, sequences, lengths):
+def protein_scan_results(predictor, sequences, lengths, **kwargs):
     """Yield checked (source, offset, result) triples for a protein scan."""
     import inspect
 
@@ -271,7 +275,7 @@ def protein_scan_results(predictor, sequences, lengths):
     if callable(getattr(predictor, "predict_proteins", None)):
         # Native scans can share inference across a protein and use its full
         # context. Validate locations without building a second window list.
-        batches = predictor.predict_proteins(sequences, peptide_lengths=lengths)
+        batches = predictor.predict_proteins(sequences, peptide_lengths=lengths, **kwargs)
         unexpected = batches.keys() - sequences.keys()
         if unexpected:
             raise ValueError(f"Unexpected protein sources: {unexpected}")
@@ -325,7 +329,17 @@ def _run_single_predictor(predictor, args, predictor_name=None, *, inputs=None):
     name = predictor_name or type(predictor).__name__.lower()
     scanning = isinstance(inputs, dict)
 
-    if has_legacy:
+    kwargs = {}
+    if name == "class1-presentation" and getattr(args, "alt_tpm", None) is not None:
+        values = args.alt_tpm
+        if len(values) == 1:
+            kwargs["alt_tpm"] = values[0]
+        elif len(values) != len(inputs):
+            raise ValueError("--alt-tpm requires one shared value or one value per input")
+        else:
+            kwargs["alt_tpm"] = dict(zip(inputs, values, strict=True)) if scanning else values
+
+    if has_legacy and name != "class1-presentation":
         # Preserve the established affinity-only CLI for dual-API predictors.
         rows = predictor.predict_subsequences(inputs) if scanning else predictor.predict_peptides(inputs)
         updates = {} if scanning else dict(source_sequence_name="", offset=0)
@@ -339,9 +353,9 @@ def _run_single_predictor(predictor, args, predictor_name=None, *, inputs=None):
             raise ValueError(
                 f"{name} has no default_peptide_lengths for subsequence extraction. "
                 "Pass --mhc-peptide-lengths or supply whole peptides.")
-        results = protein_scan_results(predictor, inputs, scan_lengths(lengths))
+        results = protein_scan_results(predictor, inputs, scan_lengths(lengths), **kwargs)
     else:
-        checked = aligned_peptide_results(inputs, predictor.predict(inputs))
+        checked = aligned_peptide_results(inputs, predictor.predict(inputs, **kwargs))
         results = (("", 0, result) for result in checked)
 
     # A predictor can return a one-shot iterator. Keep each position paired
@@ -366,6 +380,8 @@ def run_predictor(args):
     from mhctools.binding_prediction_collection import BindingPredictionCollection
 
     inputs = prediction_inputs(args)
+    if getattr(args, "alt_tpm", None) is not None and "class1-presentation" not in _flatten_predictor_names(args):
+        raise ValueError("--alt-tpm requires class1-presentation")
     predictors = predictors_from_args(args)
     all_predictions = []
     for name, predictor in zip(_flatten_predictor_names(args), predictors, strict=True):

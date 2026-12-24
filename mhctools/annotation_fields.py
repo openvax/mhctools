@@ -104,6 +104,7 @@ PREDICTOR_DEFAULT_FIELDS = {
     "netmhcpan42": ("affinity", "presentation"),
     "caphla": ("affinity", "presentation"),
     "mhcflurry": ("affinity", "presentation", "processing"),
+    "class1-presentation": ("presentation", "affinity", "processing", "tap_transport"),
     # pMHC stability
     "netmhcstabpan": ("stability",),
     # Antigen processing

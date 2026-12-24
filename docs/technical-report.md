@@ -1,6 +1,77 @@
 # Technical report
 
-**MHCTools 4.39.0 · 2026-12-23**
+**MHCTools 4.41.0 · 2026-12-24**
+
+## Class I presentation ranking
+
+[Class1Presentation](predictors/binding.md#class1presentation) combines the
+raw [MHCflurry presentation score](https://pubmed.ncbi.nlm.nih.gov/32711842/),
+the best binding affinity (BA) and eluted ligand (EL) percentiles from
+[NetMHCpan 4.2](https://services.healthtech.dtu.dk/services/NetMHCpan-4.2/),
+and [DeepTAP](https://pubmed.ncbi.nlm.nih.gov/37454505/) binding scores for
+N-extended substrates. Expression is optional. The weights are exploratory
+choices from comparisons on the two cell lines below. The RNA term is
+an input for ranking. [Transcript abundance alone cannot determine the
+surface abundance of an MHC ligand](https://pubmed.ncbi.nlm.nih.gov/17074750/).
+
+Each transformed feature uses a fixed reference mean and sample standard
+deviation. A single-peptide call therefore has the same reference as a
+protein scan. The following weights multiply the standardized features.
+
+| Feature | Reference mean | SD | Without RNA | With RNA |
+|---|---:|---:|---:|---:|
+| MHCflurry presentation, flanked | 0.049028 | 0.151171 | 0.40 | 0.26 |
+| MHCflurry presentation, unflanked alternative | 0.046603 | 0.140797 | 0.40 | 0.26 |
+| −log₁₀(BA percentile) | −1.392442 | 0.603846 | 0.20 | 0.13 |
+| −log₁₀(EL percentile) | −1.437785 | 0.570309 | 0.20 | 0.13 |
+| Mean DeepTAP classifier score for k = 3, 4 | 0.623481 | 0.272777 | 0.20 | 0.13 |
+| log₂(1 + alt_tpm) | 1.579941 | 2.051482 | — | 0.35 |
+
+Use one MHCflurry row depending on whether the caller supplied flanks.
+Ranks are percentages from 0 to 100. A reported zero uses 0.0005 to
+keep the logarithm finite. For each k, prepend the last k upstream
+residues if available and if the resulting sequence has at most 17
+residues. Average the available scores. With no eligible precursor, the
+TAP term contributes zero on the standardized scale. A missing runtime
+or missing result for an eligible substrate raises an error.
+The sigmoid of the sum gives a bounded ranking score. No presentation
+probability or percentile has been calibrated.
+
+### Retrospective evaluation
+
+The [archived comparison](https://github.com/openvax/mhctools/issues/815#issuecomment-8013493209)
+supplied 29,610 COLO829 and 56,748 HCC1395 candidates. MHC and RNA
+reference moments pool all 86,358 candidates. TAP moments use the 11,607
+screened candidates with at least one eligible extension. The archive
+estimated variant expression from RNA evidence, including proxy estimates
+and zeros when unavailable. The public API keeps unknown TPM distinct
+from measured zero.
+
+Replaying the archived flanked inputs through `presentation_contributions`
+gave the following results. AUROC measures how often an observed ligand
+outranks an unobserved candidate, with half credit for ties. AP is average
+precision. These are unconditioned comparisons within each binding screen.
+
+| Cell line | Observed / screened | AUROC without RNA | AP without RNA | AUROC with RNA | AP with RNA |
+|---|---:|---:|---:|---:|---:|
+| COLO829 | 5 / 5,533 | 0.8948 | 0.0055 | 0.9964 | 0.2572 |
+| HCC1395 | 7 / 9,593 | 0.9830 | 0.1557 | 0.9902 | 0.4485 |
+
+These same 12 observed ligands informed feature selection. Unobserved
+candidates can include true ligands. The comparison does not establish
+performance in new samples, in unflanked mode or on individual alleles.
+
+### Processing evidence
+
+[Class1Processing](predictors/processing.md#class1processingpredictor)
+scores processing without binding or RNA. Its default combines MHCflurry
+processing (60%) and maximum DeepTAP over k = 0 through 4 (40%) using
+human-proteome references. The mechanistic option combines Pepsickle
+C-terminal cleavage and DeepTAP equally. Optional ERAMER records
+trimming toward the target length. Neither combination assigns a probability
+to a sequence of events or tests whether trimming stops at the target.
+MHCflurry presentation already includes processing, so Class1Presentation
+uses a separate TAP term without adding the processing composite again.
 
 ## Pepsickle peptide scores
 

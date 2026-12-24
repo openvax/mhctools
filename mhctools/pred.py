@@ -730,8 +730,19 @@ class PeptideResult:
 
     @property
     def processing(self) -> Optional[Prediction]:
-        """Best antigen-processing prediction, or None."""
-        return self.best_by_score(Kind.antigen_processing)
+        """Composite processing score when present, otherwise the best standalone score."""
+        scored = [p for p in self.processing_predictions() if p.score is not None]
+        return max(scored, key=lambda p: p.score) if scored else None
+
+    def processing_predictions(self):
+        """Exclude the MHCflurry input when comparing composite processing scores.
+
+        The raw component remains available via ``filter`` and ``preds``.
+        """
+        rows = self.filter(kind=Kind.antigen_processing)
+        if any(p.predictor_name == "class1_processing" for p in rows):
+            return [p for p in rows if p.predictor_name not in ("mhcflurry", "mhcflurry_processing")]
+        return rows
 
     @property
     def cleavage(self) -> Optional[Prediction]:
