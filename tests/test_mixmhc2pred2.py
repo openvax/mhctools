@@ -209,3 +209,37 @@ def test_parse_mixmhc2pred_accepts_one_shot_iterators():
         os.remove(path)
     assert set(by_peptide) == {"PKYVKQNTLKLAT", "GELIGTLNAAKVPAD"}
     assert len(by_peptide["PKYVKQNTLKLAT"]) == 2
+
+
+def test_mixmhc2pred_duplicate_rows_and_invalid_ranks():
+    from io import StringIO
+
+    alleles = ["HLA-DRB1*15:01", "HLA-DQA1*01:02-DQB1*06:02"]
+    names = [to_mixmhc2pred_allele(a) for a in alleles]
+    last = _MM2_OUTPUT.splitlines()[-1]
+    repeated = parse_mixmhc2pred_results(StringIO(_MM2_OUTPUT + last), alleles, names)
+    assert repeated["GELIGTLNAAKVPAD"][0].score == 0.408
+    with pytest.raises(ValueError, match="duplicate.*GELIGTLNAAKVPAD.*DRB1"):
+        parse_mixmhc2pred_results(StringIO(_MM2_OUTPUT + last.replace("0.408", "0.999")), alleles, names)
+    with pytest.raises(ValueError, match="rank.*PKYVKQNTLKLAT"):
+        parse_mixmhc2pred_results(StringIO(_MM2_OUTPUT.replace("74.9", "-1")), alleles, names)
+
+
+@pytest.mark.parametrize("failure", ["launch", "missing", "malformed"])
+def test_mixmhc2pred_failure_cleans_stdout(tmp_path, monkeypatch, failure):
+    import tempfile
+    from pathlib import Path
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    predictor = MixMHC2pred(alleles=["DRB1*15:01"], program_name=str(tmp_path / "missing"))
+
+    def run_without_predictions(args, redirect_stdout_file, **kwargs):
+        redirect_stdout_file.write("diagnostic")
+        if failure == "malformed":
+            Path(args[args.index("-o") + 1]).write_text("wrong header\n")
+
+    if failure != "launch":
+        monkeypatch.setattr("mhctools.mixmhc2pred.run_command", run_without_predictions)
+    with pytest.raises(FileNotFoundError if failure == "launch" else ValueError):
+        predictor.predict(["GELIGTLNAAKVPAD"])
+    assert not list(tmp_path.iterdir())

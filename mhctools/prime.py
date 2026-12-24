@@ -48,7 +48,8 @@ from .base_predictor import (
 from .cleanup_context import CleanupFiles
 from .mixmhcpred import mixmhcpred_version, resolve_mixmhcpred_path
 from .mixmhcpred_runtime import resolve_runtime, runtime_environment
-from .pred import Kind, PeptideResult, Prediction
+from .parsing import allele_score_rows
+from .pred import Kind, PeptideResult
 from .process_helpers import run_command
 
 
@@ -235,10 +236,8 @@ def parse_prime_results(filename, alleles):
         Peptide  %Rank_bestAllele  Score_bestAllele  %RankBinding_bestAllele
         BestAllele  %Rank_<A1>  Score_<A1>  %RankBinding_<A1>  %Rank_<A2> ...
 
-    The per-allele column triples (``%Rank`` / ``Score`` / ``%RankBinding``)
-    follow the order the alleles were passed to PRIME. PRIME rewrites allele
-    names into its own short form in the column headers, so we map the triples
-    to ``alleles`` **by position** rather than by header name.
+    Resolve PRIME's short header names with mhcgnomes. Each requested
+    identity must have one complete set of score and rank columns.
 
     Parameters
     ----------
@@ -251,6 +250,7 @@ def parse_prime_results(filename, alleles):
     -------
     dict mapping peptide -> list of Prediction (one per allele)
     """
+    alleles = list(alleles)
     df = pd.read_csv(filename, comment="#", sep="\t")
     columns = list(df.columns)
     if "Peptide" not in columns or "BestAllele" not in columns:
@@ -265,22 +265,21 @@ def parse_prime_results(filename, alleles):
             "PRIME returned %d per-allele columns for %d alleles (%s)"
             % (len(per_allele_columns), len(alleles), per_allele_columns))
 
-    peptide_idx = columns.index("Peptide")
-    results = {}
-    for row in df.itertuples(index=False):
-        peptide = row[peptide_idx]
-        preds = []
-        for i, allele in enumerate(alleles):
-            rank = float(row[base + 3 * i])       # %Rank_<allele>
-            score = float(row[base + 3 * i + 1])  # Score_<allele>
-            # row[base + 3 * i + 2] is %RankBinding (MixMHCpred %Rank); we
-            # surface only PRIME's own immunogenicity signal here.
-            preds.append(Prediction(
-                kind=Kind.immunogenicity,
-                score=score,
-                peptide=peptide,
-                allele=allele,
-                percentile_rank=rank,
-                predictor_name="prime"))
-        results[peptide] = preds
-    return results
+    native_names = {}
+    for column in per_allele_columns:
+        if column.startswith("Score_"):
+            native = column.removeprefix("Score_")
+            identity = normalize_allele_name(native)
+            if identity in native_names:
+                raise ValueError(f"Duplicate PRIME columns for {identity}")
+            native_names[identity] = native
+    requested = [normalize_allele_name(a) for a in alleles]
+    if len(native_names) != len(requested) or set(native_names) != set(requested):
+        raise ValueError(
+            f"PRIME returned alleles {list(native_names)}, expected {requested}")
+    for native in native_names.values():
+        if "%RankBinding_" + native not in per_allele_columns:
+            raise ValueError(f"PRIME missing binding rank for {native}")
+    return allele_score_rows(
+        df, [(a, native_names[key]) for a, key in zip(alleles, requested, strict=True)],
+        Kind.immunogenicity, "prime")

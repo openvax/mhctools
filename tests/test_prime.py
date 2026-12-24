@@ -254,3 +254,33 @@ def test_predict_dataframe_validates_flanks(flank):
     predictor = PRIME(alleles=["HLA-A*02:01"])
     with pytest.raises(ValueError, match=flank + " must have one entry per peptide"):
         predictor.predict_dataframe(["GILGFVFTL"], **{flank: []})
+
+
+def test_prime_maps_reordered_allele_groups_and_validates_header():
+    from io import StringIO
+
+    alleles = ["HLA-A*02:01", "HLA-B*07:02"]
+    reordered = []
+    for line in _PRIME_OUTPUT.splitlines():
+        fields = line.split("\t")
+        reordered.append("\t".join(fields[:5] + fields[8:] + fields[5:8]))
+    result = parse_prime_results(StringIO("\n".join(reordered)), alleles)
+    assert [(p.allele, p.score, p.percentile_rank) for p in result["GILGFVFTL"]] == [
+        (alleles[0], 0.236432, 0.011), (alleles[1], 0.013242, 2.556)]
+    for old, new in [("B0702", "B0801"), ("%Rank_B0702", "%Rank_B0801"),
+                     ("%RankBinding_B0702", "unknown")]:
+        with pytest.raises(ValueError, match="(?i)prime"):
+            parse_prime_results(StringIO(_PRIME_OUTPUT.replace(old, new)), alleles)
+
+
+def test_prime_conflicting_rows_and_invalid_ranks():
+    from io import StringIO
+
+    alleles = ["HLA-A*02:01", "HLA-B*07:02"]
+    last = _PRIME_OUTPUT.splitlines()[-1]
+    repeated = parse_prime_results(StringIO(_PRIME_OUTPUT + last), alleles)
+    assert repeated["NLVPMVATV"][1].score == 0.003802
+    with pytest.raises(ValueError, match="duplicate.*NLVPMVATV.*B"):
+        parse_prime_results(StringIO(_PRIME_OUTPUT + last.replace("0.003802", "0.99")), alleles)
+    with pytest.raises(ValueError, match="rank.*NLVPMVATV"):
+        parse_prime_results(StringIO(_PRIME_OUTPUT.replace("12.663", "101")), alleles)

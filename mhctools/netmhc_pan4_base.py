@@ -89,7 +89,7 @@ class NetMHCpan4Base(BaseCommandlinePredictor):
             alleles=alleles,
             default_peptide_lengths=default_peptide_lengths,
             parse_output_fn=partial(parse_stdout_fn, mode=mode),
-            parse_to_preds_fn=parse_netmhcpan_to_preds,
+            parse_to_preds_fn=partial(parse_netmhcpan_to_preds, mode=mode),
             supported_alleles_flag="-listMHC",
             input_file_flag="-f",
             length_flag="-l",

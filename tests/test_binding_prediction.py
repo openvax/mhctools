@@ -87,3 +87,30 @@ def test_binding_predicton_hash():
         percentile_rank=9.3)
     eq_(hash(bp1), hash(bp1))
     assert hash(bp1) != hash(bp2)
+
+
+@pytest.mark.parametrize("value", [-1, 0, float("nan"), float("inf"), True])
+@pytest.mark.parametrize("score", [None, 0.95])
+def test_invalid_affinity_rejected_even_with_an_explicit_score(value, score):
+    from mhctools import Kind, Prediction
+
+    with pytest.raises(ValueError, match="affinity"):
+        BindingPrediction("SIINFEKLA", "HLA-A*02:01", score=score, affinity=value)
+    with pytest.raises(ValueError, match="affinity|value"):
+        Prediction(kind=Kind.pMHC_affinity, peptide="SIINFEKLA", score=score, value=value)
+
+
+def test_binding_prediction_preserves_missing_zero_and_stability_units():
+    from mhctools import Kind, Prediction
+
+    missing = BindingPrediction("SIINFEKLA", "HLA-A*02:01").to_pred()
+    assert missing.score is None and missing.measurement_context.status == "missing"
+    zero = BindingPrediction("SIINFEKLA", "HLA-A*02:01", score=0).to_pred()
+    assert zero.score == 0 and zero.measurement_context.status == "available"
+    stability = Prediction(kind=Kind.pMHC_stability, peptide="SIINFEKLA", score=4.5, value=4.5)
+    legacy = BindingPrediction.from_pred(stability)
+    assert legacy.affinity is None and legacy.score == 4.5
+    assert legacy.to_pred(Kind.pMHC_stability).value == 4.5
+    affinity = BindingPrediction("SIINFEKLA", "HLA-A*02:01", affinity=500.0)
+    assert BindingPrediction.from_pred(affinity.to_pred()).affinity == 500
+    assert affinity.to_pred(Kind.pMHC_presentation).value is None
