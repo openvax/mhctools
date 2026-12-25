@@ -690,6 +690,15 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
                 if pred is not None and emit_er:
                     norm_pred = replace(pred, peptide=pep, n_flank=nf, c_flank=cf)
                     component_preds.append(norm_pred)
+            elif self.uses_eramer and not getattr(self.eramer_predictor, "_is_panel_cache", False):
+                component_preds.append(Prediction(
+                    kind=Kind.erap_trimming,
+                    score=None,
+                    peptide=pep,
+                    n_flank=nf,
+                    c_flank=cf,
+                    predictor_name="eramer",
+                ))
 
             all_preds: list[Prediction] = []
             has_weighted = any(

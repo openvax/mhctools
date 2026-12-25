@@ -394,6 +394,36 @@ def test_class1_processing_validation_rejects_bad_mode_or_weights():
         Class1ProcessingPredictor(weights={"deeptap": 0.0})
 
 
+def test_class1_processing_preserves_missing_eramer_placeholders():
+    mf = _StubProcessing(
+        Kind.antigen_processing, "mhcflurry_processing",
+        lambda p, nf, cf: 0.7,
+    )
+    tap = _StubProcessing(
+        Kind.tap_transport, "deeptap_cla",
+        lambda p, nf, cf: 0.8,
+    )
+    er = _StubProcessing(
+        Kind.erap_trimming, "eramer",
+        lambda p, nf, cf: 0.25 if len(nf) >= 3 else None,
+    )
+    predictor = Class1ProcessingPredictor(
+        mode="default",
+        mhcflurry_predictor=mf,
+        deeptap_predictor=tap,
+        eramer_predictor=er,
+    )
+    # Without N-flanks, ERAMER does not score mature epitopes as precursors,
+    # and emits a missing-status placeholder per occurrence.
+    (unflanked,) = predictor.predict(["SIINFEKL"])
+    assert er.calls == 0
+    assert unflanked.erap_trimming is None
+    er_preds = unflanked.filter(kind=Kind.erap_trimming)
+    assert len(er_preds) == 1
+    assert er_preds[0].score is None
+    assert er_preds[0].measurement_context.status == "missing"
+
+
 # --- end-to-end tests (require installed MHCflurry / DeepTAP) ---------------
 
 

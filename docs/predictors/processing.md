@@ -261,7 +261,11 @@ aggregates back onto the trimmed mature epitope (`aggregation="max"` or
 `"mean"`). The mature peptide is the candidate for `k=0`. A C-terminal
 flank is recorded as metadata and never enters the TAP substrate.
 The [presentation model](binding.md#class1presentation) uses the mean
-for `k=3,4`. When neither extension fits it omits the TAP contribution.
+for `k=3,4`. When no configured precursor fits within `max_peptide_length` or
+the supplied N-flank, `predict()` keeps the row with `score=None` and
+`measurement_context.status == "missing"` (`result.tap_transport` is `None`),
+so `predict_dataframe()` preserves 1:1 row alignment. The presentation model
+omits the TAP contribution when no extension fits.
 
 ## ERAMER
 
@@ -295,7 +299,11 @@ flanked[0].erap_trimming.score
 
 Note that raw ERAMER scores carry HLA-allele-specific motif offsets because the
 PWM scores internal epitope anchor positions; downstream allele-aware rankers
-should normalize ERAMER scores within each HLA allele.
+should normalize ERAMER scores within each HLA allele. When no configured
+9–16mer N-extended precursor fits in flanked mode, `predict()` keeps the row
+with `score=None` and `measurement_context.status == "missing"`
+(`result.erap_trimming` is `None`), preserving 1:1 row alignment in
+`predict_dataframe()`.
 
 ## MHCflurry Processing
 
