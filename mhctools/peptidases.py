@@ -602,6 +602,72 @@ _RULES = (
                 "negative selectivity against plasminogen's own P2-Gly activation bond CPGR|V) support "
                 "non-Asp/Glu/Pro P3 + aromatic P2 + P1 Arg, matching physiological FGB Arg42 (GYR|A) "
                 "while rejecting generic Arg bonds and plasminogen autoactivation."),
+    motif_rule(name="nrdc-dibasic", enzyme="NRDC", accession="O43847",
+          compartments=("cytosol", "extracellular"),
+          references=("https://pubmed.ncbi.nlm.nih.gov/10880358/",
+                      "https://pubmed.ncbi.nlm.nih.gov/12590613/",
+                      "https://pubmed.ncbi.nlm.nih.gov/21151101/",
+                      "https://doi.org/10.1038/s41467-024-47242-3"),
+          topology="internal", removed=0, left="[^RK]", right="R[KR]",
+          description="Internal non-(Arg/Lys)|Arg-(Arg/Lys) dibasic preference",
+          assay="Human nardilysin (NRDC/NRDc) dibasic and monobasic peptide profiling "
+                "(Hospital et al. 2000; Chow et al. 2003), CTL epitope generation "
+                "(Kessler et al. 2011), and human 293T NRDC MALDI-TOF cleavage of "
+                "human Plk3 DR1 peptide (Fu et al. 2024)",
+          limitations="Canonical dibasic preference (-X|R[KR]- where X is not Arg/Lys), NOT a "
+                "universal requirement: nardilysin also cleaves between basic pairs (-R|R-, -R|K-) "
+                "and at hydrophobic-basic monobasic bonds (F|K, F|R, W|K, M|K, Y|K, L|K; Chow et al. "
+                "2003), while basic-hydrophobic K|F is not hydrolyzed. Does not model zinc/Ca2+ "
+                "DAC-domain regulation, HB-EGF inhibition (Hospital et al. 2002), PI3K/centaurin-alpha1 "
+                "regulation (Fu et al. 2024), folded-protein accessibility, or competition with "
+                "THOP1 and cytosolic aminopeptidases.",
+          min_length=3,
+          strictness="preferred",
+          basis="UniProt O43847, Hospital et al. 2000, and Fu et al. 2024 establish canonical "
+                "hydrolysis N-terminal to Arg in -X|R[KR]- dibasic sites (such as Plk3 G|RKKK), "
+                "while Chow et al. 2003 proved additional monobasic cleavage at hydrophobic-basic "
+                "bonds (F|K, F|R, W|K, M|K, Y|K, L|K), so a non-match does not exclude cleavage."),
+    motif_rule(name="lap3-n-terminal", enzyme="LAP3", accession="P28838",
+          compartments=("cytosol",),
+          references=("https://pubmed.ncbi.nlm.nih.gov/9668046/",
+                      "https://pubmed.ncbi.nlm.nih.gov/16272315/"),
+          topology="n_terminal", removed=1, left="[^RK]", right=".",
+          description="Exposed N-terminal non-(Arg/Lys)|X context (broad leucine aminopeptidase; Leu/hydrophobic preferred)",
+          assay="Human HeLa cytosolic extract fractionation, IFN-gamma induction, and purified "
+                "leucine aminopeptidase trimming of QLESIINFEKL to SIINFEKL (Beninga et al. 1998), "
+                "paired with genetic redundancy analysis (Towne et al. 2005)",
+          limitations="Broad exopeptidase context flag only; excluding N-terminal Arg/Lys reflects "
+                "EC 3.4.11.1 / UniProt P28838 catalysis, not proof of turnover for every matching "
+                "peptide. Prefers unsubstituted N-terminal Leu and hydrophobic residues; polar or "
+                "acidic residues can trim slowly while Pro is tolerated at P1 and P1-prime. "
+                "Zn2+/Mn2+ cofactor modulation (including Mn2+-dependent Cys-Gly cleavage), "
+                "IFN-gamma induction, and in vivo redundancy with other cytosolic aminopeptidases "
+                "(Towne et al. 2005) are unmodeled.",
+          strictness="permissive",
+          basis="UniProt P28838 defines cytosolic LAP3 as releasing an unsubstituted N-terminal "
+                "residue (preferably Leu, tolerating Pro at P1 and P1-prime, excluding Arg/Lys), "
+                "and Towne et al. 2005 showed in vivo redundancy across cytosolic aminopeptidases."),
+    motif_rule(name="blmh-n-terminal", enzyme="BLMH", accession="Q13867",
+          compartments=("cytosol",),
+          references=("https://pubmed.ncbi.nlm.nih.gov/8639621/",
+                      "https://pubmed.ncbi.nlm.nih.gov/10404591/",
+                      "https://pubmed.ncbi.nlm.nih.gov/11062501/",
+                      "https://pubmed.ncbi.nlm.nih.gov/17513741/"),
+          topology="n_terminal", removed=1, left="[MLA]", right=".",
+          description="Preferred exposed N-terminal Met/Leu/Ala|X (broad cysteine aminopeptidase)",
+          assay="Recombinant human bleomycin hydrolase characterization (Bromme et al. 1996; "
+                "O'Farrell et al. 1999), VSV NP 52-59 precursor trimming (Stoltze et al. 2000), "
+                "and genetic redundancy analysis (Towne et al. 2007)",
+          limitations="Narrow preferred-residue flag only: recombinant human BLMH acts broadly as a "
+                "cytosolic neutral cysteine aminopeptidase (pH optimum ~7.2), so non-matches do not "
+                "establish resistance. Homohexamer self-compartmentalization, bleomycin B2 "
+                "carboxamide hydrolase and homocysteine thiolactonase activities, and in vivo "
+                "redundancy with LAP3 and NPEPPS (Towne et al. 2007) are unmodeled.",
+          strictness="permissive",
+          basis="UniProt Q13867 and Bromme et al. 1996 report broad human BLMH aminopeptidase "
+                "activity preferring Met, Leu, and Ala arylamides while cleaving many other "
+                "N-termini; Stoltze et al. 2000 and Towne et al. 2007 show cytosolic precursor "
+                "trimming with in vivo redundancy."),
 )
 
 

@@ -52,10 +52,19 @@ for the evidence available for each comparison.
 - **MMP substrate predictions** (CleaveNet), which need their own native endpoint
   and assay validation rather than conversion to per-bond probabilities.
   [#476](https://github.com/openvax/mhctools/issues/476)
-- **Remaining intracellular peptidases**, including LAP3 and BLMH, and the
-  unsettled THOP1 epitope-substrate disagreement in the primary reports. TPP2
-  and NPEPPS also need exact substrate observations so their permissive rules
-  gain reproduction records.
+- **Paywalled intracellular peptidase tables and BLMH substrate catalog.**
+  Cytosolic models and source-observation catalogs now cover NRDC
+  (`nrdc-dibasic`, `nrdc-observed`), IDE (`ide-observed`, deliberately without
+  a linear motif rule), LAP3 (`lap3-n-terminal`, `lap3-observed`), BLMH
+  (`blmh-n-terminal`), TPP2 (`tpp2-tripeptidyl`, `tpp2-observed`), NPEPPS
+  (`npepps-n-terminal`, `npepps-observed`), and `THOP1` (`thop1-observed` v2,
+  adding `SIINFEKL`), while keeping `PeptideInput` canonical and preserving
+  non-canonical negatives (`(Gly-Hyp-Leu)6` 4-Hyp, `dSA-GLP-1` Aib/D-amino
+  acids) as explicit `unsupported` benchmark records. Remaining paywalled
+  primary tables are Portaro 1999 (13 THOP1 epitopes, canonical THOP1
+  non-cleavages), Šarić 2001 (remaining 4 epitopes), Lévy 2002 (RU1 precursor
+  trimming by purified TPP2/NPEPPS), York 2006 (long TPP2 precursors), and
+  purified human BLMH peptide precursor sequences.
   [#334](https://github.com/openvax/mhctools/issues/334)
 
 ## Benchmarks and validation

@@ -32,7 +32,7 @@ be ligands. The binding cohorts use experimental measurements. See the
 | [MHCPrime, HLAIIPred and PREpiBind](technical-report.md#validation-of-three-checkpoint-predictors) | Adapter scores agree with the authors' inference code on two controls per model or mode. | Agreement on the same inputs and weights cannot estimate predictive accuracy. |
 | [Pepsickle](cleavage/validation.md#source-backed-long-peptide-case-study) | The Wada case study covers 24 observed internal cleavage sites on two constructs. No exact construct or seven-residue context matched the audited training maps. | Family overlap and the original fitted partition remain unresolved. The fixture contains no verified negatives. |
 | [PhageScout](cleavage/phagescout.md#source-reproduction-and-remaining-models) | Sequence profiles reproduce scores on two source proteins. [R and Python agree](cleavage/phagescout.md#phage-only-classifiers) on 64 complete-input predictions. | Classifier inputs with missing features need the original training medians. Accuracy on free peptides remains unverified. |
-| [Cleavage reference panels](#cleavage-reference-panels) | Four panels compare predictions with source observations under their assay conditions. | They cannot establish independent accuracy or whole-serum survival. |
+| [Cleavage reference panels](#cleavage-reference-panels) | Five panels compare predictions with source observations under their assay conditions. | They cannot establish independent accuracy or whole-serum survival. |
 | [PeptiVerse CPP](predictors/uptake.md#peptiverse-cpp) | Five controls check agreement with the source implementation. | The released labels lack the cell and assay details needed to assess delivery to primary dendritic cells. |
 | [PeptiVerse half-life](predictors/peptide-pk.md#peptiverse) and [PlifePred2](predictors/peptide-pk.md#plifepred2) | PeptiVerse reports cross-validation on 130 examples. | PeptiVerse lacks an external test set. PlifePred2's training data and assay matrix remain unverified. |
 
@@ -105,7 +105,7 @@ the source observations before checking whether each model applies.
 |---|---:|---:|---|
 | `starter` | 4 | 0 | CPN-like plasma activity, aminopeptidase P and DPP9 |
 | `serum` | 15 | 2 | ACE, MME and CPB2, with activation conditions for each CPB2 measurement |
-| `intracellular` | 36 | 7 | THOP1, NLN, LNPEP and aminopeptidase P |
+| `intracellular` | 61 | 9 | THOP1, NLN, LNPEP, XPNPEP1, CTSL, LGMN/AEP, NRDC, IDE, LAP3, TPP2, and NPEPPS (including 2 explicit non-canonical unsupported negatives) |
 | `inflammatory` | 5 | 3 | Plasma kallikrein, proteinase 3, neutrophil elastase and cathepsin G |
 | `coagulation` | 17 | 5 | Human alpha-thrombin (2xTrx cooperative substitutions and physiological sites) and plasmin (fibrin lysis, autoactivation negative, plus unsupported fluorogenic/noncanonical `M(O2)` reporters) |
 
@@ -117,8 +117,10 @@ mhctools benchmark --reference-cleavage inflammatory --out inflammatory-referenc
 mhctools benchmark --reference-cleavage coagulation --out coagulation-reference-report.json
 ```
 
-The intracellular panel includes 20 observed cleavage sites and 23
-whole-substrate measurements (16 positive and 7 negative). A negative
+The intracellular panel includes 33 observed cleavage sites and 37
+whole-substrate measurements (28 positive and 9 negative, of which 2 carry
+non-canonical 4-hydroxyproline or Aib/D-amino-acid chemistry and remain
+explicitly unsupported for canonical `PeptideInput`). A negative
 whole-substrate result applies to the substrate under the assay conditions.
 It does not supply an individual measurement at every bond. The `coagulation`
 panel combines 18 canonical site measurements (13 positive and 5 negative) with
