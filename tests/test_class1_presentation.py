@@ -88,7 +88,14 @@ def test_only_available_extensions_and_no_mature_tap_fallback():
         [PRAME, PRAME, "SGLEQLKSIINFEKL"], ["AC", "QCL", "ACDE"], ["V", "L", "T"])
     assert predictor.deeptap_predictor.inputs == ([PRAME], ["QCL"], ["L"])
     assert [r.tap_transport is not None for r in rows] == [False, True, False]
-    assert predictor.predict([PRAME], c_flanks=["V"])[0].tap_transport is None
+    for missing_row in (rows[0], rows[2]):
+        tap_preds = missing_row.filter(kind=Kind.tap_transport)
+        assert len(tap_preds) == 1
+        assert tap_preds[0].score is None
+        assert tap_preds[0].measurement_context.status == "missing"
+    unflanked = predictor.predict([PRAME], c_flanks=["V"])[0]
+    assert unflanked.tap_transport is None
+    assert unflanked.filter(kind=Kind.tap_transport)[0].score is None
 
 
 def test_per_allele_is_equivalent_to_separate_genotypes():

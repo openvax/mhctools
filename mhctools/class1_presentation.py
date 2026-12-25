@@ -202,7 +202,9 @@ class Class1Presentation(MHCflurry):
         -------
         list of PeptideResult
             Composite presentation, MHCflurry affinity and processing, and
-            DeepTAP scores where an N-extended precursor exists.
+            DeepTAP predictions (with ``score=None`` and
+            ``measurement_context.status == "missing"`` when no eligible
+            N-extended precursor exists).
         """
         return [result for result, _ in self.predict_with_contributions(
             peptides, n_flanks, c_flanks, alt_tpm=alt_tpm)]
@@ -262,8 +264,17 @@ class Class1Presentation(MHCflurry):
                         score_semantics=("presentation_ranking_score_with_rna" if tpm is not None
                                          else "presentation_ranking_score_without_rna")),
                     predictor_name="class1_presentation"))
-            if tap is not None:
-                preds.append(tap)
+            if tap is None:
+                anchor = row.preds[0]
+                tap = Prediction(
+                    kind=Kind.tap_transport,
+                    score=None,
+                    peptide=anchor.peptide,
+                    n_flank=anchor.n_flank,
+                    c_flank=anchor.c_flank,
+                    predictor_name="deeptap_cla",
+                )
+            preds.append(tap)
             yield PeptideResult(preds=tuple(preds)), evidence
 
     def predict_with_flanks(self, peptides, n_flanks, c_flanks, *, alt_tpm=None):

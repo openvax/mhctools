@@ -310,9 +310,47 @@ def test_deeptap_predict_with_flanks_aggregates_single_batch(tmp_path, monkeypat
     (res_mean,) = pred_mean.predict(["EVLQRGETL"], n_flanks=["GGEQLK"])
     assert res_mean.tap_transport.score == pytest.approx((0.94 + 0.88) / 2.0)
 
-    # When only overhangs (3, 4) are requested and N-flank is too short, emit empty result.
-    (res_empty,) = pred_mean.predict(["EVLQRGETL"], n_flanks=["K"])
-    assert res_empty.preds == ()
+    # When only overhangs (3, 4) are requested and no precursor fits (short
+    # N-flank or 15mer exceeding DeepTAP's 17-aa cap), emit a missing-status
+    # Prediction placeholder so predict_dataframe() keeps 1:1 row alignment.
+    mixed = pred_mean.predict(
+        ["EVLQRGETL", "EVLQRGETL", "A" * 15],
+        n_flanks=["GGEQLK", "K", "GGEQLK"],
+        c_flanks=["ASDF", "TEW", "GGG"],
+    )
+    assert [r.peptide for r in mixed] == ["EVLQRGETL", "EVLQRGETL", "A" * 15]
+    assert mixed[0].tap_transport.score == pytest.approx((0.94 + 0.88) / 2.0)
+    for res, expected_pep, expected_n, expected_c in [
+        (mixed[1], "EVLQRGETL", "K", "TEW"),
+        (mixed[2], "A" * 15, "GGEQLK", "GGG"),
+    ]:
+        assert res.tap_transport is None
+        assert len(res.preds) == 1
+        missing = res.preds[0]
+        assert missing.kind == Kind.tap_transport
+        assert missing.score is None
+        assert missing.value is None
+        assert missing.measurement_context.status == "missing"
+        assert missing.peptide == expected_pep
+        assert missing.n_flank == expected_n
+        assert missing.c_flank == expected_c
+        assert missing.predictor_name == "deeptap_cla"
+
+    df = pred_mean.predict_dataframe(
+        ["EVLQRGETL", "EVLQRGETL", "A" * 15],
+        n_flanks=["GGEQLK", "K", "GGEQLK"],
+        c_flanks=["ASDF", "TEW", "GGG"],
+    )
+    assert len(df) == 3
+    assert df["peptide"].tolist() == ["EVLQRGETL", "EVLQRGETL", "A" * 15]
+    assert df["score"].notna().tolist() == [True, False, False]
+
+    prot_df = pred_mean.predict_proteins_dataframe(
+        {"P1": "KKEVLQRGETL"}, peptide_lengths=[9], flank_length=3)
+    assert len(prot_df) == 3
+    assert prot_df["offset"].tolist() == [0, 1, 2]
+    assert prot_df["score"].isna().all()
+    assert (prot_df["source_sequence_name"] == "P1").all()
 
 
 def test_deeptap_predict_proteins_and_reg_min_affinity(tmp_path, monkeypatch):

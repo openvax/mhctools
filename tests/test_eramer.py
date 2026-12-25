@@ -184,21 +184,57 @@ def test_eramer_flanked_predict_and_proteins(tmp_path):
     # k=4 intermediates: len 12 (0.4), 11 (0.3), 10 (0.2), 9 (0.1) -> mean 0.25
     # mean(0.2, 0.25) = 0.225
     results = pred.predict(
-        ["SIINFEKL", "SIINFEKL"], n_flanks=["EQLK", "K"], c_flanks=["TEW", "TEW"])
+        ["SIINFEKL", "SIINFEKL", "A" * 14],
+        n_flanks=["EQLK", "K", "EQLK"],
+        c_flanks=["TEW", "TEW", "GGG"],
+    )
     assert results[0].peptide == "SIINFEKL"
     assert results[0].erap_trimming.score == pytest.approx(0.225)
     assert results[0].erap_trimming.n_flank == "EQLK"
     assert results[0].erap_trimming.c_flank == "TEW"
-    # Second peptide lacks >= 3 aa N-flank -> empty PeptideResult (never fabricated 0.0).
-    assert results[1].preds == ()
+    # Short N-flank and 14mer (14 + 3 = 17 > 16) have no valid precursor: emit
+    # missing-status Prediction placeholders so DataFrame alignment is preserved.
+    for res, expected_pep, expected_n, expected_c in [
+        (results[1], "SIINFEKL", "K", "TEW"),
+        (results[2], "A" * 14, "EQLK", "GGG"),
+    ]:
+        assert res.peptide == expected_pep
+        assert res.erap_trimming is None
+        assert len(res.preds) == 1
+        missing = res.preds[0]
+        assert missing.kind == Kind.erap_trimming
+        assert missing.score is None
+        assert missing.measurement_context.status == "missing"
+        assert missing.n_flank == expected_n
+        assert missing.c_flank == expected_c
+        assert missing.predictor_name == "eramer"
 
-    # predict_proteins records offsets and flanks cleanly.
+    df = pred.predict_dataframe(
+        ["SIINFEKL", "SIINFEKL", "A" * 14],
+        n_flanks=["EQLK", "K", "EQLK"],
+        c_flanks=["TEW", "TEW", "GGG"],
+    )
+    assert len(df) == 3
+    assert df["peptide"].tolist() == ["SIINFEKL", "SIINFEKL", "A" * 14]
+    assert df["score"].notna().tolist() == [True, False, False]
+
+    # predict_proteins records offsets and flanks cleanly, including missing rows.
     by_prot = pred.predict_proteins(
         {"OVA": "EQLKSIINFEKLTEW"}, peptide_lengths=[8], flank_length=4)
     hit = next(r for r in by_prot["OVA"] if r.peptide == "SIINFEKL")
     assert hit.erap_trimming.offset == 4
     assert hit.erap_trimming.n_flank == "EQLK"
     assert hit.erap_trimming.score == pytest.approx(0.225)
+    n_term_row = by_prot["OVA"][0]
+    assert n_term_row.erap_trimming is None
+    assert n_term_row.preds[0].offset == 0
+    assert n_term_row.preds[0].source_sequence_name == "OVA"
+    assert n_term_row.preds[0].measurement_context.status == "missing"
+    prot_df = pred.predict_proteins_dataframe(
+        {"OVA": "EQLKSIINFEKLTEW"}, peptide_lengths=[8], flank_length=4)
+    assert len(prot_df) == len("EQLKSIINFEKLTEW") - 8 + 1
+    assert prot_df["score"].isna().tolist()[:3] == [True, True, True]
+    assert prot_df["score"].notna().tolist()[3:] == [True, True, True, True, True]
 
 
 @pytest.mark.requires_external_tool

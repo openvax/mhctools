@@ -406,9 +406,11 @@ class DeepTAP(AlleleFreePredictor):
         -------
         list of PeptideResult
             One entry per input peptide, each holding a single
-            ``Kind.tap_transport`` prediction on the mature peptide (or empty
-            when no requested precursor overhang fits within
-            ``max_peptide_length``).
+            ``Kind.tap_transport`` prediction on the mature peptide. When no
+            requested precursor overhang fits within ``max_peptide_length`` or
+            the supplied N-flank, the prediction has ``score=None`` and
+            ``measurement_context.status == "missing"`` so DataFrame outputs
+            preserve 1:1 row alignment.
         """
         raw_peptides, raw_n_flanks, raw_c_flanks = _check_flank_inputs(
             peptides, n_flanks, c_flanks)
@@ -440,7 +442,15 @@ class DeepTAP(AlleleFreePredictor):
         for peptide, n_flank, c_flank, precs in zip(
                 peptide_list, n_flank_list, c_flank_list, per_item_precursors):
             if not precs:
-                results.append(PeptideResult(preds=()))
+                results.append(PeptideResult(preds=(Prediction(
+                    kind=Kind.tap_transport,
+                    score=None,
+                    value=None,
+                    peptide=peptide,
+                    n_flank=n_flank,
+                    c_flank=c_flank,
+                    predictor_name=predictor_name,
+                ),)))
                 continue
             prec_preds = precs.values()
             scores = [float(pr.score) for pr in prec_preds if pr.score is not None]

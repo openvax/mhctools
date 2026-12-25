@@ -392,8 +392,10 @@ class ERAMER(AlleleFreePredictor):
         -------
         list of PeptideResult
             One entry per input peptide, holding a single ``Kind.erap_trimming``
-            prediction (or empty when no valid 9-16mer N-extended precursor can
-            be constructed in flanked mode).
+            prediction. When no valid 9-16mer N-extended precursor can be
+            constructed in flanked mode, the prediction has ``score=None`` and
+            ``measurement_context.status == "missing"`` so DataFrame outputs
+            preserve 1:1 row alignment.
         """
         raw_peptides, raw_n_flanks, raw_c_flanks = _check_flank_inputs(
             peptides, n_flanks, c_flanks)
@@ -429,7 +431,14 @@ class ERAMER(AlleleFreePredictor):
         for peptide, n_flank, c_flank, row in zip(
                 peptide_list, n_flank_list, c_flank_list, rows, strict=True):
             if not row:
-                results.append(PeptideResult(preds=()))
+                results.append(PeptideResult(preds=(Prediction(
+                    kind=Kind.erap_trimming,
+                    score=None,
+                    peptide=peptide,
+                    n_flank=n_flank,
+                    c_flank=c_flank,
+                    predictor_name="eramer",
+                ),)))
                 continue
             scores = [float(pred.score) for pred in row.values() if pred.score is not None]
             agg = (
