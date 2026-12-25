@@ -56,7 +56,8 @@ from .deeptap import (
     normalize_precursor_overhangs,
 )
 from .eramer import DEFAULT_ERAMER_PRECURSOR_OVERHANGS, ERAMER
-from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
+from .pred import Kind, PeptideResult, Prediction, aligned_peptide_results, peptide_results_dataframe
+from .processing_predictor import ProcessingPredictor
 from .wrapper_base import NewModelPredictorMixin
 
 CALIBRATION_RESOURCE_FILENAME = "class1_processing_calibration.json"
@@ -581,6 +582,10 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
             containing the composite ``class1_processing`` prediction plus all
             individual component predictions.
         """
+        return self.predict_components(peptides, n_flanks, c_flanks)
+
+    def predict_components(self, peptides, n_flanks, c_flanks, *, cleavage=None):
+        """Combine aligned component results, preserving native protein cleavage when supplied."""
         raw_peptides, raw_n_flanks, raw_c_flanks = _check_flank_inputs(
             peptides, n_flanks, c_flanks)
         peptide_list = [p.strip().upper() for p in raw_peptides]
@@ -615,7 +620,7 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
                 tap_pred, peptide_list, n_flank_list, c_flank_list)
             if tap_pred is not None else None
         )
-        pep_results = (
+        pep_results = list(aligned_peptide_results(peptide_list, cleavage)) if cleavage is not None else (
             _call_component_predictor(
                 pep_pred, peptide_list, n_flank_list, c_flank_list)
             if pep_pred is not None else None
@@ -732,8 +737,15 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
         if not contexts:
             return {name: [] for name in sequence_dict}
 
-        batch_results = self.predict(
+        cleavage = None
+        if self.uses_pepsickle:
+            scanner = self._get_pepsickle()
+            if isinstance(scanner, ProcessingPredictor):
+                cleavage = scanner.predict_protein_windows(sequence_dict, (
+                    (ctx.source_sequence_name, ctx.offset, len(ctx.peptide)) for ctx in contexts))
+        batch_results = self.predict_components(
             [ctx.peptide for ctx in contexts],
+            cleavage=cleavage,
             n_flanks=[ctx.n_flank for ctx in contexts],
             c_flanks=[ctx.c_flank for ctx in contexts],
         )

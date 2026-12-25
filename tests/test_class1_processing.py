@@ -360,6 +360,31 @@ def test_processing_scan_uses_declared_windows_even_with_shorter_recorded_flanks
         assert rows["ova"][7].processing.c_flank == "TEWTSSN"[:record]
 
 
+def test_processing_uses_native_protein_cleavage_even_with_short_recorded_flanks():
+    class Cleavage(mhctools.Pepsickle):
+        def cleavage_batch(self, sequences):
+            self.sequences = list(sequences)
+            return {seq: [0.3] * (len(seq) - 1) + [0.] for seq in self.sequences}, {}
+
+    cleavage = Cleavage(scoring="cterm")
+    model = mhctools.Class1Processing(weights={"pepsickle": 1}, pepsickle_predictor=cleavage)
+    proteins = {"ova": "SGLEQLKSIINFEKL", "other": "SLLQHLIGL"}
+    selected = [("ova", 7, 8), ("ova", 5, 8), ("ova", 7, 8)]
+    rows = cleavage.predict_protein_windows(proteins, iter(selected), flank_length=2)
+    assert cleavage.sequences == [proteins["ova"]]
+    assert [r.cleavage.score for r in rows] == [1., .3, 1.]
+    assert [r.cleavage.c_flank for r in rows] == ["", "KL", ""]
+    assert cleavage.predict_protein_windows(proteins, []) == []
+    with pytest.raises(ValueError, match="Invalid protein window"):
+        cleavage.predict_protein_windows(proteins, [("ova", 8, 8)])
+    for width in (0, 5):
+        native = cleavage.predict_proteins(proteins, [8], width)["ova"]
+        combined = model.predict_proteins(proteins, [8], width)["ova"]
+        assert [r.cleavage for r in combined] == [r.cleavage for r in native]
+        assert combined[-1].processing.score is not None
+    assert cleavage.predict("SIINFEKL", n_flanks="SGLEQLK", c_flanks="")[0].cleavage is None
+
+
 def test_class1_processing_validation_rejects_bad_mode_or_weights():
     with pytest.raises(ValueError, match="mode"):
         Class1ProcessingPredictor(mode="unknown")

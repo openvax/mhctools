@@ -312,6 +312,23 @@ results = proc.predict(["SIINFEKL"], n_flanks=["SGLEQLK"], c_flanks=["TEWTSSN"])
 results[0].processing.score
 ```
 
+## Selected protein cleavage windows
+
+For complete proteins, use `Pepsickle.predict_proteins` or request individual
+coordinates with `predict_protein_windows`. Each triple gives a source name,
+zero-based offset and length. The model scores the original protein once
+and preserves request order. A peptide at the protein C terminus requires
+no cut. The peptide-only API keeps a missing score for insufficient
+downstream context because a fragment alone cannot establish that boundary.
+
+```python
+from mhctools import Pepsickle
+
+model = Pepsickle(scoring="cterm")
+rows = model.predict_protein_windows({"ova": "SGLEQLKSIINFEKL"}, [("ova", 7, 8)])
+assert rows[0].cleavage.score == 1.0
+```
+
 ## Individual precursors
 
 Both adapters expose `precursor_sequences(peptide, n_flank)` for inspecting
