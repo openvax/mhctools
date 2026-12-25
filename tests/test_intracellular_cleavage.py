@@ -93,9 +93,12 @@ def test_compartments_separate_cytosolic_and_endosomal_enzymes():
     cytosolic = {r.model.enzyme for r in predict_cleavage("VPYGSFKHV", compartment="cytosol")}
     assert {"THOP1", "NLN"} <= cytosolic and "LNPEP" not in cytosolic
     endosomal = predict_cleavage("KSLYNTVATL", compartment="endosome")
-    assert {r.model.enzyme for r in endosomal} == {"LNPEP", "Cathepsin B", "Cathepsin S", "Cathepsin H"}
-    assert len(endosomal) == 10  # IRAP source lookup plus nine distinct real ITCell profiles.
-    assert [s.bond for s in endosomal[0].sites] == [1]
+    assert {r.model.enzyme for r in endosomal} == {
+        "LNPEP", "CTSL", "LGMN", "Cathepsin B", "Cathepsin S", "Cathepsin H",
+    }
+    assert len(endosomal) == 15  # IRAP/CTSL/LGMN rules+lookups plus nine ITCell profiles.
+    lnpep_res = next(r for r in endosomal if r.model.name == "lnpep-observed")
+    assert [s.bond for s in lnpep_res.sites] == [1]
     with pytest.raises(ValueError, match="not annotated"):
         predict_cleavage("KSLYNTVATL", models="thop1-observed", compartment="endosome")
 
@@ -116,7 +119,7 @@ def test_intracellular_reference_reproduces_every_source_observation():
     predictions = predict_cleavage_measurements(measurements, data["models"])
     report = evaluate_benchmark(measurements, predictions, evaluation="reproduction")
     comparable = [r for r in report["records"] if r["exclusion"] is None]
-    assert len(measurements) == 43 and len(comparable) == 42
+    assert len(measurements) == 56 and len(comparable) == 61
     assert all(r["measurement"]["value"] == r["prediction"]["value"] for r in comparable)
     assert sum(r["measurement"]["value"] == 0 for r in comparable) == 7
     assert all(g["claim"] == "reproduction" for g in report["groups"])

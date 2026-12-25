@@ -5,10 +5,14 @@ for the evidence available for each comparison.
 
 ## Cleavage validation and coverage
 
-- **Cathepsin L and AEP (legumain), and cellular validation of cathepsin profiles.**
-  Bundled [ITCell B/S/H specificity profiles](cleavage/itcell.md) now score new
-  canonical sequences under their published assay scope. CatL/AEP remain
-  unavailable, and cellular/pH/exposure calibration is still a gap. Experimental observations can be imported through
+- **Transferable quantitative Cathepsin L and AEP (legumain) predictors, and cellular validation of cathepsin profiles.**
+  Bundled [ITCell B/S/H specificity profiles](cleavage/itcell.md) score new
+  canonical sequences under their published pH 6.5 assay scope, and
+  activation-gated recognition rules plus exact-source catalogs now cover
+  human CTSL (`ctsl-p2-aromatic`, `ctsl-observed`) and pH-scoped LGMN/AEP
+  (`lgmn-ph6-asn`, `lgmn-ph4-asn-asp`, `lgmn-observed`). Transferable
+  quantitative CatL/AEP predictors and cellular/pH/exposure calibration remain
+  open. Additional experimental observations can be imported through
   `reference_panels`. [#470](https://github.com/openvax/mhctools/issues/470)
 - **ProsperousPlus adapter**, blocked on the open-license requirement.
   [#281](https://github.com/openvax/mhctools/issues/281)
@@ -24,10 +28,13 @@ for the evidence available for each comparison.
   | Candidate | Next step | Tracking |
   |---|---|---|
   | [PhageScout ELANE/CTSG classifiers](cleavage/phagescout.md#missing-training-medians-and-reference-predictions) | Obtain the four training-median vectors and verify predictions for sites with missing features. | [#521](https://github.com/openvax/mhctools/issues/521), [upstream #1](https://github.com/YuEnoch/PhageScout/issues/1) |
-  | CatL | Add assay-scoped sequence-recognition and observed-site evidence | [#514](https://github.com/openvax/mhctools/issues/514) |
-  | AEP/legumain | Add pH-scoped Asn/Asp recognition and observed sites | [#515](https://github.com/openvax/mhctools/issues/515) |
   | Thrombin | Curate extended cooperative recognition alternatives | [#516](https://github.com/openvax/mhctools/issues/516) |
   | Plasmin | Keep Lys/Arg-conditioned assay profiles and subsite interactions separate | [#517](https://github.com/openvax/mhctools/issues/517) |
+
+  Assay-scoped human CTSL (`ctsl-p2-aromatic`, `ctsl-observed`) and pH-scoped
+  LGMN/AEP (`lgmn-ph6-asn`, `lgmn-ph4-asn-asp`, `lgmn-observed`) recognition
+  rules and source catalogs are now shipped; transferable quantitative CatL/AEP
+  predictors remain tracked under [#470](https://github.com/openvax/mhctools/issues/470).
 
   The [inflammatory reference panel](benchmarks.md#cleavage-reference-panels)
   covers plasma kallikrein, proteinase 3, neutrophil elastase and cathepsin G.

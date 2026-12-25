@@ -38,9 +38,13 @@ predictions are not silently substituted.
 
 The built-in panel now includes [ITCell](itcell.md) sequence-specific human
 cathepsin B/S internal profiles and H initial N-terminal trimming, with native
-scores verified against the released author script. These are pH-6.5 assay
-specificity profiles, not independently validated cellular processing or
-serum-stability models. Cathepsin L and AEP predictors remain unavailable.
+scores verified against the released author script, plus activation-gated human
+cathepsin L (`ctsl-p2-aromatic`, `ctsl-observed`) and pH-scoped human
+legumain/AEP (`lgmn-ph6-asn`, `lgmn-ph4-asn-asp`, `lgmn-observed`) recognition
+rules and exact-source lookups. These are assay-scoped specificity profiles and
+recognition rules, not independently validated cellular processing or
+serum-stability models. Transferable quantitative Cathepsin L and AEP
+predictors remain unavailable.
 IRAP is an exact-substrate source catalog, and [NetCleave](../predictors/processing.md#netcleave)-II is a class-II
 C-terminal processing proxy, not an enzyme-specific cathepsin predictor.
 The remaining gaps are explicit in batch coverage reports and tracked in
@@ -100,9 +104,11 @@ archive for PMC10124925 and inspected. Their SHA-256 digests are:
 The article describes protein secondary-structure and solvent-exposure inputs.
 No unverified feature values, replacement model, or independent accuracy claim
 are supplied here. Completing this open-model runtime and obtaining an openly
-licensed, verified AEP predictor remain concrete blockers ([known gaps](../known-gaps.md#cleavage-validation-and-coverage)). Requests
-for novel-sequence CatL/AEP predictions must continue to report unsupported
-coverage. ITCell B/S/H profiles and experimental source imports are available now.
+licensed, verified quantitative AEP predictor remain concrete blockers ([known gaps](../known-gaps.md#cleavage-validation-and-coverage)). Requests
+for novel-sequence quantitative CatL/AEP predictions must continue to report
+unsupported coverage. ITCell B/S/H profiles, assay-scoped CatL/LGMN recognition
+rules (`ctsl-p2-aromatic`, `lgmn-ph6-asn`, `lgmn-ph4-asn-asp`), and curated
+source-observation lookups (`ctsl-observed`, `lgmn-observed`) are available now.
 
 The [additional candidate audit](candidates.md) distinguishes published
 recognition evidence, released trained artifacts and missing inference inputs.

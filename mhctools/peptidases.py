@@ -396,6 +396,90 @@ _RULES = (
           basis="Thorpe et al. 2018 verified human CTSG dual specificity for P1 Phe/Tyr/Trp/Leu "
                 "and secondary P1 Lys (~2-fold below optimal Phe) with aliphatic upstream context, "
                 "P1-prime Ser preferred over Leu/Arg (3-5x drop), and Asp/Glu/Ala at P2-prime."),
+    motif_rule(name="ctsl-p2-aromatic", enzyme="CTSL", accession="P07711",
+          compartments=("endosome",),
+          references=("https://doi.org/10.1021/pr200621z",
+                      "https://doi.org/10.1021/pr201080h",
+                      "https://doi.org/10.15252/embj.201796750",
+                      "https://pmc.ncbi.nlm.nih.gov/articles/PMC10399199/"),
+          topology="internal", removed=0, left="[FYW].", right=".",
+          description="Activated human CTSL preferred P2 aromatic (Phe/Tyr/Trp) internal recognition",
+          assay="Purified/recombinant human cathepsin L (CTSL) PICS (845 sites, 4 h and 16 h, "
+                "Biniossek et al. 2011 and erratum), DIPPS in-gel degradomics (Vidmar et al. 2017), "
+                "and MSP-MS 228 14-mer profiling at pH 4.6 and 7.2 in 5 mM DTT (Yoon et al. 2023)",
+          limitations="Requires explicit enzyme_state='active'; procathepsin L is an inactive "
+                "zymogen until acidic endolysosomal activation. Aromatic P2 (Phe/Tyr/Trp) is the "
+                "dominant preference, NOT an absolute gate: aliphatic P2 (Leu/Val/Ile) and other "
+                "non-aromatic P2 sites (such as Tusar et al. 2023 p3/p4 peptides) are also cleaved. "
+                "Broad P1/prime-side tolerance, reducing-buffer (DTT) conditions, cystatin/serpin "
+                "inhibition, intact folded-protein accessibility, and endolysosomal antigen "
+                "presentation are unmodeled. Distinct from ITCell CatB/S/H profiles and Tusar "
+                "2023 structure-feature SVMs.",
+          min_length=3, n_chemistry=("free", "acetylated"), c_chemistry=("free", "amidated"),
+          requires_activation=True,
+          strictness="preferred",
+          basis="Biniossek et al. 2011 (845 PICS cleavage sites and erratum 10.1021/pr201080h), "
+                "Vidmar et al. 2017 (DIPPS), and Yoon et al. 2023 (MSP-MS at pH 4.6/7.2) establish "
+                "canonical aromatic-P2 (Phe/Tyr/Trp) dominance for human CatL with limited prime-site "
+                "selectivity, while aliphatic and non-aromatic P2 bonds are still cleaved."),
+    motif_rule(name="lgmn-ph6-asn", enzyme="LGMN", accession="Q99538",
+          compartments=("endosome",),
+          references=("https://doi.org/10.15252/embj.201796750",
+                      "https://pmc.ncbi.nlm.nih.gov/articles/PMC5939596/",
+                      "https://doi.org/10.1073/pnas.1300686110",
+                      "https://pubmed.ncbi.nlm.nih.gov/22232165/",
+                      "https://doi.org/10.1021/acscatal.1c02057"),
+          topology="internal", removed=0, left="N", right=".",
+          description="Activated human LGMN/AEP endosomal pH (~5.8-6.0) P1-Asn|X hydrolysis recognition",
+          assay="Active human legumain (LGMN/AEP) hydrolysis profiling near pH 5.8-6.5: DIPPS "
+                "in-gel degradomics at pH 6.0 (Vidmar et al. 2017), PICS at pH 6.5 (Dall et al. "
+                "2021), and fluorogenic PS-SCL/HyCoSuL at pH 5.8 (Poreba et al. 2018)",
+          limitations="Requires explicit enzyme_state='active'; prolegumain is an inactive zymogen "
+                "requiring acidic autocatalytic activation (Asn323-Asp324). Scoped to endosomal "
+                "hydrolysis near pH 5.8-6.0 rather than an unconditional cut-after-Asn rule or a "
+                "universal pH cutoff; unknown compartment pH must remain explicit. At strongly "
+                "acidic lysosomal pH (~4.0-4.5), protonated P1-Asp cleavage becomes substantial "
+                "(use lgmn-ph4-asn-asp). Near-neutral pH (>=6.0) reduces wild-type AEP stability "
+                "and enables competing transpeptidation/ligation, which is separate from hydrolysis "
+                "and from plant AEP/butelase ligases. P2 Thr preference, P1-prime small-residue "
+                "preferences, ACP carboxypeptidase activity, protein folding, and HLA-DR protection "
+                "are unmodeled; P1-prime Pro is tolerated by legumain.",
+          min_length=2, n_chemistry=("free", "acetylated"), c_chemistry=("free", "amidated"),
+          requires_activation=True,
+          strictness="required",
+          basis="Vidmar et al. 2017 (DIPPS pH 6.0), Dall et al. 2021 (PICS pH 6.5), and Poreba "
+                "et al. 2018 (pH 5.8, P1-Asn ~20-30x over P1-Asp) establish a strict P1-Asn "
+                "requirement for active human legumain hydrolysis near pH 5.8-6.0; non-Asn bonds "
+                "are not cleaved in this regime, though accessibility and flanking context govern "
+                "whether an Asn bond is cut."),
+    motif_rule(name="lgmn-ph4-asn-asp", enzyme="LGMN", accession="Q99538",
+          compartments=("endosome",),
+          references=("https://doi.org/10.15252/embj.201796750",
+                      "https://pmc.ncbi.nlm.nih.gov/articles/PMC5939596/",
+                      "https://doi.org/10.1073/pnas.1300686110",
+                      "https://pubmed.ncbi.nlm.nih.gov/22232165/",
+                      "https://doi.org/10.1021/acscatal.1c02057"),
+          topology="internal", removed=0, left="[ND]", right=".",
+          description="Activated human LGMN/AEP acidic lysosomal pH (~4.0-4.5) P1-(Asn/Asp)|X hydrolysis recognition",
+          assay="Active human legumain (LGMN/AEP) acidic hydrolysis profiling at pH 4.0-4.5: "
+                "DIPPS in-gel degradomics at pH 4.0-5.0 (Vidmar et al. 2017), PICS at pH 4.0 "
+                "(Dall et al. 2021), and fluorogenic PS-SCL at pH 4.5 (Poreba et al. 2018)",
+          limitations="Requires explicit enzyme_state='active'; prolegumain is an inactive zymogen "
+                "requiring acidic autocatalytic activation. Scoped to strongly acidic lysosomal "
+                "hydrolysis (~pH 4.0-4.5), where protonated P1-Asp is cleaved alongside P1-Asn "
+                "and hydrolysis dominates over ligation. Even at pH 4.0-4.5, P1-Asn remains "
+                "kinetically favored over P1-Asp (Dall et al. 2021 time-course PICS; Poreba et al. "
+                "2018), and P1-Asp shows tighter P3 selectivity (Asp/Ala/Gly/Glu) than P1-Asn. "
+                "Distinct from endosomal pH ~5.8-6.0 (lgmn-ph6-asn), near-neutral ligation/"
+                "transpeptidation, ACP carboxypeptidase activity, and plant AEP ligases. Unknown "
+                "compartment pH and activation state must remain explicit.",
+          min_length=2, n_chemistry=("free", "acetylated"), c_chemistry=("free", "amidated"),
+          requires_activation=True,
+          strictness="required",
+          basis="Vidmar et al. 2017 (DIPPS pH 4.0-5.0), Dall et al. 2021 (PICS pH 4.0), and "
+                "Poreba et al. 2018 (pH 4.5) establish that acidic lysosomal pH enables protonated "
+                "P1-Asp hydrolysis alongside P1-Asn while excluding other P1 residues; P1-Asn "
+                "remains kinetically faster than P1-Asp."),
 )
 
 
@@ -483,7 +567,11 @@ def _cleavage_catalog():
         },
     }
     rules_by_name = {rule.model.name: rule for rule in rules}
-    activatable = {rule.model.enzyme: rule.model.name for rule in rules if rule.requires_activation}
+    activatable_map = {}
+    for rule in rules:
+        if rule.requires_activation:
+            activatable_map.setdefault(rule.model.enzyme, []).append(rule.model.name)
+    activatable = {enzyme: tuple(names) for enzyme, names in activatable_map.items()}
 
     catalog = _CleavageCatalog(
         default_models=default_models,
@@ -502,6 +590,12 @@ def cleavage_models(include_optional=False):
     """List built-in model metadata without loading optional runtimes."""
     catalog = _cleavage_catalog()
     return catalog.all_models if include_optional else catalog.default_models
+
+
+def cleavage_model_requires_activation(name):
+    """Return True if the named built-in cleavage model requires an explicit enzyme_state."""
+    rule = _cleavage_catalog().rules_by_name.get(name)
+    return bool(rule is not None and rule.requires_activation)
 
 
 def get_cleavage_model(name, *, enzyme_state=None):
@@ -557,14 +651,18 @@ def predict_cleavage(peptide, models=None, compartment=None, *, enzyme_states=No
         raise ValueError(
             "Explicit enzyme state is only supported for enzymes that require activation: %s" % (
                 ", ".join(sorted(activatable)) or "none"))
-    for enzyme, state_model in activatable.items():
-        if enzyme in enzyme_states and state_model not in models:
-            raise ValueError("%s state supplied without selecting %s" % (enzyme, state_model))
+    for enzyme, state_models in activatable.items():
+        if enzyme in enzyme_states and not (set(state_models) & set(models)):
+            raise ValueError("%s state supplied without selecting %s" % (
+                enzyme, " or ".join(state_models)))
     results = []
     for name in models:
         rule = catalog.rules_by_name.get(name)
-        rule_enzyme = rule.model.enzyme if rule is not None else None
-        state = enzyme_states.get(rule_enzyme) if rule_enzyme in activatable else None
+        state = (
+            enzyme_states.get(rule.model.enzyme)
+            if rule is not None and rule.requires_activation
+            else None
+        )
         predictor = get_cleavage_model(name, enzyme_state=state)
         if compartment is not None and compartment not in predictor.model.compartments:
             raise ValueError("Model %s is not annotated for compartment %s" % (name, compartment))
