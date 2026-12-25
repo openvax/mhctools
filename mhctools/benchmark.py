@@ -209,6 +209,7 @@ _CLEAVAGE_CHEMISTRY = {
     "linear_L_free": ("free", "free"),
     "linear_L_N_acetylated": ("acetylated", "free"),
     "linear_L_C_amidated": ("free", "amidated"),
+    "linear_L_N_acetylated_C_amidated": ("acetylated", "amidated"),
 }
 
 

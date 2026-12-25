@@ -156,6 +156,11 @@ Strictness grades are explained in [reading the evidence](evidence.md#how-strict
 | `thop1-observed` | Exact-sequence source lookup | source observations | Cytosolic THOP1; [Knight et al. 1995](https://pubmed.ncbi.nlm.nih.gov/7755557/) |
 | `nln-observed` | Exact-sequence source lookup | source observations | Cytosolic NLN; [human neurolysin structures and LC-MS](https://pubmed.ncbi.nlm.nih.gov/39117724/) |
 | `lnpep-observed` | Exact-sequence source lookup | source observations | Endosomal LNPEP/IRAP; [Georgiadou et al. 2010](https://pubmed.ncbi.nlm.nih.gov/20592285/) |
+| `ctsl-p2-aromatic` | Internal P2 (Phe/Tyr/Trp)-X\|X preference, explicitly active enzyme | preferred | Endosomal human CTSL; [Biniossek et al. 2011](https://doi.org/10.1021/pr200621z) ([erratum](https://doi.org/10.1021/pr201080h)), [Vidmar et al. 2017](https://doi.org/10.15252/embj.201796750), [Yoon et al. 2023](https://pmc.ncbi.nlm.nih.gov/articles/PMC10399199/); non-aromatic P2 sites can still be cut |
+| `ctsl-observed` | Exact-sequence/chemistry source lookup | source observations | Endosomal human CTSL protected peptides p3/p4 at pH 5.5; [Tusar et al. 2023](https://doi.org/10.1038/s42003-023-04772-8) |
+| `lgmn-ph6-asn` | Endosomal pH (~5.8–6.0) P1-Asn\|X hydrolysis, explicitly active enzyme | required | Endosomal human LGMN/AEP; [Vidmar et al. 2017](https://doi.org/10.15252/embj.201796750), [Poreba et al. 2018](https://pmc.ncbi.nlm.nih.gov/articles/PMC5939596/), [Dall et al. 2021](https://doi.org/10.1021/acscatal.1c02057); distinct from pH 4 Asp cleavage and ligation |
+| `lgmn-ph4-asn-asp` | Lysosomal pH (~4.0–4.5) P1-(Asn/Asp)\|X hydrolysis, explicitly active enzyme | required | Acidic lysosomal human LGMN/AEP; same sources; P1-Asn remains faster than P1-Asp |
+| `lgmn-observed` | Exact-sequence source lookup | source observations | Human LGMN/AEP hydrolysis (MBP Asn92, prolegumain Asn323, linear AANGG); [Beck et al. 2001](https://pubmed.ncbi.nlm.nih.gov/11745393/), [Manoury et al. 2002](https://pubmed.ncbi.nlm.nih.gov/11812994/), [Dall et al. 2021](https://doi.org/10.1021/acscatal.1c02057) |
 | `eramer-step` (optional) | Initial N-terminal bond; length-specific PWM score | scored | ERAP1 in ER; [ERAMER](https://pubmed.ncbi.nlm.nih.gov/38925438/), 9–16 residues |
 
 The motif models return decisions without numerical scores. For example,

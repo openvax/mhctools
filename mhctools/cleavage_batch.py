@@ -13,7 +13,11 @@ from pathlib import Path
 
 from .cleavage import CleavageModel, CleavageResult
 from .peptide_input import PeptideInput
-from .peptidases import cleavage_models, get_cleavage_model
+from .peptidases import (
+    cleavage_model_requires_activation,
+    cleavage_models,
+    get_cleavage_model,
+)
 from .substrate_reference import PeptidaseSubstrateReference
 
 
@@ -29,7 +33,7 @@ _COVERAGE_GAPS = {
         "Cytosolic peptidase rules are partial; THOP1/NLN entries are exact-source observations.",
     ],
     "apc": [
-        "ITCell B/S internal and H initial-trimming profiles are assay-scoped; no CatL or legumain/AEP predictor (#470).",
+        "ITCell B/S internal and H initial-trimming profiles are assay-scoped; CTSL and LGMN/AEP provide activation- and pH-scoped recognition rules plus exact-source catalogs, not quantitative cleavage predictors (#470, #514, #515).",
         "IRAP is an exact-substrate reference, not prediction on new vaccine sequences.",
         "No uptake, endosomal escape, pH/activation or primary-DC presentation calibration.",
     ],
@@ -237,7 +241,11 @@ def predict_cleavage_batch(inputs, scenarios, *, predictors=None, reference_pane
                     fragment["start"], fragment["end"],
                     n_term=fragment["n_term"], c_term=fragment["c_term"])
                 for name in scenario["models"]:
-                    state = scenario["enzyme_states"].get(catalog[name].enzyme)
+                    state = (
+                        scenario["enzyme_states"].get(catalog[name].enzyme)
+                        if name in predictors or cleavage_model_requires_activation(name)
+                        else None
+                    )
                     model_input = replace(peptide, source_sequence_name=None, source_start=0)
                     model_key = (name, state)
                     groups.setdefault(model_key, {}).setdefault(model_input, None)

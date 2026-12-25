@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "license": "CC0-1.0",
-  "curation_date": "2026-09-10",
+  "curation_date": "2026-12-25",
   "notice": "Manually curated exact source observations for intracellular human peptidases whose published specificity is reported as whole-substrate outcomes rather than transferable motifs. A lookup returns the source experiment's result for that exact chemical form only; unseen sequences are never extrapolated. Reported bonds are those the source's product identities pin down, not a complete map of every hydrolysed bond. Assay pH and matrix are the source's, not the cytosolic or endosomal setting the enzyme occupies in cells.",
   "models": [
     {
@@ -576,6 +576,165 @@
             "epitope_context": "HLA-A*03 epitope RVYEKMALR; epitope production not detectable for this enzyme",
             "source_location": "Figure 3B and Table I",
             "nomenclature": "source calls the enzyme PLAP; UniProt gene name LNPEP"
+          }
+        }
+      ]
+    },
+    {
+      "model": {
+        "name": "ctsl-observed",
+        "version": "1",
+        "enzyme": "CTSL",
+        "uniprot": "P07711",
+        "species": "Homo sapiens",
+        "compartments": [
+          "endosome"
+        ],
+        "evidence": "substrate_reference",
+        "references": [
+          "https://doi.org/10.1038/s42003-023-04772-8",
+          "https://doi.org/10.1021/pr200621z",
+          "https://doi.org/10.1021/pr201080h",
+          "https://pmc.ncbi.nlm.nih.gov/articles/PMC10399199/",
+          "https://www.uniprot.org/uniprotkb/P07711/entry"
+        ],
+        "assay": "Purified active human cathepsin L (1 uM, 30 mM NaOAc, 30 mM NaCl, 5 mM DTT, pH 5.5, 37 C, 2 h) cleavage of N-acetylated, C-amidated synthetic peptides (Tusar et al. 2023, Commun Biol 6:450, Supplementary Data 4 page 1 and Supplementary Tables 3 and 17)",
+        "limitations": "Exact sequence and terminal-chemistry lookup over two selected protected synthetic peptides (p3 and p4) from Tusar et al. 2023 (CC BY 4.0); never extrapolated to unseen sequences or free-terminus peptides. Numeric substrate concentrations and detection limits are unreported, so unreported bonds are unknown rather than measured negatives. Purified-enzyme cleavage in reducing buffer at pH 5.5 does not establish folded-protein accessibility, cystatin inhibition, or cellular APC presentation. Distinct from Tusar et al. 2023 structure-feature SVMs and from ITCell CatB/S/H profiles."
+      },
+      "cases": [
+        {
+          "sequence": "KDLLHPSP",
+          "n_term": "acetylated",
+          "c_term": "amidated",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            3,
+            4
+          ],
+          "interpretation": "Tusar et al. 2023 (Supplementary Data 4 page 1 and Supplementary Table 17) identified KDL, KDLL, LHPSP, and HPSP products from protected peptide p3 (Ac-KDLLHPSP-NH2), pinning internal bonds 3 (KDL|LHPSP) and 4 (KDLL|HPSP); neither bond has an aromatic P2 residue, illustrating why aromatic P2 is preferred rather than required",
+          "source": "https://doi.org/10.1038/s42003-023-04772-8",
+          "source_measurement_id": "tusar2023-catl-p3",
+          "conditions": {
+            "enzyme_state": "active",
+            "pH": "5.5",
+            "temperature_C": "37",
+            "incubation": "2 h",
+            "buffer": "30 mM NaOAc, 30 mM NaCl, 5 mM DTT",
+            "enzyme_concentration": "1 uM purified active human cathepsin L",
+            "readout": "RP-HPLC separation followed by MALDI-TOF product identification",
+            "substrate": "Tusar 2023 protected peptide p3 (N-acetylated, C-amidated KDLLHPSP)",
+            "source_location": "Supplementary Data 4 page 1, Supplementary Tables 3 and 17",
+            "supplement_sha256": "184e09a5ed527ae4a35d1123bac43c1a8ed853a7bc4600d0c37987115cc27c2d"
+          }
+        },
+        {
+          "sequence": "EIDLRNPKGN",
+          "n_term": "acetylated",
+          "c_term": "amidated",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            4,
+            5,
+            8
+          ],
+          "interpretation": "Tusar et al. 2023 (Supplementary Data 4 page 1 and Supplementary Table 17) identified EIDLR, RNPK, and NPK products from protected peptide p4 (Ac-EIDLRNPKGN-NH2), pinning internal bonds 4 (EIDL|RNPKGN), 5 (EIDLR|NPKGN), and 8 (EIDLRNPK|GN)",
+          "source": "https://doi.org/10.1038/s42003-023-04772-8",
+          "source_measurement_id": "tusar2023-catl-p4",
+          "conditions": {
+            "enzyme_state": "active",
+            "pH": "5.5",
+            "temperature_C": "37",
+            "incubation": "2 h",
+            "buffer": "30 mM NaOAc, 30 mM NaCl, 5 mM DTT",
+            "enzyme_concentration": "1 uM purified active human cathepsin L",
+            "readout": "RP-HPLC separation followed by MALDI-TOF product identification",
+            "substrate": "Tusar 2023 protected peptide p4 (N-acetylated, C-amidated EIDLRNPKGN)",
+            "source_location": "Supplementary Data 4 page 1, Supplementary Tables 3 and 17",
+            "supplement_sha256": "184e09a5ed527ae4a35d1123bac43c1a8ed853a7bc4600d0c37987115cc27c2d"
+          }
+        }
+      ]
+    },
+    {
+      "model": {
+        "name": "lgmn-observed",
+        "version": "1",
+        "enzyme": "LGMN",
+        "uniprot": "Q99538",
+        "species": "Homo sapiens",
+        "compartments": [
+          "endosome"
+        ],
+        "evidence": "substrate_reference",
+        "references": [
+          "https://pubmed.ncbi.nlm.nih.gov/11745393/",
+          "https://pubmed.ncbi.nlm.nih.gov/11812994/",
+          "https://doi.org/10.1038/ni754",
+          "https://pubmed.ncbi.nlm.nih.gov/22232165/",
+          "https://doi.org/10.1073/pnas.1300686110",
+          "https://doi.org/10.1021/acscatal.1c02057",
+          "https://www.uniprot.org/uniprotkb/Q99538/entry",
+          "https://www.uniprot.org/uniprotkb/P02686/entry"
+        ],
+        "assay": "Exact human legumain (LGMN/AEP) hydrolysis observations: human MBP(85-99) Asn92 destructive processing (Beck et al. 2001, Manoury et al. 2002), human prolegumain C-terminal autolytic activation at Asn323-Asp324 (Dall & Brandstetter 2012/2013, UniProt Q99538), and linear AANGG hydrolysis (Dall et al. 2021, ACS Catal 11:11885-11896)",
+        "limitations": "Exact sequence and chemical-form lookup only; never extrapolated to unseen sequences. Preserves acidic hydrolysis observations separately from near-neutral peptide ligation/transpeptidation, fluorogenic reporter assays, denatured in-gel DIPPS profiles, and plant AEP ligases. Unreported bonds (including MBP mature Asn84 / bond 2 in ENPVVHFFKNIVTPR) remain unknown rather than negative labels. Cellular presentation outcomes depend on pH, zymogen activation state, folding, and MHC-II binding protection (e.g., HLA-DR)."
+      },
+      "cases": [
+        {
+          "sequence": "ENPVVHFFKNIVTPR",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            10
+          ],
+          "interpretation": "Beck et al. 2001 (PMID 11745393) and Manoury et al. 2002 (Nat Immunol 3:169-174) mapped destructive human AEP/legumain hydrolysis within the immunodominant HLA-DR2 myelin basic protein region MBP(85-99) (UniProt P02686-5 mature residues 83-97) after Asn92 (FFKN|IVTPR, bond 10), unless protected by HLA-DR binding",
+          "source": "https://pubmed.ncbi.nlm.nih.gov/11745393/",
+          "source_measurement_id": "beck2001-manoury2002-mbp-asn92",
+          "conditions": {
+            "enzyme_state": "active",
+            "reaction_type": "hydrolysis",
+            "substrate": "Human myelin basic protein MBP(85-99) epitope region (UniProt P02686-5 mature residues 83-97; classical bovine/human numbering 85-99)",
+            "cleavage_site_annotation": "Mature Asn92 (bond 10, FFKN|IVTPR); mature Asn84 (bond 2) unreported as primary destructive cut",
+            "context": "Purified endocytic AEP and APC endolysosomal processing; cleavage blocked when protected by HLA-DR"
+          }
+        },
+        {
+          "sequence": "KLMNTNDLEESR",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            6
+          ],
+          "interpretation": "Human prolegumain (UniProt Q99538 residues 318-329) undergoes acidic autolytic activation by cleaving after Asn323 (KLMNTN|DLEESR, bond 6) to release the C-terminal LSAM propeptide (residues 324-433)",
+          "source": "https://doi.org/10.1073/pnas.1300686110",
+          "source_measurement_id": "dall2013-uniprot-q99538-asn323-autolysis",
+          "conditions": {
+            "enzyme_state": "active",
+            "reaction_type": "hydrolysis",
+            "pH": "acidic activation (pH <= 5.5)",
+            "substrate": "Human prolegumain (Q99538) C-terminal activation junction residues 318-329",
+            "source_location": "UniProt Q99538 Site 323..324 (Cleavage; by autolysis) and Dall & Brandstetter 2012/2013"
+          }
+        },
+        {
+          "sequence": "AANGG",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            3
+          ],
+          "interpretation": "Dall et al. 2021 (ACS Catal 11:11885-11896, Figure S10) observed active human legumain re-cleavage of the linear pentapeptide AANGG after P1-Asn (AAN|GG, bond 3) in solution, contrasting with conformationally stabilized cyclic SFTI which resisted re-cleavage",
+          "source": "https://doi.org/10.1021/acscatal.1c02057",
+          "source_measurement_id": "dall2021-lgmn-aangg-hydrolysis",
+          "conditions": {
+            "enzyme_state": "active",
+            "reaction_type": "hydrolysis",
+            "substrate": "Linear pentapeptide AANGG formed/re-cleaved in human legumain linear peptide assays",
+            "source_location": "Results (linear transpeptidation/ligation assay) and Figure S10",
+            "license": "CC-BY-4.0 (PMC8491156)"
           }
         }
       ]
