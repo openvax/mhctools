@@ -125,6 +125,15 @@ if TYPE_CHECKING:
         DeepTAP as DeepTAP,
         expand_tap_precursors as expand_tap_precursors,
     )
+    from .tap_smm import (
+        HumanTAPSMM as HumanTAPSMM,
+        MouseTAPSMM as MouseTAPSMM,
+        TAPSMM as TAPSMM,
+        load_tap_smm_matrices as load_tap_smm_matrices,
+        resolve_tap_smm_species as resolve_tap_smm_species,
+        tap_smm_log10_relative_ic50 as tap_smm_log10_relative_ic50,
+        tap_smm_score as tap_smm_score,
+    )
     from .calis import (
         Calis as Calis,
     )
@@ -549,6 +558,13 @@ _LAZY_IMPORTS = {
     "MixMHC2pred": (".mixmhc2pred", "MixMHC2pred"),
     "PRIME": (".prime", "PRIME"),
     "DeepTAP": (".deeptap", "DeepTAP"),
+    "TAPSMM": (".tap_smm", "TAPSMM"),
+    "HumanTAPSMM": (".tap_smm", "HumanTAPSMM"),
+    "MouseTAPSMM": (".tap_smm", "MouseTAPSMM"),
+    "load_tap_smm_matrices": (".tap_smm", "load_tap_smm_matrices"),
+    "resolve_tap_smm_species": (".tap_smm", "resolve_tap_smm_species"),
+    "tap_smm_log10_relative_ic50": (".tap_smm", "tap_smm_log10_relative_ic50"),
+    "tap_smm_score": (".tap_smm", "tap_smm_score"),
     "Calis": (".calis", "Calis"),
     "NeoAgGBM": (".neoag_gbm", "NeoAgGBM"),
     "derive_snv_variant_position": (".neoag_gbm", "derive_snv_variant_position"),
@@ -777,7 +793,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.42.1"
+__version__ = "4.43.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.42.0 · 2026-12-24**
+**MHCTools 4.43.0 · 2026-12-24**
 
 ## Composition and occurrence identity
 
@@ -91,6 +91,21 @@ trimming toward the target length. Neither combination assigns a probability
 to a sequence of events or tests whether trimming stops at the target.
 MHCflurry presentation already includes processing, so Class1Presentation
 uses a separate TAP term without adding the processing composite again.
+
+### Human and murine TAP scoring matrices
+
+Version 4.43.0 bundles the human ([Peters et al. 2003](https://pubmed.ncbi.nlm.nih.gov/12902473/))
+and murine ([Burgevin et al. 2008](https://doi.org/10.1371/journal.pone.0002402),
+Figure 3, CC BY) 20×9 TAP scoring matrices in [TAPSMM](predictors/processing.md#tap-smm).
+Both matrices predict base-10 log relative IC50 against the reporter peptide
+`R9L` (`RRYNASTEL`) with offsets `2.7` (human) and `2.0` (mouse); MHCTools
+negates that sum (`score = -log10(relative IC50)`) so higher scores correspond
+to tighter binding, matching IEDB MHC-I Processing while leaving `value` empty
+because relative ratios are not absolute nM concentrations. On the 92
+independent 8-, 10-, and 11-mer peptides in Burgevin et al. Table S1, the
+bundled murine matrix reproduces the published advantage over the human matrix
+(linear `r² = 0.60` vs. `0.21`), driven primarily by murine TAP's rejection of
+basic C-termini (`K`, `R`) and stronger preference for `M` and `W`.
 
 ## Pepsickle peptide scores
 
