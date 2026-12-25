@@ -62,7 +62,7 @@ rule reports binary motif matches, never numerical cleavage probabilities.
 The built-in `mme-hydrophobic` rule already covers the example above; custom rules should
 retain the assay and limits supported by their own references.
 
-The default panel evaluates all 49 built-in models and returns separate
+The default panel evaluates all 60 built-in models and returns separate
 results. `--model` and `--sequence` can be repeated. `--list-models` prints a
 compact discovery table; add `--json` for its full machine-readable catalog.
 Nine bundled [ITCell cathepsin profiles](itcell.md) add human B/S internal
@@ -88,7 +88,18 @@ proteases (`PRTN3`, `ELANE`, and dual-specificity `CTSG`). All four motif rules
 require explicit `--enzyme-state ENZYME=active` (never inferring contact-system
 or inflammatory activation from sequence alone). Run
 `mhctools benchmark --reference-cleavage inflammatory` to evaluate the
-source-linked panel alongside PhageScout. The exact PhageScout names are
+source-linked panel alongside PhageScout.
+
+Four additional activation-gated recognition rules and two exact-sequence
+reference lookups cover human coagulation and fibrinolysis:
+`thrombin-p2-pro`, `thrombin-p3prime-arg`, and `thrombin-observed` (`F2`,
+`P00734`, preserving cooperative P2-Pro and non-P2-Pro P3′-Arg alternatives),
+plus `plasmin-p1-lys-extended`, `plasmin-p1-arg-extended`, and
+`plasmin-observed` (`PLG`, `P00747`, keeping fixed P1-Lys and fixed P1-Arg
+library profiles separate without substituting canonical Met for noncanonical
+norleucine or oxidized methionine). Run
+`mhctools benchmark --reference-cleavage coagulation` to inspect the
+source-linked reproduction panel. The exact PhageScout names are
 `phagescout-elane-pwm-deseq2`, `phagescout-elane-pwm-relaxed-unaligned`,
 `phagescout-elane-pwm-relaxed-aligned`, `phagescout-elane-peptide-relaxed-unaligned`,
 `phagescout-elane-peptide-relaxed-aligned`, `phagescout-ctsg-pwm-deseq2`,
@@ -161,6 +172,12 @@ Strictness grades are explained in [reading the evidence](evidence.md#how-strict
 | `lgmn-ph6-asn` | Endosomal pH (~5.8–6.0) P1-Asn\|X hydrolysis, explicitly active enzyme | required | Endosomal human LGMN/AEP; [Vidmar et al. 2017](https://doi.org/10.15252/embj.201796750), [Poreba et al. 2018](https://pmc.ncbi.nlm.nih.gov/articles/PMC5939596/), [Dall et al. 2021](https://doi.org/10.1021/acscatal.1c02057); distinct from pH 4 Asp cleavage and ligation |
 | `lgmn-ph4-asn-asp` | Lysosomal pH (~4.0–4.5) P1-(Asn/Asp)\|X hydrolysis, explicitly active enzyme | required | Acidic lysosomal human LGMN/AEP; same sources; P1-Asn remains faster than P1-Asp |
 | `lgmn-observed` | Exact-sequence source lookup | source observations | Human LGMN/AEP hydrolysis (MBP Asn92, prolegumain Asn323, linear AANGG); [Beck et al. 2001](https://pubmed.ncbi.nlm.nih.gov/11745393/), [Manoury et al. 2002](https://pubmed.ncbi.nlm.nih.gov/11812994/), [Dall et al. 2021](https://doi.org/10.1021/acscatal.1c02057) |
+| `thrombin-p2-pro` | Internal P2-Pro + P1-Arg + small P1′ (Gly/Ala/Ser/Thr) + non-acidic P2′, explicitly active enzyme | preferred | Human alpha-thrombin (`F2`); [Gallwitz et al. 2012](https://doi.org/10.1371/journal.pone.0031756), [Ng et al. 2011](https://pubmed.ncbi.nlm.nih.gov/22050556/), [Tomberg et al. 2018](https://pmc.ncbi.nlm.nih.gov/articles/PMC5809430/); P2 Pro is not universally required (see `thrombin-p3prime-arg`) |
+| `thrombin-p3prime-arg` | Internal cooperative P3′ Arg/Lys with small/aliphatic/Pro P2 + P1-Arg + small P1′ + non-acidic P2′, explicitly active enzyme | preferred | Human alpha-thrombin (`F2`); [Gallwitz et al. 2012](https://doi.org/10.1371/journal.pone.0031756), [Ng et al. 2011](https://pubmed.ncbi.nlm.nih.gov/22050556/), [Tomberg et al. 2018](https://pmc.ncbi.nlm.nih.gov/articles/PMC5809430/); captures non-P2-Pro fibrinogen Aα/Bβ sites and dual-feature consensus |
+| `thrombin-observed` | Exact-sequence source lookup | source observations | Human alpha-thrombin 2xTrx linker substitution series (positives and 0% negatives) and physiological FGA/FGB/PAR-1/FXIII-A sites; [Gallwitz et al. 2012](https://doi.org/10.1371/journal.pone.0031756) |
+| `plasmin-p1-lys-extended` | Internal P4 (Lys/Val/Ile/Phe) + P2 (Phe/Tyr/Trp) + P1-Lys preference, explicitly active enzyme | preferred | Human plasmin (`PLG`) P1-Lys-fixed library; [Backes et al. 2000](https://doi.org/10.1038/nbt0200_187), [Swedberg & Harris 2011](https://pubmed.ncbi.nlm.nih.gov/21877690/); excludes Met substitution for Nle and leaves prime side unmeasured |
+| `plasmin-p1-arg-extended` | Internal non-(Asp/Glu/Pro) P3 + P2 (Phe/Tyr/Trp) + P1-Arg preference, explicitly active enzyme | preferred | Human plasmin (`PLG`) P1-Arg-fixed microarray and phage display; [Gosalia et al. 2006](https://www.seas.upenn.edu/~diamond/Pubs/2006_Gosalia_Biotech_Bioeng.pdf), [Hervio et al. 2000](https://doi.org/10.1016/s1074-5521(00)00125-3); separate from P1-Lys profile and aldehyde inhibitor Ki values |
+| `plasmin-observed` | Exact-sequence source lookup | source observations | Human plasmin physiological fibrin cleavage segments (FGA/FGB) and plasminogen autoactivation negative control; [Hervio et al. 2000](https://doi.org/10.1016/s1074-5521(00)00125-3) |
 | `eramer-step` (optional) | Initial N-terminal bond; length-specific PWM score | scored | ERAP1 in ER; [ERAMER](https://pubmed.ncbi.nlm.nih.gov/38925438/), 9–16 residues |
 
 The motif models return decisions without numerical scores. For example,

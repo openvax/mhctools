@@ -16,11 +16,14 @@ for the evidence available for each comparison.
   `reference_panels`. [#470](https://github.com/openvax/mhctools/issues/470)
 - **ProsperousPlus adapter**, blocked on the open-license requirement.
   [#281](https://github.com/openvax/mhctools/issues/281)
-- **Serum and extracellular peptidases.** Additional candidates include
-  thrombin, plasmin and compartment-specific exopeptidases. Interpreting
-  sequence preferences requires evidence about activation, inhibitors,
-  tissue exposure and assay conditions. Independent inflammatory and
-  whole-serum validation remains open.
+- **Serum and extracellular peptidases.** Activation-gated recognition rules
+  and exact-source catalogs now cover plasma kallikrein, neutrophil proteases
+  (PRTN3, ELANE, CTSG), thrombin (`thrombin-p2-pro`, `thrombin-p3prime-arg`,
+  `thrombin-observed`), and plasmin (`plasmin-p1-lys-extended`,
+  `plasmin-p1-arg-extended`, `plasmin-observed`). Interpreting sequence
+  preferences still requires evidence about activation, inhibitors, exosite
+  and cofactor recruitment, tissue exposure and assay conditions. Independent
+  inflammatory, coagulation, and whole-serum validation remains open.
   [#278](https://github.com/openvax/mhctools/issues/278)
 - **Additional protease candidates** from the
   [primary-source and artifact audit](cleavage/candidates.md).
@@ -28,18 +31,22 @@ for the evidence available for each comparison.
   | Candidate | Next step | Tracking |
   |---|---|---|
   | [PhageScout ELANE/CTSG classifiers](cleavage/phagescout.md#missing-training-medians-and-reference-predictions) | Obtain the four training-median vectors and verify predictions for sites with missing features. | [#521](https://github.com/openvax/mhctools/issues/521), [upstream #1](https://github.com/YuEnoch/PhageScout/issues/1) |
-  | Thrombin | Curate extended cooperative recognition alternatives | [#516](https://github.com/openvax/mhctools/issues/516) |
-  | Plasmin | Keep Lys/Arg-conditioned assay profiles and subsite interactions separate | [#517](https://github.com/openvax/mhctools/issues/517) |
 
-  Assay-scoped human CTSL (`ctsl-p2-aromatic`, `ctsl-observed`) and pH-scoped
-  LGMN/AEP (`lgmn-ph6-asn`, `lgmn-ph4-asn-asp`, `lgmn-observed`) recognition
-  rules and source catalogs are now shipped; transferable quantitative CatL/AEP
-  predictors remain tracked under [#470](https://github.com/openvax/mhctools/issues/470).
+  Assay-scoped human CTSL (`ctsl-p2-aromatic`, `ctsl-observed`), pH-scoped
+  LGMN/AEP (`lgmn-ph6-asn`, `lgmn-ph4-asn-asp`, `lgmn-observed`), cooperative
+  thrombin (`thrombin-p2-pro`, `thrombin-p3prime-arg`, `thrombin-observed`),
+  and P1-conditioned plasmin (`plasmin-p1-lys-extended`,
+  `plasmin-p1-arg-extended`, `plasmin-observed`) recognition rules and source
+  catalogs are now shipped; transferable quantitative CatL/AEP predictors remain
+  tracked under [#470](https://github.com/openvax/mhctools/issues/470), and
+  whole-plasma/whole-serum validation remains tracked under
+  [#278](https://github.com/openvax/mhctools/issues/278) and
+  [#291](https://github.com/openvax/mhctools/issues/291).
 
-  The [inflammatory reference panel](benchmarks.md#cleavage-reference-panels)
-  covers plasma kallikrein, proteinase 3, neutrophil elastase and cathepsin G.
-  Each enzyme has activation-dependent recognition rules and exact source
-  lookups. [PhageScout sequence profiles](cleavage/phagescout.md) also
+  The [inflammatory and coagulation reference panels](benchmarks.md#cleavage-reference-panels)
+  cover plasma kallikrein, proteinase 3, neutrophil elastase, cathepsin G,
+  thrombin, and plasmin. Each enzyme has activation-dependent recognition rules
+  and exact source lookups. [PhageScout sequence profiles](cleavage/phagescout.md) also
   reproduce the deposited scores, including the optional full DESeq2 tables.
 
 - **MMP substrate predictions** (CleaveNet), which need their own native endpoint

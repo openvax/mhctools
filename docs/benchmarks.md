@@ -107,19 +107,24 @@ the source observations before checking whether each model applies.
 | `serum` | 15 | 2 | ACE, MME and CPB2, with activation conditions for each CPB2 measurement |
 | `intracellular` | 36 | 7 | THOP1, NLN, LNPEP and aminopeptidase P |
 | `inflammatory` | 5 | 3 | Plasma kallikrein, proteinase 3, neutrophil elastase and cathepsin G |
+| `coagulation` | 17 | 5 | Human alpha-thrombin (2xTrx cooperative substitutions and physiological sites) and plasmin (fibrin lysis, autoactivation negative, plus unsupported fluorogenic/noncanonical `M(O2)` reporters) |
 
 ```sh
 mhctools benchmark --reference-cleavage --out reference-report.json
 mhctools benchmark --reference-cleavage serum --out serum-reference-report.json
 mhctools benchmark --reference-cleavage intracellular --out intracellular-reference-report.json
 mhctools benchmark --reference-cleavage inflammatory --out inflammatory-reference-report.json
+mhctools benchmark --reference-cleavage coagulation --out coagulation-reference-report.json
 ```
 
 The intracellular panel includes 20 observed cleavage sites and 23
 whole-substrate measurements (16 positive and 7 negative). A negative
 whole-substrate result applies to the substrate under the assay conditions.
-It does not supply an individual measurement at every bond. The other
-three panels contain only site measurements.
+It does not supply an individual measurement at every bond. The `coagulation`
+panel combines 18 canonical site measurements (13 positive and 5 negative) with
+4 whole-substrate fluorogenic and noncanonical `M(O2)` reporter records that
+remain explicitly unsupported for canonical `PeptideInput`. The other three
+panels contain only site measurements.
 
 The starter panel contains two bradykinin observations from inhibitor-sensitive
 plasma activity, aminopeptidase P on RPP and DPP9 on the RU1 epitope.

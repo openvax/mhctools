@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "license": "CC0-1.0",
-  "curation_date": "2026-12-15",
-  "notice": "Manually curated exact source observations for activated human plasma kallikrein (KLKB1) and human neutrophil serine proteases (PRTN3, ELANE, CTSG). Lookups match exact canonical chemical forms only; unseen sequences are never extrapolated. Assay preparations, enzyme concentrations, pH, detergent, and activation states belong to the cited source experiments and do not imply ubiquitous physiological serum activity.",
+  "curation_date": "2026-12-25",
+  "notice": "Manually curated exact source observations for activated human plasma kallikrein (KLKB1), human neutrophil serine proteases (PRTN3, ELANE, CTSG), human alpha-thrombin (F2), and human plasmin (PLG). Lookups match exact canonical chemical forms only; unseen sequences are never extrapolated. Assay preparations, enzyme concentrations, pH, detergent, exosite/cofactor context, and activation states belong to the cited source experiments and do not imply ubiquitous physiological serum activity.",
   "models": [
     {
       "model": {
@@ -319,6 +319,532 @@
             "buffer": "PBS pH 7.2",
             "substrate": "Recombinant 2xTrx Val-P1 negative control linker",
             "source_location": "Figure 6A and 6B"
+          }
+        }
+      ]
+    },
+    {
+      "model": {
+        "name": "thrombin-observed",
+        "version": "1",
+        "enzyme": "F2",
+        "uniprot": "P00734",
+        "species": "Homo sapiens",
+        "compartments": [
+          "plasma",
+          "serum",
+          "extracellular"
+        ],
+        "evidence": "substrate_reference",
+        "references": [
+          "https://doi.org/10.1371/journal.pone.0031756",
+          "https://pubmed.ncbi.nlm.nih.gov/22050556/",
+          "https://pmc.ncbi.nlm.nih.gov/articles/PMC5809430/",
+          "https://www.uniprot.org/uniprotkb/P00734/entry",
+          "https://www.uniprot.org/uniprotkb/P02671/entry",
+          "https://www.uniprot.org/uniprotkb/P02675/entry",
+          "https://www.uniprot.org/uniprotkb/P25116/entry",
+          "https://www.uniprot.org/uniprotkb/P00488/entry"
+        ],
+        "assay": "Purified human alpha-thrombin cleavage of recombinant 2xTrx linker substrates (9 nM thrombin, 18 uM substrate, PBS pH 7.2, 137 mM Na+, Gallwitz et al. 2012 Table 2) and UniProt-annotated physiological human thrombin cleavage segments (FGA, FGB, F2R/PAR-1, F13A1)",
+        "limitations": "Exact-sequence canonical lookup only, never extrapolated to unseen sequences. Active alpha-thrombin is distinct from prothrombin zymogen; natural substrates often cleave at only 1-25% of optimal consensus as isolated linear linkers without anion-binding exosite I/II or cofactor (thrombomodulin/phospholipid) recruitment. Loop accessibility (Ng et al. 2011), serpin inhibition, and whole-serum survival are unmodeled."
+      },
+      "cases": [
+        {
+          "sequence": "LTPRGVRL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            4
+          ],
+          "interpretation": "Gallwitz et al. 2012 (Table 2, Fig 3B) established LTPR|GVRL (bond 4) as the phage-derived optimal human thrombin consensus linker (100% reference efficiency, combining P2 Pro and P3-prime Arg)",
+          "source": "https://doi.org/10.1371/journal.pone.0031756",
+          "source_measurement_id": "gallwitz2012-thrombin-2xtrx-ltprgvrl-consensus",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human alpha-thrombin (F2, P00734)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2 (137 mM Na+, predominantly fast form)",
+            "enzyme_concentration": "9 nM",
+            "substrate_concentration": "18 uM",
+            "relative_efficiency_pct": "100",
+            "substrate": "Recombinant 2xTrx consensus linker LTPRGVRL",
+            "source_location": "Table 2 and Figure 3B"
+          }
+        },
+        {
+          "sequence": "LTVRGVRL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            4
+          ],
+          "interpretation": "Gallwitz et al. 2012 (Table 2 Variant 1, Fig 3B/D) showed P2 Pro->Val reduced cleavage ~20-fold (5% of consensus) while P3-prime Arg retained measurable cleavage",
+          "source": "https://doi.org/10.1371/journal.pone.0031756",
+          "source_measurement_id": "gallwitz2012-thrombin-2xtrx-ltvrgvrl-v1",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human alpha-thrombin (F2, P00734)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2",
+            "enzyme_concentration": "9 nM",
+            "substrate_concentration": "18 uM",
+            "relative_efficiency_pct": "5",
+            "substrate": "Recombinant 2xTrx Variant 1 (P2 Pro->Val, retaining P3-prime Arg)",
+            "source_location": "Table 2 Variant 1 and Figure 3B/D"
+          }
+        },
+        {
+          "sequence": "LTPRGVLL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            4
+          ],
+          "interpretation": "Gallwitz et al. 2012 (Table 2 Variant 2, Fig 3B/D) showed P3-prime Arg->Leu reduced cleavage 10-15-fold (8% of consensus) while P2 Pro retained cleavage",
+          "source": "https://doi.org/10.1371/journal.pone.0031756",
+          "source_measurement_id": "gallwitz2012-thrombin-2xtrx-ltprgvll-v2",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human alpha-thrombin (F2, P00734)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2",
+            "enzyme_concentration": "9 nM",
+            "substrate_concentration": "18 uM",
+            "relative_efficiency_pct": "8",
+            "substrate": "Recombinant 2xTrx Variant 2 (P3-prime Arg->Leu, retaining P2 Pro)",
+            "source_location": "Table 2 Variant 2 and Figure 3B/D"
+          }
+        },
+        {
+          "sequence": "LTVRGVLL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            4
+          ],
+          "interpretation": "Gallwitz et al. 2012 (Table 2 Variant 3, Fig 3B/D) showed mutating both P2 Pro->Val and P3-prime Arg->Leu caused a 200-400-fold drop (0.3% of consensus, requiring 10x enzyme to detect), confirming P2/P3-prime cooperativity",
+          "source": "https://doi.org/10.1371/journal.pone.0031756",
+          "source_measurement_id": "gallwitz2012-thrombin-2xtrx-ltvrgvll-v3",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human alpha-thrombin (F2, P00734)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2",
+            "enzyme_concentration": "90 nM (10x standard for rate measurement)",
+            "substrate_concentration": "18 uM",
+            "relative_efficiency_pct": "0.3",
+            "substrate": "Recombinant 2xTrx Variant 3 (double mutant losing both P2 Pro and P3-prime Arg)",
+            "source_location": "Table 2 Variant 3 and Figure 3B/D"
+          }
+        },
+        {
+          "sequence": "LTPRGWRL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            4
+          ],
+          "interpretation": "Gallwitz et al. 2012 (Table 2 Variant 15, Fig 4C) showed aromatic P2-prime Trp increased cleavage efficiency to 150% of consensus",
+          "source": "https://doi.org/10.1371/journal.pone.0031756",
+          "source_measurement_id": "gallwitz2012-thrombin-2xtrx-ltprgwrl-v15",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human alpha-thrombin (F2, P00734)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2",
+            "enzyme_concentration": "9 nM",
+            "substrate_concentration": "18 uM",
+            "relative_efficiency_pct": "150",
+            "substrate": "Recombinant 2xTrx Variant 15 (P2-prime Val->Trp)",
+            "source_location": "Table 2 Variant 15 and Figure 4C"
+          }
+        },
+        {
+          "sequence": "LTPKGVRL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            4
+          ],
+          "interpretation": "Gallwitz et al. 2012 (Table 2 Variant 13, Fig 4B) showed P1 Arg->Lys in the optimal consensus context retained 15% cleavage (~10-fold slower than P1 Arg)",
+          "source": "https://doi.org/10.1371/journal.pone.0031756",
+          "source_measurement_id": "gallwitz2012-thrombin-2xtrx-ltpkgvrl-v13",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human alpha-thrombin (F2, P00734)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2",
+            "enzyme_concentration": "9 nM",
+            "substrate_concentration": "18 uM",
+            "relative_efficiency_pct": "15",
+            "substrate": "Recombinant 2xTrx Variant 13 (P1 Arg->Lys)",
+            "source_location": "Table 2 Variant 13 and Figure 4B"
+          }
+        },
+        {
+          "sequence": "FNPRTFGS",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            4
+          ],
+          "interpretation": "Gallwitz et al. 2012 (Table 2 Variant 17, Fig 4D) observed 25% of consensus cleavage at the human prothrombin Arg327 site (FNPR|TFGS)",
+          "source": "https://doi.org/10.1371/journal.pone.0031756",
+          "source_measurement_id": "gallwitz2012-thrombin-2xtrx-fnprtfgs-v17",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human alpha-thrombin (F2, P00734)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2",
+            "enzyme_concentration": "9 nM",
+            "substrate_concentration": "18 uM",
+            "relative_efficiency_pct": "25",
+            "substrate": "Recombinant 2xTrx Variant 17 (human prothrombin Arg327 site)",
+            "source_location": "Table 2 Variant 17 and Figure 4D"
+          }
+        },
+        {
+          "sequence": "GGVRGPRV",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            4
+          ],
+          "interpretation": "Human fibrinogen A-alpha Arg35-Gly36 fibrinopeptide A cleavage site (UniProt P02671; Gallwitz et al. 2012 Table 2 Variant 19): lacks P2 Pro and relies on P3-prime Arg plus exosite I in vivo (~1% of consensus as an isolated linear 2xTrx linker without exosite I)",
+          "source": "https://doi.org/10.1371/journal.pone.0031756",
+          "source_measurement_id": "gallwitz2012-thrombin-fga-ggvrgprv-v19",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "human alpha-thrombin (F2, P00734)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2 (isolated 2xTrx linker); physiological cleavage enhanced by exosite I",
+            "relative_efficiency_pct": "1",
+            "substrate": "Human fibrinogen alpha (FGA, P02671) residues 32-39 spanning Arg35-Gly36",
+            "source_location": "Gallwitz 2012 Table 2 Variant 19; UniProt P02671 Site 35-36"
+          }
+        },
+        {
+          "sequence": "GFFSARGHRPLDK",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            6
+          ],
+          "interpretation": "Active human thrombin cleaves human fibrinogen beta (FGB, P02675) at Arg44-Gly45 (bond 6, FSAR|GHRP) to release fibrinopeptide B; lacks P2 Pro and carries cooperative P3-prime Arg plus physiological exosite I recruitment",
+          "source": "https://www.uniprot.org/uniprotkb/P02675/entry",
+          "source_measurement_id": "uniprot-p02675-thrombin-fgb-arg44",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "human alpha-thrombin (F2, P00734)",
+            "matrix": "physiological_intact_protein_exosite_assisted",
+            "substrate": "Human fibrinogen beta (FGB, P02675) residues 39-51 spanning Arg44-Gly45",
+            "source_location": "UniProt P02675 Site 44-45"
+          }
+        },
+        {
+          "sequence": "ATLDPRSFLLRNP",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            6
+          ],
+          "interpretation": "Active human thrombin cleaves human PAR-1 (F2R, P25116) at Arg41-Ser42 (bond 6, LDPR|SFLL) to expose the tethered agonist ligand; P2 Pro site with hirudin-like exosite I binding downstream",
+          "source": "https://www.uniprot.org/uniprotkb/P25116/entry",
+          "source_measurement_id": "uniprot-p25116-thrombin-par1-arg41",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "human alpha-thrombin (F2, P00734)",
+            "matrix": "physiological_intact_receptor_exosite_assisted",
+            "substrate": "Human PAR-1 (F2R, P25116) residues 36-48 spanning Arg41-Ser42",
+            "source_location": "UniProt P25116 Site 41-42"
+          }
+        },
+        {
+          "sequence": "QGVVPRGVNLQEF",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            6
+          ],
+          "interpretation": "Active human thrombin cleaves human factor XIII A chain (F13A1, P00488) at Arg38-Gly39 (bond 6, VVPR|GVNL) to release the activation peptide",
+          "source": "https://www.uniprot.org/uniprotkb/P00488/entry",
+          "source_measurement_id": "uniprot-p00488-thrombin-f13a1-arg38",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "human alpha-thrombin (F2, P00734)",
+            "matrix": "physiological_intact_protein",
+            "substrate": "Human coagulation factor XIII A chain (F13A1, P00488) residues 33-45 spanning Arg38-Gly39",
+            "source_location": "UniProt P00488 Site 38-39"
+          }
+        },
+        {
+          "sequence": "LTPRWVRL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "no_cleavage_detected",
+          "bonds": [],
+          "interpretation": "Gallwitz et al. 2012 (Table 2 Variant 5, Fig 3C) observed 0% cleavage when bulky aromatic Trp replaced Gly at P1-prime",
+          "source": "https://doi.org/10.1371/journal.pone.0031756",
+          "source_measurement_id": "gallwitz2012-thrombin-2xtrx-ltprwvrl-v5-negative",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human alpha-thrombin (F2, P00734)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2",
+            "enzyme_concentration": "9 nM",
+            "substrate_concentration": "18 uM",
+            "relative_efficiency_pct": "0",
+            "substrate": "Recombinant 2xTrx Variant 5 (P1-prime Gly->Trp)",
+            "source_location": "Table 2 Variant 5 and Figure 3C"
+          }
+        },
+        {
+          "sequence": "LTPRDVRL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "no_cleavage_detected",
+          "bonds": [],
+          "interpretation": "Gallwitz et al. 2012 (Table 2 Variant 11, Fig 4B/C) observed 0% cleavage when acidic Asp replaced Gly at P1-prime",
+          "source": "https://doi.org/10.1371/journal.pone.0031756",
+          "source_measurement_id": "gallwitz2012-thrombin-2xtrx-ltprdvrl-v11-negative",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human alpha-thrombin (F2, P00734)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2",
+            "enzyme_concentration": "9 nM",
+            "substrate_concentration": "18 uM",
+            "relative_efficiency_pct": "0",
+            "substrate": "Recombinant 2xTrx Variant 11 (P1-prime Gly->Asp)",
+            "source_location": "Table 2 Variant 11 and Figure 4B/C"
+          }
+        },
+        {
+          "sequence": "LTDRGVRL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "no_cleavage_detected",
+          "bonds": [],
+          "interpretation": "Gallwitz et al. 2012 (Table 2 Variant 10, Fig 4A) observed 0% cleavage when acidic Asp replaced Pro at P2",
+          "source": "https://doi.org/10.1371/journal.pone.0031756",
+          "source_measurement_id": "gallwitz2012-thrombin-2xtrx-ltdrgvrl-v10-negative",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human alpha-thrombin (F2, P00734)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2",
+            "enzyme_concentration": "9 nM",
+            "substrate_concentration": "18 uM",
+            "relative_efficiency_pct": "0",
+            "substrate": "Recombinant 2xTrx Variant 10 (P2 Pro->Asp)",
+            "source_location": "Table 2 Variant 10 and Figure 4A"
+          }
+        },
+        {
+          "sequence": "VGLWLDRV",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "no_cleavage_detected",
+          "bonds": [],
+          "interpretation": "Gallwitz et al. 2012 (Fig 3E) observed complete absence of thrombin cleavage on the human mast cell chymase consensus linker even at 10x enzyme despite containing an Arg residue (DR|V)",
+          "source": "https://doi.org/10.1371/journal.pone.0031756",
+          "source_measurement_id": "gallwitz2012-thrombin-2xtrx-vglwldrv-chymase-negative",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human alpha-thrombin (F2, P00734)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2",
+            "enzyme_concentration": "90 nM (10x standard)",
+            "substrate_concentration": "18 uM",
+            "relative_efficiency_pct": "0",
+            "substrate": "Recombinant 2xTrx human mast cell chymase linker negative control",
+            "source_location": "Figure 3E"
+          }
+        },
+        {
+          "sequence": "VVLFSEVL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "no_cleavage_detected",
+          "bonds": [],
+          "interpretation": "Gallwitz et al. 2012 (Fig 3E) observed complete absence of thrombin cleavage on the opossum mast cell chymase linker even at 10x enzyme",
+          "source": "https://doi.org/10.1371/journal.pone.0031756",
+          "source_measurement_id": "gallwitz2012-thrombin-2xtrx-vvlfsevl-chymase-negative",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "purified human alpha-thrombin (F2, P00734)",
+            "matrix": "purified_enzyme",
+            "pH": "7.2",
+            "buffer": "PBS pH 7.2",
+            "enzyme_concentration": "90 nM (10x standard)",
+            "substrate_concentration": "18 uM",
+            "relative_efficiency_pct": "0",
+            "substrate": "Recombinant 2xTrx opossum mast cell chymase linker negative control",
+            "source_location": "Figure 3E"
+          }
+        }
+      ]
+    },
+    {
+      "model": {
+        "name": "plasmin-observed",
+        "version": "1",
+        "enzyme": "PLG",
+        "uniprot": "P00747",
+        "species": "Homo sapiens",
+        "compartments": [
+          "plasma",
+          "serum",
+          "extracellular"
+        ],
+        "evidence": "substrate_reference",
+        "references": [
+          "https://doi.org/10.1038/nbt0200_187",
+          "https://pubmed.ncbi.nlm.nih.gov/21877690/",
+          "https://www.seas.upenn.edu/~diamond/Pubs/2006_Gosalia_Biotech_Bioeng.pdf",
+          "https://doi.org/10.1016/s1074-5521(00)00125-3",
+          "https://www.uniprot.org/uniprotkb/P00747/entry",
+          "https://www.uniprot.org/uniprotkb/P02671/entry",
+          "https://www.uniprot.org/uniprotkb/P02675/entry"
+        ],
+        "assay": "UniProt-annotated physiological human plasmin fibrinolysis cleavage segments (FGA, FGB) and Hervio et al. 2000 plasminogen autoactivation negative-selectivity control (PLG Arg580-Val581)",
+        "limitations": "Exact-sequence canonical lookup only, never extrapolated to unseen sequences. Physiological fibrin clot lysis involves kringle-domain anchoring to fibrin and occurs at both aromatic-P2 (FGB Arg42 GYR|A) and non-aromatic-P2 Lys/Arg sites (FGA Lys100/Arg123, FGB Lys152/Lys163). Fluorogenic coumarin (Backes 2000, Gosalia 2006) and noncanonical M(O2)/Nle chromogenic pNA substrate measurements (Swedberg & Harris 2011) are tracked separately in coagulation_cleavage_reference.json without substituting canonical Met or conflating substrate hydrolysis with aldehyde inhibitor Ki values."
+      },
+      "cases": [
+        {
+          "sequence": "ISGGGYRARPAKA",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            7
+          ],
+          "interpretation": "Active human plasmin cleaves human fibrinogen beta (FGB, P02675) at mature Arg42-Ala43 (prepro Arg72-Ala73, bond 7, GYR|A) releasing the B-beta 1-42 fragment during early fibrinolysis",
+          "source": "https://www.uniprot.org/uniprotkb/P02675/entry",
+          "source_measurement_id": "uniprot-p02675-plasmin-fgb-arg42-bbeta1-42",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "human plasmin (PLG, P00747)",
+            "matrix": "physiological_fibrin_lysis",
+            "substrate": "Human fibrinogen beta (FGB, P02675) prepro residues 66-78 (mature 36-48) spanning Arg42-Ala43",
+            "activation_context": "tPA/uPA plasminogen activation and fibrin/kringle recruitment"
+          }
+        },
+        {
+          "sequence": "YQKNNKDSHSLTT",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            6
+          ],
+          "interpretation": "Active human plasmin cleaves human fibrinogen alpha (FGA, P02671) at prepro Lys100-Asp101 (mature Lys81-Asp82, bond 6, NNK|D) during fibrin clot breakdown",
+          "source": "https://www.uniprot.org/uniprotkb/P02671/entry",
+          "source_measurement_id": "uniprot-p02671-plasmin-fga-lys100",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "human plasmin (PLG, P00747)",
+            "matrix": "physiological_fibrin_lysis",
+            "substrate": "Human fibrinogen alpha (FGA, P02671) prepro residues 95-107 spanning Lys100-Asp101",
+            "source_location": "UniProt P02671 Site 100-101"
+          }
+        },
+        {
+          "sequence": "SSANNRDNTYNRV",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            6
+          ],
+          "interpretation": "Active human plasmin cleaves human fibrinogen alpha (FGA, P02671) at prepro Arg123-Asp124 (mature Arg104-Asp105, bond 6, NNR|D) during fibrin clot breakdown",
+          "source": "https://www.uniprot.org/uniprotkb/P02671/entry",
+          "source_measurement_id": "uniprot-p02671-plasmin-fga-arg123",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "human plasmin (PLG, P00747)",
+            "matrix": "physiological_fibrin_lysis",
+            "substrate": "Human fibrinogen alpha (FGA, P02671) prepro residues 118-130 spanning Arg123-Asp124",
+            "source_location": "UniProt P02671 Site 123-124"
+          }
+        },
+        {
+          "sequence": "YMYLLKDLWQKRQ",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            6
+          ],
+          "interpretation": "Active human plasmin cleaves human fibrinogen beta (FGB, P02675) at prepro Lys152-Asp153 (mature Lys122-Asp123, bond 6, LLK|D) during fibrin clot breakdown",
+          "source": "https://www.uniprot.org/uniprotkb/P02675/entry",
+          "source_measurement_id": "uniprot-p02675-plasmin-fgb-lys152",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "human plasmin (PLG, P00747)",
+            "matrix": "physiological_fibrin_lysis",
+            "substrate": "Human fibrinogen beta (FGB, P02675) prepro residues 147-159 spanning Lys152-Asp153",
+            "source_location": "UniProt P02675 Site 152-153"
+          }
+        },
+        {
+          "sequence": "RQKQVKDNENVVN",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            6
+          ],
+          "interpretation": "Active human plasmin cleaves human fibrinogen beta (FGB, P02675) at prepro Lys163-Asp164 (mature Lys133-Asp134, bond 6, QVK|D) during fibrin clot breakdown",
+          "source": "https://www.uniprot.org/uniprotkb/P02675/entry",
+          "source_measurement_id": "uniprot-p02675-plasmin-fgb-lys163",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "human plasmin (PLG, P00747)",
+            "matrix": "physiological_fibrin_lysis",
+            "substrate": "Human fibrinogen beta (FGB, P02675) prepro residues 158-170 spanning Lys163-Asp164",
+            "source_location": "UniProt P02675 Site 163-164"
+          }
+        },
+        {
+          "sequence": "KKCPGRVVGGCVA",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "no_cleavage_detected",
+          "bonds": [],
+          "interpretation": "Human plasminogen activation bond Arg580-Val581 (CPGR|V, UniProt P00747) is cleaved by tPA/uPA (PLAT/PLAU) and strongly counter-selected against plasmin autoactivation (~710,000-fold below optimal plasmin phage substrates despite P1 Arg; Hervio et al. 2000)",
+          "source": "https://doi.org/10.1016/s1074-5521(00)00125-3",
+          "source_measurement_id": "hervio2000-plasmin-plg-arg580-negative-selectivity",
+          "conditions": {
+            "enzyme_state": "active",
+            "enzyme_identity": "human plasmin (PLG, P00747)",
+            "matrix": "purified_enzyme",
+            "substrate": "Human plasminogen (PLG, P00747) residues 575-587 spanning activation bond Arg580-Val581",
+            "source_location": "Hervio et al. 2000; UniProt P00747 Site 580-581"
           }
         }
       ]
