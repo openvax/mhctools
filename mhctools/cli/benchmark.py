@@ -12,6 +12,7 @@ REFERENCE_PANELS = {
     "serum": "serum_cleavage_reference.json",
     "intracellular": "intracellular_cleavage_reference.json",
     "inflammatory": "inflammatory_cleavage_reference.json",
+    "coagulation": "coagulation_cleavage_reference.json",
 }
 
 

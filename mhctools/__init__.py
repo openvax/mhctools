@@ -289,6 +289,7 @@ if TYPE_CHECKING:
         enzymes as enzymes,
     )
     from .peptidases import (
+        cleavage_model_requires_activation as cleavage_model_requires_activation,
         cleavage_models as cleavage_models,
         get_cleavage_model as get_cleavage_model,
         motif_rule as motif_rule,
@@ -660,6 +661,7 @@ _LAZY_IMPORTS = {
     "EnzymePredictions": (".enzyme_predictor", "EnzymePredictions"),
     "enzyme_predictors": (".enzyme_predictor", "enzyme_predictors"),
     "enzymes": (".enzyme_predictor", "enzymes"),
+    "cleavage_model_requires_activation": (".peptidases", "cleavage_model_requires_activation"),
     "cleavage_models": (".peptidases", "cleavage_models"),
     "get_cleavage_model": (".peptidases", "get_cleavage_model"),
     "motif_rule": (".peptidases", "motif_rule"),
@@ -793,7 +795,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.44.1"
+__version__ = "4.45.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

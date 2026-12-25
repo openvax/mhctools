@@ -480,6 +480,128 @@ _RULES = (
                 "Poreba et al. 2018 (pH 4.5) establish that acidic lysosomal pH enables protonated "
                 "P1-Asp hydrolysis alongside P1-Asn while excluding other P1 residues; P1-Asn "
                 "remains kinetically faster than P1-Asp."),
+    motif_rule(name="thrombin-p2-pro", enzyme="F2", accession="P00734",
+          compartments=("plasma", "serum", "extracellular"),
+          references=("https://doi.org/10.1371/journal.pone.0031756",
+                      "https://pubmed.ncbi.nlm.nih.gov/22050556/",
+                      "https://pmc.ncbi.nlm.nih.gov/articles/PMC5809430/",
+                      "https://www.seas.upenn.edu/~diamond/Pubs/2006_Gosalia_Biotech_Bioeng.pdf"),
+          topology="internal", removed=0, left="PR", right="[GAST][^DE]",
+          description="Activated human thrombin P2-Pro + P1-Arg + small P1-prime (Gly/Ala/Ser/Thr) + non-acidic P2-prime recognition",
+          assay="Purified human alpha-thrombin T7 phage display (1.5-7.5 nM, PBS pH 7.2, 137 mM Na+) "
+                "and recombinant 2xTrx linker kinetics (9 nM thrombin, 18 uM substrate, Gallwitz et al. 2012); "
+                "confirmed by random-hexamer NGS phage display (5 nM, pH 7.4, Tomberg et al. 2018), "
+                "Protein G B1 loop motif validation (Ng et al. 2011), and P1-Arg fluorogenic microarrays "
+                "(pH 6.5, Gosalia et al. 2006)",
+          limitations="Requires explicit enzyme_state='active'; prothrombin zymogen abundance does "
+                "not establish active thrombin, and citrated or unactivated plasma shows negligible "
+                "thrombin signal (Gosalia et al. 2006). P2 Pro is preferred rather than universally "
+                "required: substrates lacking P2 Pro can be supported cooperatively by P3-prime "
+                "Arg/Lys (see thrombin-p3prime-arg). Excludes weaker P1 Lys (~10x slower in "
+                "LTPKGVRL, PAR-3) and exosite/thrombomodulin-dependent non-small P1-prime sites "
+                "(e.g. Protein C VDPR|LIDG, 1-2% as isolated linker without thrombomodulin/phospholipids). "
+                "Sodium fast/slow equilibrium, anion-binding exosites I/II, antithrombin/serpin "
+                "inhibition, and surface-loop accessibility (Ng et al. 2011) are unmodeled; no "
+                "cleavage probability, rate, or whole-serum survival is implied.",
+          min_length=4, requires_activation=True,
+          strictness="preferred",
+          basis="Gallwitz et al. 2012 (2xTrx consensus LTPR|GVRL 100%, LTPR|GWRL 150%, LTPR|GVLL 8%, "
+                "versus 0% cleavage for P1-prime Trp LTPR|WVRL, P1-prime Asp LTPR|DVRL, and P2 Asp "
+                "LTDR|GVRL; 15-fold drop for P2-prime Asp LTPR|GDRL), Tomberg et al. 2018 (6,722 "
+                "cleaved hexamers), and Gosalia et al. 2006 (9/9 top P1-Arg reporters have P2 Pro) "
+                "establish P2-Pro + P1-Arg + small P1-prime + non-acidic P2-prime as a major local "
+                "recognition route beyond engineered LVPR|GS."),
+    motif_rule(name="thrombin-p3prime-arg", enzyme="F2", accession="P00734",
+          compartments=("plasma", "serum", "extracellular"),
+          references=("https://doi.org/10.1371/journal.pone.0031756",
+                      "https://pubmed.ncbi.nlm.nih.gov/22050556/",
+                      "https://pmc.ncbi.nlm.nih.gov/articles/PMC5809430/"),
+          topology="internal", removed=0, left="[PGVALI]R", right="[GAST][^DE][RK]",
+          description="Activated human thrombin cooperative P3-prime Arg/Lys recognition with small/aliphatic/Pro P2 + P1-Arg + small P1-prime + non-acidic P2-prime",
+          assay="Purified human alpha-thrombin T7 phage display and recombinant 2xTrx cooperative "
+                "substitution assays (9 nM thrombin, 18 uM substrate, PBS pH 7.2, Gallwitz et al. 2012), "
+                "with motif cooperativity corroborated by Protein G B1 loop assays (Ng et al. 2011) and "
+                "random-hexamer NGS phage profiling (Tomberg et al. 2018)",
+          limitations="Requires explicit enzyme_state='active'; prothrombin abundance does not "
+                "establish active thrombin. Captures the cooperative P3-prime Arg/Lys route that "
+                "supports substrates lacking P2 Pro (such as LTVR|GVRL 5%, fibrinogen A-alpha "
+                "GGVR|GPRV, and fibrinogen B-beta FSAR|GHRP) as well as optimal dual-feature sites "
+                "(LTPR|GVRL 100%, LTPR|GWRL 150%), while rejecting double-loss LTVR|GVLL (0.3%) and "
+                "tested 0% mutants (LTPR|WVRL, LTPR|DVRL, LTDR|GVRL). P2 Gly was retained in "
+                "Gallwitz 2012 phage clones and antithrombin III (IAGR|SLNP) but was net-depleted "
+                "relative to random background in Tomberg et al. 2018 hexamers. Exosite I/II "
+                "recruitment, cofactors, loop length/accessibility, serpins, and whole-serum "
+                "survival are unmodeled; linear peptides of natural sites often cleave at 1-25% "
+                "of consensus without exosite engagement.",
+          min_length=5, requires_activation=True,
+          strictness="preferred",
+          basis="Gallwitz et al. 2012 showed 100% of thrombin-cleaved phage peptides lacking P2 Pro "
+                "carried P3-prime Arg/Lys (versus 64% with P2 Pro); losing P2 Pro alone (LTVR|GVRL, "
+                "5%) or P3-prime Arg alone (LTPR|GVLL, 8%) reduced cleavage 10-20-fold, whereas losing "
+                "both (LTVR|GVLL, 0.3%) reduced cleavage 200-400-fold. Natural non-P2-Pro fibrinogen "
+                "A-alpha (GGVR|GPRV) and B-beta (FSAR|GHRP) sites carry P3-prime Arg."),
+    motif_rule(name="plasmin-p1-lys-extended", enzyme="PLG", accession="P00747",
+          compartments=("plasma", "serum", "extracellular"),
+          references=("https://doi.org/10.1038/nbt0200_187",
+                      "https://pubmed.ncbi.nlm.nih.gov/21877690/",
+                      "https://doi.org/10.1016/s1074-5521(00)00125-3"),
+          topology="internal", removed=0, left="[KVIF].[FYW]K", right=".",
+          description="Activated human plasmin P1-Lys-conditioned extended preference: P4 Lys/Val/Ile/Phe (excluding noncanonical Nle) + P2 Phe/Tyr/Trp + P1 Lys",
+          assay="Purified human plasmin P1-Lys-fixed positional-scanning fluorogenic library "
+                "(6,859 Ac-P4-P3-P2-Lys-AMC substrates, Nle in place of Met, Cys omitted, Backes et al. 2000), "
+                "contextualized by non-combinatorial pNA subsite-cooperativity kinetics (Swedberg & Harris 2011) "
+                "and phage display negative-selectivity studies (Hervio et al. 2000)",
+          limitations="Requires explicit enzyme_state='active'; plasminogen zymogen presence does "
+                "not establish active plasmin, and tPA/uPA activation, alpha-2-antiplasmin inhibition, "
+                "and fibrin/kringle/exosite binding are unmodeled (no blood-wide activity assumption). "
+                "Scoped strictly to P1-Lys-conditioned non-prime preferences (separate from P1-Arg-fixed "
+                "profiling in plasmin-p1-arg-extended); fixed-P1 libraries do not prove the full range "
+                "of acceptable P1 residues and leave prime-side P1-prime to P4-prime context unmeasured. "
+                "Noncanonical residues from the primary studies (P4 norleucine Nle in Backes 2000 and "
+                "P3 methionine sulfone M(O2) in Swedberg & Harris 2011) are NOT substituted by canonical "
+                "Met. Subsite cooperativity (Swedberg & Harris 2011) prevents assuming independent PWM "
+                "positions; substrate hydrolysis kinetics (Ac-FM(O2)YK-pNA) remain separate from "
+                "peptide-aldehyde inhibitor Ki values (Ac-KM(O2)YR-H, Ki 3.1 nM). Intact kringle-anchored "
+                "fibrin lysis (e.g. FGA Lys100, FGB Lys152/Lys163 in plasmin-observed) can cleave "
+                "non-aromatic-P2 Lys sites outside this fluorogenic consensus.",
+          min_length=5, requires_activation=True,
+          strictness="preferred",
+          basis="Backes et al. 2000 (P1-Lys-fixed Ac-P4-P3-P2-Lys-AMC library) established extended "
+                "human plasmin preferences of P4 Lys/Nle/Val/Ile/Phe, broad P3, and aromatic P2 "
+                "Tyr/Phe/Trp; canonical [KVIF].[FYW]K retains canonical P4 preferences without "
+                "substituting Met for Nle and avoids an overly broad cut-after-every-Lys/Arg rule."),
+    motif_rule(name="plasmin-p1-arg-extended", enzyme="PLG", accession="P00747",
+          compartments=("plasma", "serum", "extracellular"),
+          references=("https://www.seas.upenn.edu/~diamond/Pubs/2006_Gosalia_Biotech_Bioeng.pdf",
+                      "https://pubmed.ncbi.nlm.nih.gov/21877690/",
+                      "https://doi.org/10.1016/s1074-5521(00)00125-3"),
+          topology="internal", removed=0, left="[^DEP][FYW]R", right=".",
+          description="Activated human plasmin P1-Arg-conditioned extended preference: non-Asp/Glu/Pro P3 + P2 Phe/Tyr/Trp + P1 Arg",
+          assay="Purified human plasmin P1-Arg-fixed 361-compound fluorogenic microarray "
+                "(Ac-Ala-P3-P2-Arg-ACC-NH2, Cys omitted, 10 uM delivery / 30x dilution in 100 mM HEPES, "
+                "100 mM NaOAc pH 8.5, 37 C, Gosalia et al. 2006), corroborated by phage display "
+                "(Hervio et al. 2000) and P1-Arg vs P1-Lys pNA substrate kinetics (Swedberg & Harris 2011)",
+          limitations="Requires explicit enzyme_state='active'; plasminogen zymogen presence does "
+                "not establish active plasmin. Gosalia et al. 2006 showed minimal plasmin signal in "
+                "citrated plasma versus strong Ac-AMFR-ACC cleavage upon uPA activation (with FXIIa/"
+                "thrombin cascade cross-talk), and plasma kallikrein can cross-react with Ac-AMFR-ACC "
+                "at lower efficiency than Ac-AMLR-ACC; serpin (alpha-2-antiplasmin) inhibition and "
+                "fibrin/kringle recruitment are unmodeled. Scoped strictly to P1-Arg-conditioned "
+                "preferences (separate from P1-Lys-fixed plasmin-p1-lys-extended); the microarray "
+                "fixed P4 as Ala and P1 as Arg and left prime-side P1-prime to P4-prime context "
+                "unmeasured. Noncanonical residues (P3 methionine sulfone M(O2) in Ac-RM(O2)YR-pNA) "
+                "are NOT substituted by canonical Met, subsite cooperativity (Swedberg & Harris 2011) "
+                "prevents assuming independent PWM positions, and substrate hydrolysis remains separate "
+                "from aldehyde inhibitor Ki values (Ac-KM(O2)YR-H, Ki 3.1 nM). Kringle-guided fibrin "
+                "lysis (e.g. FGA Arg123) can also cleave non-aromatic-P2 Arg sites.",
+          min_length=4, requires_activation=True,
+          strictness="preferred",
+          basis="Gosalia et al. 2006 (Fig 3A, Tables I-II: top 9 P1-Arg substrates AMFR, ATFR, ASFR, "
+                "ALFR, AYFR, AQFR, AYYR, ARFR, AHFR; strong P2 F>Y>H bands with dark P3 Asp/Glu/Pro "
+                "columns) and Hervio et al. 2000 (aromatic P2 W/F/Y preference and 710,000-fold "
+                "negative selectivity against plasminogen's own P2-Gly activation bond CPGR|V) support "
+                "non-Asp/Glu/Pro P3 + aromatic P2 + P1 Arg, matching physiological FGB Arg42 (GYR|A) "
+                "while rejecting generic Arg bonds and plasminogen autoactivation."),
 )
 
 
