@@ -394,6 +394,8 @@ class NetCleave:
                 peptide, score, n_flank=n_flank, c_flank=c_flank))
         return results
 
+    uses_flanking_sequences = True
+
     def protein_input_flank_lengths(self):
         """Return the context required to build the cleavage site.
 

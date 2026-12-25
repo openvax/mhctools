@@ -306,6 +306,60 @@ def test_class1_processing_panel_reuses_cached_upstream_without_duplicates():
     assert pred_names.count("deeptap_cla") == 1
 
 
+def test_processing_panel_preserves_occurrences_in_prediction_and_annotation():
+    import pandas as pd
+
+    def model():
+        return _StubProcessing(
+            Kind.antigen_processing, "mhcflurry_processing",
+            lambda p, nf, cf: 0.2 + 0.4 * bool(nf) + 0.2 * bool(cf))
+
+    peptides = ["SLLQHLIGL"] * 4
+    n, c = ["LQCL", "", "LQCL", "LQCL"], ["L", "L", "", "L"]
+    weights = {"mhcflurry_processing": 1}
+    direct = mhctools.Class1Processing(weights=weights, mhcflurry_predictor=model())
+    expected = [r.processing.score for r in direct.predict(peptides, n, c)]
+    assert len(set(expected)) == 3
+    upstream = model()
+    panel = Panel([("mf", upstream), ("proc", mhctools.Class1Processing(weights=weights))])
+    rows = panel.predict(peptides, n_flanks=n, c_flanks=c)
+    assert [r.processing.score for r in rows] == pytest.approx(expected)
+    assert upstream.calls == 1
+    table = pd.DataFrame({"peptide": peptides, "n_flank": n, "c_flank": c})
+    annotated = panel.annotate(table)
+    assert list(annotated["proc"]) == pytest.approx(expected)
+    assert upstream.calls == 2
+
+
+def test_cached_predictor_distinguishes_unknown_and_empty_flanks():
+    from mhctools.panel import CachedPredictor
+
+    mf = _StubProcessing(Kind.antigen_processing, "mhcflurry_processing", lambda *args: 0.4)
+    cached = CachedPredictor(mf, {})
+    peptide = "SIINFEKL"
+    cached.predict(peptide)
+    rows = cached.predict([peptide] * 3, n_flanks=iter(["", "QLK", "QLK"]))
+    assert mf.last_flanks == (["", "QLK"], None)
+    assert [r.processing.n_flank for r in rows] == ["", "QLK", "QLK"]
+    cached.predict(peptide, n_flanks="")
+    cached.predict(peptide)
+    assert mf.calls == 2
+    with pytest.raises(ValueError, match="one entry per peptide"):
+        cached.predict([peptide], n_flanks=[])
+
+
+def test_processing_scan_uses_declared_windows_even_with_shorter_recorded_flanks():
+    processing = _StubFlurryProcModel()
+    processing.sequence_lengths = {"n_flank": 3, "c_flank": 2}
+    model = mhctools.MHCflurry_Processing(predictor=processing)
+    assert model.protein_input_flank_lengths() == (3, 2)
+    for record in (0, 6):
+        rows = model.predict_proteins({"ova": "SGLEQLKSIINFEKLTEWTSSN"}, [8], flank_length=record)
+        assert processing.last_kwargs["n_flanks"][7] == "QLK"
+        assert processing.last_kwargs["c_flanks"][7] == "TE"
+        assert rows["ova"][7].processing.c_flank == "TEWTSSN"[:record]
+
+
 def test_class1_processing_validation_rejects_bad_mode_or_weights():
     with pytest.raises(ValueError, match="mode"):
         Class1ProcessingPredictor(mode="unknown")

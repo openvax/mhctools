@@ -206,6 +206,10 @@ schema.
 
 ## Class1Presentation
 
+For new workflows use `topiary.Class1Presentation` from
+[Topiary 6.32 or later](https://github.com/openvax/topiary/blob/master/docs/class1.md).
+The MHCTools 4.x API below remains available for existing callers.
+
 `Class1Presentation` ranks class I candidates using MHCflurry presentation,
 NetMHCpan 4.2 binding and eluted-ligand ranks, and [DeepTAP](processing.md#deeptap)
 when an upstream extension fits. It accepts the same peptide and flank inputs
