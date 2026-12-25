@@ -231,6 +231,7 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 | [MHCflurry Processing](predictors/processing.md#mhcflurry-processing) | I | peptides (15-aa N/C flanks recommended) |
 | [Class1Processing](predictors/processing.md#class1processingpredictor) | I | trimmed epitopes + optional N/C flanks (returns composite + component parts) |
 | [DeepTAP](predictors/processing.md#deeptap) | none | peptides (optional N-flanks for k=0..4 precursor expansion) |
+| [TAP SMM (Peters 2003 / Burgevin 2008)](predictors/processing.md#tap-smm) | none | peptides (human or mouse; optional N-flanks for precursor expansion) |
 | [ERAMER](predictors/processing.md#eramer) | none (class I context) | 9-16mer precursors, or 8-15mer epitopes + N-flanks (k=3..4) |
 
 ### PhageScout sequence profiles
@@ -313,6 +314,15 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 - Default scanning lengths: 1-17
 - Installation: `mhctools fetch deeptap` + torch Python
 - License: open
+
+### TAP SMM (Peters 2003 / Burgevin 2008)
+
+- Python classes: `TAPSMM`, `HumanTAPSMM`, `MouseTAPSMM`
+- CLI names: `tap-smm`, `tap-smm-human`, `tap-smm-mouse`
+- Prediction kinds: `tap_transport`
+- Default scanning lengths: 4-16
+- Installation: built in (bundled CC BY matrices from Burgevin et al. 2008 Fig. 3)
+- License: builtin
 
 ### ERAMER
 

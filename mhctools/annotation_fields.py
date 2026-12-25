@@ -116,6 +116,9 @@ PREDICTOR_DEFAULT_FIELDS = {
     "netcleave-i": ("proteasome_cleavage",),
     "netcleave-ii": ("endolysosomal_cleavage",),
     "deeptap": ("tap_transport",),
+    "tap-smm": ("tap_transport",),
+    "tap-smm-human": ("tap_transport",),
+    "tap-smm-mouse": ("tap_transport",),
     "eramer": ("erap_trimming",),
     # Immunogenicity
     "bigmhc-im": ("immunogenicity",),

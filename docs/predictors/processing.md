@@ -42,7 +42,7 @@ Each emits one kind, available through a dedicated result accessor:
 |---|---|---|
 | `proteasome_cleavage` | `result.cleavage` | [Pepsickle](#pepsickle), [NetChop](#netchop), [NetCleave](#netcleave) (class I) |
 | `endolysosomal_cleavage` | `result.endolysosomal_cleavage` | [NetCleave](#netcleave) (class II) |
-| `tap_transport` | `result.tap_transport` | [DeepTAP](#deeptap) |
+| `tap_transport` | `result.tap_transport` | [DeepTAP](#deeptap), [TAP SMM](#tap-smm) |
 | `erap_trimming` | `result.erap_trimming` | [ERAMER](#eramer) |
 
 The `antigen_processing` kind covers both [MHCflurry](binding.md#mhcflurry)
@@ -266,6 +266,47 @@ the supplied N-flank, `predict()` keeps the row with `score=None` and
 `measurement_context.status == "missing"` (`result.tap_transport` is `None`),
 so `predict_dataframe()` preserves 1:1 row alignment. The presentation model
 omits the TAP contribution when no extension fits.
+
+## TAP SMM
+
+`TAPSMM` (and its species shortcuts `HumanTAPSMM` and `MouseTAPSMM`) provides
+built-in, zero-dependency TAP-binding scoring matrices for human
+(`Homo sapiens`, [Peters et al. 2003](https://pubmed.ncbi.nlm.nih.gov/12902473/))
+and mouse (`Mus musculus`, [Burgevin et al. 2008](https://doi.org/10.1371/journal.pone.0002402),
+Figure 3, CC BY).
+
+Both matrices predict `log10(relative IC50)` relative to the reporter peptide
+`R9L` (`RRYNASTEL`). Following IEDB MHC-I Processing and MHCTools conventions,
+`score = -log10(relative IC50)` (higher = stronger TAP binding), while `value`
+remains `None` because the matrices predict dimensionless relative ratios
+rather than absolute nM concentrations.
+
+Murine TAP diverges sharply from human TAP at the C terminus: basic residues
+(`K` and `R`) are strongly disfavored by mouse TAP (`+1.0` and `+0.9` in
+log10 relative IC50) but tolerated or favored by human TAP (`-0.2` and `-0.6`),
+while `M` and `W` are strongly preferred by mouse TAP (`-1.2` and `-1.1`). Use
+`MouseTAPSMM()` or `TAPSMM(species="mouse")` for `H-2` mouse experiments where
+human `DeepTAP` over-scores basic C-termini.
+
+```python
+from mhctools import HumanTAPSMM, MouseTAPSMM, TAPSMM
+
+# Species names and MHC prefixes are normalized with mhcgnomes
+mouse_tap = MouseTAPSMM()                 # equivalent to TAPSMM("H-2") / TAPSMM("mouse")
+human_tap = HumanTAPSMM()                 # equivalent to TAPSMM("HLA") / TAPSMM("human")
+
+mouse_tap.predict(["AAFEFINSL", "NMEANDPEK"])
+# Peters (2003) / IEDB Processing N-terminal precursor down-weighting (alpha=0.2, N_max=1):
+iedb_style = HumanTAPSMM(precursor_overhangs=(0, 1), n_term_weight=0.2, aggregation="mean")
+iedb_style.predict(["SIINFEKL"], n_flanks=["SGLEQLK"])
+```
+
+By default, `HumanTAPSMM` uses `precursor_overhangs=(0, 1)` when `n_flanks` are
+supplied (matching Peters 2003 / IEDB `N_max = 1`) and `MouseTAPSMM` uses
+`precursor_overhangs=(0,)` (Burgevin 2008 found N-terminal precursor averaging
+did not improve murine viral epitope prediction). Both expose
+`precursor_sequences()`, `predict_precursors()`, `predict_proteins()`, and emit
+`score=None` (`status="missing"`) when no configured precursor fits.
 
 ## ERAMER
 
