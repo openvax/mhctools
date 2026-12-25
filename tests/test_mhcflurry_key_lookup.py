@@ -570,8 +570,8 @@ def test_model_resolution_never_overwrites_requested_identity(allele_key_wrapper
         options['presentation_allele_mode'] = 'per_allele'
     model = allele_key_wrapper(canonical, predictor=fake, **options)
     assert model.alleles == canonical
-    assert model.allele_provenance()['model_alleles'] == {
-        name: 'HLA-A*02:01' for name in canonical}
+    assert model.allele_provenance()['model_alleles'] == dict.fromkeys(
+        canonical, 'HLA-A*02:01')
     for result in model.predict(['SIINFEKLL']):
         assert {p.allele for p in result.filter(kind=Kind.pMHC_affinity)} == set(canonical)
         if allele_key_wrapper is MHCflurry:

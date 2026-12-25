@@ -83,7 +83,7 @@ def test_netmhc_cons_process_limits():
                 binding_predictions)
 
         source_names = [bp.source_sequence_name for bp in binding_predictions]
-        for fasta_key in sequence_dict.keys():
+        for fasta_key in sequence_dict:
             fasta_count = source_names.count(fasta_key)
             assert fasta_count == 2, \
                 ("Expected each fasta key to appear twice, once for "

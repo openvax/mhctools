@@ -17,5 +17,3 @@
 
 class UnsupportedAllele(ValueError):
     """Raised when an MHC allele is not supported by the selected predictor."""
-
-    pass

@@ -27,7 +27,7 @@ def allele_names(text):
     names = []
     for line in text.splitlines():
         line = line.strip()
-        if not line or line.startswith("#") or line.startswith("PLATFORM="):
+        if not line or line.startswith(("#", "PLATFORM=")):
             continue
         names.append(line)
     return names

@@ -39,14 +39,14 @@ from mhcgnomes import Allele, AlleleWithoutGene, Gene, Pair, ParseError
 from .allele_normalization import parse_allele, validate_allele_identity
 
 __all__ = [
-    "parse_allele",
-    "format_allele",
-    "netmhc_allele_name",
-    "netmhc4_allele_name",
-    "netmhciipan_allele_name",
-    "deepimmuno_allele_name",
-    "checkpoint_allele_key",
     "caphla_allele_key",
+    "checkpoint_allele_key",
+    "deepimmuno_allele_name",
+    "format_allele",
+    "netmhc4_allele_name",
+    "netmhc_allele_name",
+    "netmhciipan_allele_name",
+    "parse_allele",
     "prefer_allele_spelling",
 ]
 
@@ -294,7 +294,7 @@ def caphla_allele_key(parsed):
             return _CAPHLA_GENE_KEYS[name]
         except KeyError:
             raise ParseError(
-                "CapHLA does not support gene-level MHC name %s" % name)
+                "CapHLA does not support gene-level MHC name %s" % name) from None
     validate_allele_identity(parsed)
     if isinstance(parsed, AlleleWithoutGene):
         raise ParseError("CapHLA has no spelling for %s" % parsed.to_string())

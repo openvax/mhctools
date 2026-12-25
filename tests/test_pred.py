@@ -56,11 +56,8 @@ def test_pred_basic():
 
 def test_pred_frozen():
     p = Prediction(kind=Kind.pMHC_affinity, score=0.5)
-    try:
+    with pytest.raises(AttributeError):
         p.score = 0.9
-        assert False, "should be frozen"
-    except AttributeError:
-        pass
 
 
 def test_pred_to_row():

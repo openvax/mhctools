@@ -348,7 +348,7 @@ def mhc_alleles_from_args(args):
         if allele.strip()
     ]
     if args.mhc_alleles_file:
-        with open(args.mhc_alleles_file, 'r') as f:
+        with open(args.mhc_alleles_file) as f:
             for line in f:
                 line = line.strip()
                 if line:

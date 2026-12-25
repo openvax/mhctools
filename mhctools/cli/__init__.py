@@ -26,13 +26,13 @@ from .args import (
 )
 
 __all__ = [
-    "mhc_binding_predictor_from_args",
-    "mhc_alleles_from_args",
-    "make_mhc_arg_parser",
+    "_cls_accepts",
     "add_mhc_args",
+    "make_mhc_arg_parser",
+    "mhc_alleles_from_args",
+    "mhc_binding_predictor_from_args",
     "mhc_predictors",
     "predictors_from_args",
-    "_cls_accepts",
 ]
 
 

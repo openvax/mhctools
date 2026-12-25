@@ -7,7 +7,7 @@
 """Tests for the MixTCRpred catalog, downloads, and wrapper."""
 
 from mhctools.artifacts import _SNAPSHOTS
-from functools import lru_cache
+from functools import cache
 import hashlib
 import json
 import sys
@@ -434,7 +434,7 @@ def test_prediction_cli_output_write_failure_has_no_traceback(
 
 # Probed lazily and cached: it starts an interpreter and imports torch, which
 # the pure-unit tests in this module must not pay for.
-@lru_cache(maxsize=None)
+@cache
 def _runtime_ready():
     return mixtcrpred_runtime_available()
 

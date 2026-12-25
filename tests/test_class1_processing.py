@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from functools import lru_cache
+from functools import cache
 
 import pytest
 
@@ -427,7 +427,7 @@ def test_class1_processing_preserves_missing_eramer_placeholders():
 # --- end-to-end tests (require installed MHCflurry / DeepTAP) ---------------
 
 
-@lru_cache(maxsize=None)
+@cache
 def _has_mhcflurry():
     try:
         import mhcflurry
@@ -437,7 +437,7 @@ def _has_mhcflurry():
         return False
 
 
-@lru_cache(maxsize=None)
+@cache
 def _has_deeptap():
     try:
         from mhctools.artifacts import resolve_artifact_path

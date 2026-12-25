@@ -237,9 +237,8 @@ def main():
     parser.add_argument('--sid-input', type=Path, help='Export compact rows from a checksummed focused report')
     args = parser.parse_args()
     evidence = serum_calibration_evidence()
-    if args.source_xml:
-        if measurement_records(reported_hormone_table(args.source_xml)) != evidence['measurements']:
-            raise ValueError('Packaged measurements differ from primary Table 2')
+    if args.source_xml and measurement_records(reported_hormone_table(args.source_xml)) != evidence['measurements']:
+        raise ValueError('Packaged measurements differ from primary Table 2')
     args.output.mkdir(parents=True, exist_ok=False)
     (args.output / 'evidence-inventory.json').write_text(json.dumps(evidence, indent=2) + '\n')
     write_csv(args.output / 'reported-measurements.csv', evidence['measurements'])

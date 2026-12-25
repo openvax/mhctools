@@ -20,7 +20,7 @@ end-to-end tests run only when both ``PLIFEPRED2_HOME`` (an installed
 directory) are set.
 """
 
-from functools import lru_cache
+from functools import cache
 import math
 import os
 from pathlib import Path
@@ -46,11 +46,11 @@ _OUTPUT = (
 
 
 def _write(text):
-    handle = tempfile.NamedTemporaryFile(
-        "w", suffix="_plifepred2.csv", delete=False)
-    handle.write(text)
-    handle.close()
-    return handle.name
+    with tempfile.NamedTemporaryFile(
+        "w", suffix="_plifepred2.csv", delete=False
+    ) as handle:
+        handle.write(text)
+        return handle.name
 
 
 # --- units ------------------------------------------------------------------
@@ -432,7 +432,7 @@ def test_all_unsupported_partial_batch_does_not_run_sidecar(
 
 # --- end-to-end (opt-in) ----------------------------------------------------
 
-@lru_cache(maxsize=None)
+@cache
 def _plifepred2_ready():
     if not os.environ.get("PLIFEPRED2_HOME"):
         return False

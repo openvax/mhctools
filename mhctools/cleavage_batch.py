@@ -278,7 +278,7 @@ def predict_cleavage_batch(inputs, scenarios, *, predictors=None, reference_pane
         except Exception as error:
             if raise_on_error:
                 raise
-            pending.update({p: error for p in pending})
+            pending.update(dict.fromkeys(pending, error))
     actual_models = {}
     for row, value, peptide, model_key, model_input in tasks:
         try:
@@ -336,9 +336,8 @@ def load_cleavage_batch(path):
         scenario = scenarios[row["scenario_id"]]
         if row["model"] not in scenario["models"]:
             raise ValueError("Assessment model was not requested")
-        if models is None:
-            if CleavageModel.from_dict(row["requested_model"]).name != row["model"]:
-                raise ValueError("Requested model metadata contradicts its name")
+        if models is None and CleavageModel.from_dict(row["requested_model"]).name != row["model"]:
+            raise ValueError("Requested model metadata contradicts its name")
         fragment = row["fragment"]
         if fragment is not None and fragment not in source["fragments"]:
             raise ValueError("Unknown conditional fragment")

@@ -37,6 +37,7 @@ without adding R or Java dependencies to ``mhctools``:
 
 from __future__ import annotations
 
+from contextlib import suppress
 import hashlib
 import math
 from numbers import Real
@@ -685,15 +686,13 @@ class Repitope(AlleleFreePredictor):
                 if not succeeded:
                     # Killing the host `docker run` client does not guarantee
                     # the daemon stops the container; remove by name explicitly.
-                    try:
+                    with suppress(OSError, subprocess.TimeoutExpired):
                         subprocess.run(
                             [docker_bin, "rm", "--force", container_name],
                             stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL,
                             timeout=5,
                         )
-                    except (OSError, subprocess.TimeoutExpired):
-                        pass
 
             if not out_csv.is_file():
                 tail = stdout_path.read_text(encoding="utf-8", errors="replace")[-2000:]
@@ -808,8 +807,7 @@ class Repitope(AlleleFreePredictor):
             raise RuntimeError(
                 f"Repitope backend omitted {len(missing)} requested peptide(s): "
                 f"{missing[:5]}")
-        aligned = indexed.loc[cleaned].reset_index()
-        return aligned
+        return indexed.loc[cleaned].reset_index()
 
     def predict(self, peptides: str | Iterable[str], *, mode: str | None = None):
         """Predict allele-independent MHC-I immunogenicity via Repitope CPP.

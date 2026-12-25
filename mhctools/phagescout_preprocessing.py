@@ -492,7 +492,7 @@ def prepare_phagescout_classifier_matrix(
         "matrix": raw_matrix[complete_mask],
         "row_indices": kept,
         "unassessed_row_indices": dropped,
-        "imputed_counts": {name: 0 for name in PHAGESCOUT_CLASSIFIER_FEATURES},
+        "imputed_counts": dict.fromkeys(PHAGESCOUT_CLASSIFIER_FEATURES, 0),
         "imputation_provenance": None,
         "scope_note": (
             "Complete-row phage-only feature matrix requiring no imputation. "

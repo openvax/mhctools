@@ -575,14 +575,13 @@ def _detect_netmhcpan_version_label(stdout, header_fields):
     field_set = set(header_fields)
     if 'Score_EL' in field_set:
         return "NetMHCpan 4.1"
-    elif '1-log50k(aff)' in field_set and 'Core' not in field_set:
+    if '1-log50k(aff)' in field_set and 'Core' not in field_set:
         return "NetMHCpan 2.8"
-    elif 'Core' in field_set and 'Aff(nM)' in field_set:
+    if 'Core' in field_set and 'Aff(nM)' in field_set:
         return "NetMHCpan 3.x/4.x (binding affinity mode)"
-    elif 'Core' in field_set:
+    if 'Core' in field_set:
         return "NetMHCpan 4.x (elution score mode)"
-    else:
-        return "NetMHCpan (unknown version)"
+    return "NetMHCpan (unknown version)"
 
 
 def _try_float(value):
@@ -708,6 +707,22 @@ def parse_netmhcpan_to_preds(
 
     # --- parse data rows ---
 
+    def make_pred(kind, score, peptide, allele, key, offset, value=None, percentile_rank=None):
+        return Prediction(
+            kind=kind,
+            score=score,
+            value=value,
+            percentile_rank=percentile_rank,
+            peptide=peptide,
+            allele=allele,
+            source_sequence_name=key,
+            offset=offset,
+            predictor_name=predictor_name,
+            predictor_version=predictor_version,
+            software_version=software_version,
+            model_name="netmhcpan",
+        )
+
     preds = []
     for fields in split_stdout_lines(stdout):
         # Optional trailing bind-level tokens (<=, WB, SB) may appear
@@ -725,22 +740,6 @@ def parse_netmhcpan_to_preds(
         if sequence_key_mapping:
             key = sequence_key_mapping.get(key, key)
 
-        def _make_pred(kind, score, value=None, percentile_rank=None):
-            return Prediction(
-                kind=kind,
-                score=score,
-                value=value,
-                percentile_rank=percentile_rank,
-                peptide=peptide,
-                allele=allele,
-                source_sequence_name=key,
-                offset=offset,
-                predictor_name=predictor_name,
-                predictor_version=predictor_version,
-                software_version=software_version,
-                model_name="netmhcpan",
-            )
-
         if has_el and has_ba_separate:
             # NetMHCpan 4.1: emit BOTH affinity and presentation Preds
             el_score = _safe_float(fields, field_index.get('Score_EL'))
@@ -749,23 +748,35 @@ def parse_netmhcpan_to_preds(
             ba_rank = _safe_float(fields, field_index.get('%Rank_BA'))
             ic50 = _safe_float(fields, field_index.get('Aff(nM)'))
 
-            preds.append(_make_pred(
+            preds.append(make_pred(
                 kind=Kind.pMHC_affinity,
                 score=_affinity_score(ic50, ba_score),
+                peptide=peptide,
+                allele=allele,
+                key=key,
+                offset=offset,
                 value=ic50,
                 percentile_rank=ba_rank))
-            preds.append(_make_pred(
+            preds.append(make_pred(
                 kind=Kind.pMHC_presentation,
                 score=el_score if el_score is not None else 0.0,
+                peptide=peptide,
+                allele=allele,
+                key=key,
+                offset=offset,
                 percentile_rank=el_rank))
 
         elif has_el and not has_ba_separate:
             # NetMHCpan 4.1 EL-only (no -BA flag) or 4.0 EL mode
             el_score = _safe_float(fields, field_index.get('Score_EL', field_index.get('Score')))
             el_rank = _safe_float(fields, field_index.get('%Rank_EL', field_index.get('%Rank')))
-            preds.append(_make_pred(
+            preds.append(make_pred(
                 kind=Kind.pMHC_presentation,
                 score=el_score if el_score is not None else 0.0,
+                peptide=peptide,
+                allele=allele,
+                key=key,
+                offset=offset,
                 percentile_rank=el_rank))
 
         elif has_log_score:
@@ -773,9 +784,13 @@ def parse_netmhcpan_to_preds(
             raw_score = _safe_float(fields, field_index['1-log50k(aff)'])
             ic50 = _safe_float(fields, field_index.get('Affinity(nM)'))
             rank = _safe_float(fields, field_index.get('%Rank'))
-            preds.append(_make_pred(
+            preds.append(make_pred(
                 kind=Kind.pMHC_affinity,
                 score=_affinity_score(ic50, raw_score),
+                peptide=peptide,
+                allele=allele,
+                key=key,
+                offset=offset,
                 value=ic50,
                 percentile_rank=rank))
 
@@ -787,16 +802,24 @@ def parse_netmhcpan_to_preds(
 
             if ic50 is not None:
                 # BA mode — has affinity
-                preds.append(_make_pred(
+                preds.append(make_pred(
                     kind=Kind.pMHC_affinity,
                     score=_affinity_score(ic50, raw_score),
+                    peptide=peptide,
+                    allele=allele,
+                    key=key,
+                    offset=offset,
                     value=ic50,
                     percentile_rank=rank))
             else:
                 # 4.0 EL mode — Score and %Rank only, no Aff(nM)
-                preds.append(_make_pred(
+                preds.append(make_pred(
                     kind=Kind.pMHC_presentation,
                     score=raw_score if raw_score is not None else 0.0,
+                    peptide=peptide,
+                    allele=allele,
+                    key=key,
+                    offset=offset,
                     percentile_rank=rank))
         else:
             raise ValueError(

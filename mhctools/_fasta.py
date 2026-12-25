@@ -23,7 +23,7 @@ def _open_text_read(source):
         path = os.fspath(source)
         if path.lower().endswith((".gz", ".gzip")):
             return gzip.open(path, "rt", encoding="utf-8")
-        return open(path, "r", encoding="utf-8")
+        return open(path, encoding="utf-8")
     return nullcontext(source)
 
 

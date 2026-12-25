@@ -61,8 +61,7 @@ def inspect_failed_container(name, start_returncode, inspect_timeout=2.0):
     try:
         inspected = subprocess.run(
             ["docker", "inspect", "--format", fmt, name],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             text=True,
             timeout=inspect_timeout,
         )
@@ -197,7 +196,7 @@ def main():
     try:
         startup_timeout = resolve_startup_timeout()
     except ValueError as error:
-        raise SystemExit(str(error))
+        raise SystemExit(str(error)) from None
     return run_container(command + arguments, startup_timeout=startup_timeout)
 
 

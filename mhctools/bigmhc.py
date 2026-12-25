@@ -62,7 +62,7 @@ def _import_bigmhc_modules(bigmhc_dir):
 class _BigMHCBatch:
     """Encoded equal-length batch of pMHC pairs and their original row indices."""
 
-    __slots__ = ("row_indices", "mhc", "pep")
+    __slots__ = ("mhc", "pep", "row_indices")
 
     def __init__(self, row_indices, mhc, pep):
         self.row_indices = row_indices
@@ -293,9 +293,9 @@ class BigMHC(NewModelPredictorMixin):
             for pair in pairs:
                 try:
                     peptide, allele = pair
-                except (TypeError, ValueError):
+                except (TypeError, ValueError) as err:
                     raise ValueError(
-                        "Expected (peptide, allele) pairs, got %r" % (pair,))
+                        "Expected (peptide, allele) pairs, got %r" % (pair,)) from err
                 peptide_list.append(peptide)
                 allele_list.append(allele)
             peptide_list = self._normalize_peptides(peptide_list)

@@ -1,3 +1,4 @@
+from contextlib import suppress
 import os
 
 import pytest
@@ -69,10 +70,8 @@ class _PairStubPredictor(BaseCommandlinePredictor):
 
 
 def _silent_remove(path):
-    try:
+    with suppress(OSError):
         os.remove(path)
-    except OSError:
-        pass
 
 
 def test_predict_pairs_groups_by_allele_and_preserves_input_order():

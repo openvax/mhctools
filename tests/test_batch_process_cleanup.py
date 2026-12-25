@@ -1,6 +1,6 @@
 """A failed command batch must not outlive its caller-owned output files."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 import os
 import signal
 import subprocess
@@ -37,10 +37,8 @@ def batch_processes(monkeypatch, tmp_path):
         process.wait()
     ready = tmp_path / "child.pid"
     if ready.exists() and ready.read_text():
-        try:
+        with suppress(ProcessLookupError):
             os.kill(int(ready.read_text()), signal.SIGKILL)
-        except ProcessLookupError:
-            pass
 
 
 def _wait_for_file(path):

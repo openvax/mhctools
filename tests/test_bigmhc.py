@@ -148,7 +148,7 @@ def test_predict_el_alleles_correct(el_predictor):
 def test_predict_el_scores_vary(el_predictor):
     results = el_predictor.predict(PEPTIDES)
     scores = [pp.preds[0].score for pp in results]
-    assert len(set(round(s, 4) for s in scores)) > 1
+    assert len({round(s, 4) for s in scores}) > 1
 
 
 @pytest.mark.requires_external_tool
@@ -285,7 +285,7 @@ def test_predict_long_list(el_predictor):
     scores = [pp.preds[0].score for pp in results]
     assert all(0.0 <= s <= 1.0 for s in scores)
     # Scores should not all be identical
-    assert len(set(round(s, 4) for s in scores)) > 1
+    assert len({round(s, 4) for s in scores}) > 1
 
 
 # -- dataframe --

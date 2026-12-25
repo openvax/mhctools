@@ -111,7 +111,7 @@ def _load_allelenames_from_header(supported_alleles_str: str) -> set[str] | None
     if path is None or not os.path.isfile(path):
         return None
     try:
-        with open(path, "r", encoding="ascii", errors="ignore") as handle:
+        with open(path, encoding="ascii", errors="ignore") as handle:
             names = {
                 parts[0]
                 for line in handle
@@ -324,8 +324,8 @@ class BaseCommandlinePredictor(BasePredictor):
             # it's present
             try:
                 run_command([self.program_name])
-            except Exception:
-                raise SystemError("Failed to run %s" % self.program_name)
+            except Exception as err:
+                raise SystemError("Failed to run %s" % self.program_name) from err
             self._supported_allele_names = None
 
         # Normalize (and dedupe homozygous) the requested alleles without
@@ -418,7 +418,7 @@ class BaseCommandlinePredictor(BasePredictor):
             logger.exception(e)
             raise SystemError("Failed to run %s %s. Possibly an incorrect executable version?" % (
                 command,
-                supported_allele_flag))
+                supported_allele_flag)) from e
 
     @staticmethod
     def _normalized_supported_alleles(command, supported_allele_flag, raw_names):
@@ -726,7 +726,7 @@ class BaseCommandlinePredictor(BasePredictor):
         # Cleanup either when finished or if an exception gets raised by
         # deleting the input and output files
         filenames_to_delete = list(input_filenames) + [
-            f.name for f in commands.keys()]
+            f.name for f in commands]
         with CleanupFiles(
                 filenames=filenames_to_delete,
                 directories=temp_dir_list):
@@ -939,9 +939,9 @@ class BaseCommandlinePredictor(BasePredictor):
             for pair in pairs:
                 try:
                     peptide, allele = pair
-                except (TypeError, ValueError):
+                except (TypeError, ValueError) as err:
                     raise ValueError(
-                        "Expected (peptide, allele) pairs, got %r" % (pair,))
+                        "Expected (peptide, allele) pairs, got %r" % (pair,)) from err
                 peptide_list.append(peptide)
                 allele_list.append(allele)
         else:

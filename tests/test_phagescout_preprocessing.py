@@ -143,7 +143,7 @@ def test_prepare_matrix_refuses_missing_medians_and_supports_complete_or_verifie
     meds = PhageScoutImputationMedians(
         enzyme="ELANE",
         balanced=True,
-        medians={name: 0.25 for name in PHAGESCOUT_CLASSIFIER_FEATURES},
+        medians=dict.fromkeys(PHAGESCOUT_CLASSIFIER_FEATURES, 0.25),
         source_url="https://zenodo.org/records/21387981",
         source_sha256="a" * 64,
         model_version="2026-test-fixture",

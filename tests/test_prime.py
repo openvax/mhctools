@@ -47,10 +47,9 @@ NLVPMVATV\t0.087\t0.128786\t0.200\tA0201\t0.087\t0.128786\t0.200\t12.663\t0.0038
 
 
 def _write_output():
-    f = NamedTemporaryFile("w", suffix="_prime.txt", delete=False)
-    f.write(_PRIME_OUTPUT)
-    f.close()
-    return f.name
+    with NamedTemporaryFile("w", suffix="_prime.txt", delete=False) as f:
+        f.write(_PRIME_OUTPUT)
+        return f.name
 
 
 # --- parser (binary-free) ---------------------------------------------------
