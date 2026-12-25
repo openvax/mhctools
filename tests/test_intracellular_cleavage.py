@@ -91,7 +91,7 @@ def test_georgiadou_irap_resistant_precursor_resolved_via_uniprot():
 
 def test_compartments_separate_cytosolic_and_endosomal_enzymes():
     cytosolic = {r.model.enzyme for r in predict_cleavage("VPYGSFKHV", compartment="cytosol")}
-    assert {"THOP1", "NLN"} <= cytosolic and "LNPEP" not in cytosolic
+    assert {"THOP1", "NLN", "NRDC", "IDE", "LAP3", "BLMH"} <= cytosolic and "LNPEP" not in cytosolic
     endosomal = predict_cleavage("KSLYNTVATL", compartment="endosome")
     assert {r.model.enzyme for r in endosomal} == {
         "LNPEP", "CTSL", "LGMN", "Cathepsin B", "Cathepsin S", "Cathepsin H",
@@ -119,9 +119,14 @@ def test_intracellular_reference_reproduces_every_source_observation():
     predictions = predict_cleavage_measurements(measurements, data["models"])
     report = evaluate_benchmark(measurements, predictions, evaluation="reproduction")
     comparable = [r for r in report["records"] if r["exclusion"] is None]
-    assert len(measurements) == 56 and len(comparable) == 61
+    unsupported = [r for r in report["records"] if r["exclusion"] == "unsupported"]
+    assert len(measurements) == 70 and len(comparable) == 76
     assert all(r["measurement"]["value"] == r["prediction"]["value"] for r in comparable)
     assert sum(r["measurement"]["value"] == 0 for r in comparable) == 7
+    assert {r["measurement"]["measurement_id"] for r in unsupported} == {
+        "knight1995-thop1-ghypl6-noncanonical",
+        "zhang2026-ide-dsa-glp1-noncanonical",
+    }
     assert all(g["claim"] == "reproduction" for g in report["groups"])
     # Amidated substance P is outside the aminopeptidase P rule's documented input domain.
     amidated = [r for r in report["records"]

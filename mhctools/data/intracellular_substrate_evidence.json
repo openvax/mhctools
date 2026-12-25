@@ -7,7 +7,7 @@
     {
       "model": {
         "name": "thop1-observed",
-        "version": "1",
+        "version": "2",
         "enzyme": "THOP1",
         "uniprot": "P52888",
         "species": "Homo sapiens",
@@ -20,10 +20,14 @@
           "https://doi.org/10.1042/bj3080145",
           "https://pmc.ncbi.nlm.nih.gov/articles/PMC1136855/",
           "https://pubmed.ncbi.nlm.nih.gov/8373360/",
+          "https://pubmed.ncbi.nlm.nih.gov/11479311/",
+          "https://pubmed.ncbi.nlm.nih.gov/10049756/",
+          "https://pubmed.ncbi.nlm.nih.gov/12648459/",
+          "https://pubmed.ncbi.nlm.nih.gov/21151101/",
           "https://www.uniprot.org/uniprotkb/P52888/entry"
         ],
-        "assay": "Human thimet oligopeptidase hydrolysis of synthetic Gly-Pro-Leu oligomers and of bradykinin, followed by HPLC (Knight, Dando and Barrett 1995, Biochem J 308:145-150)",
-        "limitations": "Exact-sequence lookup over one substrate series plus bradykinin, not a specificity model. The Gly-Pro-Leu oligomers are synthetic repeats, not antigenic peptides, so nothing here transfers to an arbitrary sequence. This catalog holds no reported non-cleavage for this enzyme: every resistant peptide in the source is a hydroxyproline analogue or carries an N-terminal pyroglutamate, and both are outside the canonical-peptide input type, so absence of a record here is not evidence of resistance. The source states that peptides of 18 or more residues cannot be cleaved and that hydrolysis is subject to potent competitive inhibition by the C-terminal product, so observed rates are not turnover in a cell. Whether the enzyme preparation was recombinant is not stated. Reported cleavage of a purified substrate does not establish that this enzyme controls the lifetime of any peptide in the cytosol of an antigen-presenting cell; primary reports disagree about whether mature class I epitopes are good substrates."
+        "assay": "Purified human erythrocyte thimet oligopeptidase hydrolysis of synthetic Gly-Pro-Leu oligomers and bradykinin (Knight, Dando and Barrett 1995, Biochem J 308:145-150), plus human HeLa cytosolic TOP fraction and pure recombinant TOP degradation of ovalbumin epitope SIINFEKL (Saric et al. 2001, J Biol Chem 276:36474-36481)",
+        "limitations": "Exact-sequence lookup only, not a transferable specificity model. The Gly-Pro-Leu oligomers are synthetic repeats, and SIINFEKL cleavage is recorded as whole-substrate degradation without pinning a scissile bond because the Saric et al. 2001 abstract does not state fragment identities or recombinant TOP species (while confirming co-purification with human HeLa TOP). This catalog still holds no canonical non-cleavage for THOP1: Knight 1995 resistant peptides (including the 18-mer (Gly-Hyp-Leu)6 and pyroglutamate neurotensin) contain non-canonical 4-hydroxyproline or pyroglutamate outside canonical PeptideInput and are instead retained explicitly as unsupported non-canonical chemistry records in intracellular_cleavage_reference.json rather than stripping modifications. Primary MHC-I epitope reports remain mixed and partly paywalled: Saric 2001 (PMID 11479311, 6 epitopes, full table paywalled) and York 2003 (PMID 12648459) report rapid destruction limiting class I presentation, Portaro 1999 (PMID 10049756, 13 epitopes, table paywalled) reported most tested epitopes poorly or not degraded and acting as competitive inhibitors, and Kessler 2011 (PMID 21151101) reported productive C-terminal trimming of PRAME, EBNA3C, and MART-1 precursors. Knight 1995 also notes competitive C-terminal product inhibition and an ~18-residue length ceiling."
       },
       "cases": [
         {
@@ -150,6 +154,23 @@
             "enzyme_concentration": "0.8 nM thimet oligopeptidase for the reported progress curve",
             "kinetics": "Km 1.71 uM with competitive product inhibition, Kp 1.08 uM",
             "source_location": "Results and Table 4"
+          }
+        },
+        {
+          "sequence": "SIINFEKL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [],
+          "interpretation": "Saric et al. 2001 (PMID 11479311) report that the mature ovalbumin H-2Kb epitope SIINFEKL was rapidly degraded in human HeLa cytosolic extracts, co-purified with the major THOP1/TOP peak upon fractionation, and was sensitive to pure recombinant TOP; no single cleaved bond is assigned in the retrievable abstract",
+          "source": "https://pubmed.ncbi.nlm.nih.gov/11479311/",
+          "source_measurement_id": "saric2001-thop1-siinfekl",
+          "conditions": {
+            "pH": "not stated in the retrievable abstract",
+            "temperature_C": "not stated in the retrievable abstract",
+            "enzyme_preparation": "human HeLa cell cytosolic extract fraction co-purifying with TOP and pure recombinant TOP (recombinant TOP species not stated in abstract)",
+            "epitope_context": "ovalbumin H-2Kb MHC class I epitope SIINFEKL",
+            "source_location": "abstract, HeLa cytosolic extract fractionation and recombinant TOP digestion"
           }
         }
       ]
@@ -735,6 +756,256 @@
             "substrate": "Linear pentapeptide AANGG formed/re-cleaved in human legumain linear peptide assays",
             "source_location": "Results (linear transpeptidation/ligation assay) and Figure S10",
             "license": "CC-BY-4.0 (PMC8491156)"
+          }
+        }
+      ]
+    },
+    {
+      "model": {
+        "name": "nrdc-observed",
+        "version": "1",
+        "enzyme": "NRDC",
+        "uniprot": "O43847",
+        "species": "Homo sapiens",
+        "compartments": [
+          "cytosol",
+          "extracellular"
+        ],
+        "evidence": "substrate_reference",
+        "references": [
+          "https://doi.org/10.1038/s41467-024-47242-3",
+          "https://pubmed.ncbi.nlm.nih.gov/38605037/",
+          "https://pmc.ncbi.nlm.nih.gov/articles/PMC11009390/",
+          "https://pubmed.ncbi.nlm.nih.gov/10880358/",
+          "https://pubmed.ncbi.nlm.nih.gov/12590613/",
+          "https://pubmed.ncbi.nlm.nih.gov/21151101/",
+          "https://www.uniprot.org/uniprotkb/O43847/entry"
+        ],
+        "assay": "Immunoprecipitated human 293T nardilysin (NRDC) in vitro MALDI-TOF cleavage of synthetic human Plk3 DR1 peptide WT P21 (12 uM, 20 mM potassium phosphate pH 7.0, 37 C, 10 min; Fu et al. 2024, Nat Commun 15:2920)",
+        "limitations": "Exact-sequence lookup over one verified human NRDC peptide assay, never extrapolated to unseen sequences. Immunoprecipitated NRDC from human 293T cells is not a recombinant single-species kinetic titration, and the assay buffer (20 mM potassium phosphate pH 7.0) does not model cellular Ca2+/DAC regulation, HB-EGF inhibition (Hospital et al. 2002), PI3K/centaurin-alpha1 gating, or monobasic cleavage sites (Chow et al. 2003). The mutated control P21mt (AKVTKSLFGMMMMSKNHAQER) mentioned in Methods is omitted here until Supplementary Fig. 3h spectra are directly audited; Dynorphin A positive control length (1-13 vs 1-17) is not specified in Methods and is omitted."
+      },
+      "cases": [
+        {
+          "sequence": "AKVTKSLFGRKKKSKNHAQER",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            9
+          ],
+          "interpretation": "Fu et al. 2024 (Nat Commun 15:2920, Results and Methods) showed immunoprecipitated human 293T NRDC cleaves the synthetic human Plk3 DR1 peptide WT P21 (UniProt Q9H4B4 residues 345-365) at Arg354 (Gly353-Arg354, AKVTKSLFG|RKKKSKNHAQER, bond 9) by MALDI-TOF",
+          "source": "https://doi.org/10.1038/s41467-024-47242-3",
+          "source_measurement_id": "fu2024-nrdc-plk3-p21",
+          "conditions": {
+            "pH": "7.0",
+            "temperature_C": "37",
+            "incubation": "10 min",
+            "buffer": "20 mM potassium phosphate pH 7.0, 100 uL reaction volume",
+            "substrate_concentration": "12 uM synthetic WT P21 peptide",
+            "enzyme_preparation": "human NRDC immunoprecipitated from 293T lysates with anti-NRDC antibody A-6 (sc-137199)",
+            "readout": "MALDI-TOF mass spectrometry (Voyager DE-Pro, sinapinic acid matrix)",
+            "substrate": "Human Plk3 (UniProt Q9H4B4) residues 345-365 WT P21 synthetic peptide",
+            "source_location": "Results (Identification of the proteolytic cleavage site in the DR1 domain of Plk3) and Methods (NRDC enzyme preparation and Plk3-p21 peptide digestion analysis)",
+            "license": "CC-BY-4.0 (PMC11009390)"
+          }
+        }
+      ]
+    },
+    {
+      "model": {
+        "name": "ide-observed",
+        "version": "1",
+        "enzyme": "IDE",
+        "uniprot": "P14735",
+        "species": "Homo sapiens",
+        "compartments": [
+          "cytosol",
+          "extracellular"
+        ],
+        "evidence": "substrate_reference",
+        "references": [
+          "https://doi.org/10.1126/sciadv.aeh4670",
+          "https://pubmed.ncbi.nlm.nih.gov/42647645/",
+          "https://pmc.ncbi.nlm.nih.gov/articles/PMC13510684/",
+          "https://pubmed.ncbi.nlm.nih.gov/20364150/",
+          "https://www.uniprot.org/uniprotkb/P14735/entry"
+        ],
+        "assay": "Recombinant His6-tagged human IDE (residues 42-1019, 200 nM) LC-MS/MS cleavage of synthetic human GLP-1(7-37) and human glucagon (20 uM, 20 mM Tris-HCl, 100 mM NaCl, pH 7.7, 37 C, 30 min; Zhang et al. 2026, Sci Adv, PMC13510684)",
+        "limitations": "Exact-sequence lookup only, never extrapolated to unseen sequences. IDE has no linear motif rule in mhctools because structural studies show substrate selection is governed by crypt-chamber size encapsulation (<~50 residues), N-terminal exosite anchoring, and induced cross-beta geometry rather than a transferable primary-sequence motif. Purified-buffer degradation at pH 7.7 does not calibrate cytosolic or circulating half-life, ATP/polyanion allosteric activation, or competition with DPP4 and neprilysin. Cytosolic MAGE-A3 (EVDPIGHLY) antigen processing by IDE (Parmentier et al. 2010, PMID 20364150) is noted in provenance without guessing precursor extensions. The IDE-resistant double D-amino-acid analogue dSA-GLP-1 (Aib8, D-Ser18, D-Ala25) from the same study is outside canonical PeptideInput and is retained explicitly as an unsupported non-canonical chemistry record in intracellular_cleavage_reference.json."
+      },
+      "cases": [
+        {
+          "sequence": "HAEGTFTSDVSSYLEGQAAKEFIAWLVKGRG",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            12,
+            19
+          ],
+          "interpretation": "Zhang et al. 2026 (Sci Adv, PMC13510684, Fig. 1C and Fig. 2A) mapped two primary recombinant human IDE cleavage sites in human GLP-1(7-37) (UniProt P01275 residues 98-128): IG-1 at Ser18-Tyr19 (bond 12, HAEGTFTSDVSS|YLEGQAAKEFIAWLVKGRG, with fragment YLEGQAAKEFIAWLVKGRG directly identified) and IG-2 at Ala25-Lys26 (bond 19, HAEGTFTSDVSSYLEGQAA|KEFIAWLVKGRG)",
+          "source": "https://doi.org/10.1126/sciadv.aeh4670",
+          "source_measurement_id": "zhang2026-ide-glp1-7-37",
+          "conditions": {
+            "pH": "7.7",
+            "temperature_C": "37",
+            "incubation": "30 min",
+            "buffer": "20 mM Tris-HCl, 100 mM NaCl, pH 7.7",
+            "substrate_concentration": "20 uM synthetic human GLP-1(7-37) with 200 nM recombinant human IDE",
+            "enzyme_preparation": "recombinant N-terminal His6-tagged human IDE (residues 42-1019) expressed in E. coli BL21 and Ni-IMAC purified",
+            "readout": "LC-MS/MS fragment peptide identification (Thermo Q-Exactive HF)",
+            "substrate": "Human GLP-1(7-37), UniProt P01275 residues 98-128",
+            "source_location": "Results (IDE degrades GLP-1; GLP-1 primary cleavage sites mediated by IDE), Fig. 1C, Fig. 2A, and Methods",
+            "license": "CC-BY-4.0 (PMC13510684)"
+          }
+        },
+        {
+          "sequence": "HSQGTFTSDYSKYLDSRRAQDFVQWLMNT",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [],
+          "interpretation": "Zhang et al. 2026 (Sci Adv, PMC13510684, Fig. 1C) reported efficient degradation of human glucagon (UniProt P01275 residues 53-81) by 200 nM recombinant human IDE under the same 20 uM, 37 C, 30 min condition as GLP-1(7-37); no single scissile bond is assigned in that experiment",
+          "source": "https://doi.org/10.1126/sciadv.aeh4670",
+          "source_measurement_id": "zhang2026-ide-glucagon",
+          "conditions": {
+            "pH": "7.7",
+            "temperature_C": "37",
+            "incubation": "30 min",
+            "buffer": "20 mM Tris-HCl, 100 mM NaCl, pH 7.7",
+            "substrate_concentration": "20 uM human glucagon with 200 nM recombinant human IDE",
+            "enzyme_preparation": "recombinant N-terminal His6-tagged human IDE (residues 42-1019) expressed in E. coli BL21 and Ni-IMAC purified",
+            "readout": "LC-MS/MS parent-peptide degradation assay",
+            "substrate": "Human glucagon, UniProt P01275 residues 53-81",
+            "source_location": "Results (IDE degrades GLP-1 to modulate glucose homeostasis) and Fig. 1C",
+            "license": "CC-BY-4.0 (PMC13510684)"
+          }
+        }
+      ]
+    },
+    {
+      "model": {
+        "name": "lap3-observed",
+        "version": "1",
+        "enzyme": "LAP3",
+        "uniprot": "P28838",
+        "species": "Homo sapiens",
+        "compartments": [
+          "cytosol"
+        ],
+        "evidence": "substrate_reference",
+        "references": [
+          "https://pubmed.ncbi.nlm.nih.gov/9668046/",
+          "https://doi.org/10.1074/jbc.273.30.18734",
+          "https://pubmed.ncbi.nlm.nih.gov/16272315/",
+          "https://www.uniprot.org/uniprotkb/P28838/entry"
+        ],
+        "assay": "Human HeLa cytosolic extract fractionation (IFN-gamma-induced leucine aminopeptidase peak) and purified LAP N-terminal trimming of ovalbumin precursor QLESIINFEKL to SIINFEKL (Beninga, Rock and Goldberg 1998, J Biol Chem 273:18734-18742)",
+        "limitations": "Exact-sequence lookup over one classical antigen-processing precursor, never extrapolated to unseen sequences. Records initial N-terminal bond 1 (Q|LESIINFEKL) from sequential N-terminal trimming of the 11-mer precursor to the 8-mer SIINFEKL; subsequent trimming intermediates require explicit fragment stepping. While the IFN-gamma-induced LAP peak was fractionated from human HeLa cells, the retrievable abstract does not state the species or buffer conditions of the purified LAP comparator. In vivo LAP3 deficiency shows functional redundancy with other cytosolic aminopeptidases (Towne et al. 2005)."
+      },
+      "cases": [
+        {
+          "sequence": "QLESIINFEKL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            1
+          ],
+          "interpretation": "Beninga, Rock and Goldberg 1998 (PMID 9668046) report that human HeLa cytosolic extracts (accelerated by IFN-gamma induction of the immunologically identified LAP peak) and purified LAP convert the 11-mer precursor QLESIINFEKL to SIINFEKL by sequential N-terminal single-residue removal, fixing removal of the initial N-terminal Gln (Q|LESIINFEKL, bond 1)",
+          "source": "https://pubmed.ncbi.nlm.nih.gov/9668046/",
+          "source_measurement_id": "beninga1998-lap3-qlesiinfekl",
+          "conditions": {
+            "pH": "not stated in the retrievable abstract",
+            "temperature_C": "not stated in the retrievable abstract",
+            "enzyme_preparation": "IFN-gamma-induced leucine aminopeptidase peak fractionated from human HeLa cytosolic extracts, plus purified LAP (species of purified LAP not stated in abstract)",
+            "epitope_context": "N-terminally extended ovalbumin H-2Kb precursor trimmed sequentially to 8-mer SIINFEKL",
+            "source_location": "abstract, HeLa extract fractionation and purified LAP trimming"
+          }
+        }
+      ]
+    },
+    {
+      "model": {
+        "name": "tpp2-observed",
+        "version": "1",
+        "enzyme": "TPP2",
+        "uniprot": "P29144",
+        "species": "Homo sapiens",
+        "compartments": [
+          "cytosol"
+        ],
+        "evidence": "substrate_reference",
+        "references": [
+          "https://pubmed.ncbi.nlm.nih.gov/3511062/",
+          "https://doi.org/10.1016/s0021-9258(17)35951-3",
+          "https://doi.org/10.4049/jimmunol.169.8.4161",
+          "https://pubmed.ncbi.nlm.nih.gov/16849449/",
+          "https://www.uniprot.org/uniprotkb/P29144/entry",
+          "https://www.uniprot.org/uniprotkb/P69905/entry"
+        ],
+        "assay": "Purified human erythrocyte tripeptidyl peptidase II (80,000-fold purified, >90% pure 135 kDa subunit, pH optimum ~7.5) sequential N-terminal tripeptide cleavage of human hemoglobin alpha-chain tryptic pentadecapeptide residues 17-31 (Balow, Tomkinson, Ragnarsson and Zetterqvist 1986, J Biol Chem 261:2409-2417)",
+        "limitations": "Exact-sequence lookup over one verified purified human erythrocyte TPP2 substrate, never extrapolated to unseen sequences. Records initial N-terminal tripeptide cleavage at bond 3 (VGA|HAGEYGAEALER); subsequent sequential tripeptides (HAG, EYG, AEA, LER) require explicit fragment stepping. Chromogenic Ala-Ala-Phe-AMC and phosphopeptide Arg-Arg-Ala-Ser(32P)-Val-Ala kinetics from the same abstract involve non-canonical chemistry outside PeptideInput and are omitted here. Antigenic precursor sequence tables in Levy et al. 2002 (PMID 12370345, RU1 precursors) and York et al. 2006 (PMID 16849449, long precursors) remain paywalled."
+      },
+      "cases": [
+        {
+          "sequence": "VGAHAGEYGAEALER",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [
+            3
+          ],
+          "interpretation": "Balow, Tomkinson, Ragnarsson and Zetterqvist 1986 (PMID 3511062) report that purified human erythrocyte TPP2 sequentially cleaved the human hemoglobin alpha-chain tryptic pentadecapeptide (UniProt P69905 mature residues 17-31, VGAHAGEYGAEALER) into five tripeptides starting from the free N-terminus (VGA, HAG, EYG, AEA, LER), fixing initial tripeptide cleavage at bond 3 (VGA|HAGEYGAEALER)",
+          "source": "https://pubmed.ncbi.nlm.nih.gov/3511062/",
+          "source_measurement_id": "balow1986-tpp2-hba1-17-31",
+          "conditions": {
+            "pH": "7.5 (pH optimum around 7.5)",
+            "temperature_C": "not stated in the retrievable abstract",
+            "enzyme_preparation": "human erythrocyte TPP2 purified ~80,000-fold from hemolysate (>90% pure 135 kDa subunit on reducing SDS-PAGE)",
+            "substrate": "Human hemoglobin alpha-chain (UniProt P69905) mature residues 17-31 tryptic pentadecapeptide",
+            "sequential_products": "five sequential N-terminal tripeptides: VGA, HAG, EYG, AEA, LER",
+            "source_location": "abstract, substrate specificity of purified human erythrocyte TPP2"
+          }
+        }
+      ]
+    },
+    {
+      "model": {
+        "name": "npepps-observed",
+        "version": "1",
+        "enzyme": "NPEPPS",
+        "uniprot": "P55786",
+        "species": "Homo sapiens",
+        "compartments": [
+          "cytosol"
+        ],
+        "evidence": "substrate_reference",
+        "references": [
+          "https://pubmed.ncbi.nlm.nih.gov/11479311/",
+          "https://doi.org/10.1074/jbc.M105517200",
+          "https://doi.org/10.4049/jimmunol.169.8.4161",
+          "https://www.uniprot.org/uniprotkb/P55786/entry"
+        ],
+        "assay": "Human HeLa cytosolic extract degradation of Sendai virus epitope FAPGNYPAL by bestatin-sensitive aminopeptidase activity attributed to puromycin-sensitive aminopeptidase (Saric et al. 2001, J Biol Chem 276:36474-36481)",
+        "limitations": "Exact-sequence lookup over one cytosolic-extract degradation observation, never extrapolated to unseen sequences. Saric et al. 2001 observed rapid destruction of FAPGNYPAL in human HeLa cell extracts by a bestatin-sensitive exopeptidase attributed to PSA/NPEPPS rather than a purified recombinant single-enzyme titration, and no intermediate product mass is reported in the retrievable abstract, so cleavage is recorded at the whole-substrate level without pinning a bond. Purified human NPEPPS precursor tables in Levy et al. 2002 (PMID 12370345, RU1 precursors) remain paywalled for bond-1 site reproduction."
+      },
+      "cases": [
+        {
+          "sequence": "FAPGNYPAL",
+          "n_term": "free",
+          "c_term": "free",
+          "substrate_observation": "cleavage_reported",
+          "bonds": [],
+          "interpretation": "Saric et al. 2001 (PMID 11479311) report that Sendai virus NP 324-332 (FAPGNYPAL) was rapidly destroyed in human HeLa cytosolic extracts by a bestatin-sensitive exopeptidase attributed to puromycin-sensitive aminopeptidase (PSA/NPEPPS); no intermediate fragment mass is stated in the retrievable abstract, so no single bond is assigned",
+          "source": "https://pubmed.ncbi.nlm.nih.gov/11479311/",
+          "source_measurement_id": "saric2001-npepps-fapgnypal",
+          "conditions": {
+            "pH": "not stated in the retrievable abstract",
+            "temperature_C": "not stated in the retrievable abstract",
+            "enzyme_preparation": "human HeLa cell cytosolic extract; degradation sensitive to bestatin and attributed to puromycin-sensitive aminopeptidase (PSA/NPEPPS)",
+            "epitope_context": "Sendai virus nucleoprotein H-2Db MHC class I epitope FAPGNYPAL",
+            "source_location": "abstract, antigenic peptide degradation in HeLa extracts"
           }
         }
       ]

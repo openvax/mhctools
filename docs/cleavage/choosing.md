@@ -38,14 +38,19 @@ and [MHC binding](../predictors/binding.md) as separate endpoints.
 
 For an exposed precursor terminus, select a
 [cytosolic model](models.md#cytosolic-and-endosomal-candidates) matching the
-question: aminopeptidase P for an N-terminal X-Pro bond, DPP8/9 for dipeptide
-removal, or TPP2 for tripeptide removal. Their motif rules supply recognition
-evidence. TPP2 and NPEPPS have permissive rules with weak selectivity information.
+question: aminopeptidase P (`app1-xp`) for an N-terminal X-Pro bond, DPP8/9 for
+dipeptide removal, TPP2 (`tpp2-tripeptidyl`, `tpp2-observed`) for tripeptide
+removal, NRDC (`nrdc-dibasic`, `nrdc-observed`) for internal dibasic cleavage,
+or LAP3 (`lap3-n-terminal`, `lap3-observed`), BLMH (`blmh-n-terminal`), and
+NPEPPS (`npepps-n-terminal`, `npepps-observed`) for broad cytosolic
+aminopeptidase trimming. TPP2, NPEPPS, LAP3, and BLMH have permissive rules
+with weak selectivity information and known in vivo redundancy.
 
-[THOP1 and neurolysin](models.md#cytosolic-and-endosomal-candidates) provide
-exact-substrate experimental observations. Use these to inspect documented
-substrates; they abstain on novel sequences. None of these models predicts
-whole-cell peptide survival or competition with TAP and the proteasome.
+[THOP1, neurolysin, and IDE](models.md#cytosolic-and-endosomal-candidates)
+provide exact-substrate experimental observations without linear motif rules.
+Use these to inspect documented substrates; they abstain on novel sequences.
+None of these models predicts whole-cell peptide survival or competition with
+TAP and the proteasome.
 
 ## Class II endolysosomal processing
 
@@ -54,10 +59,13 @@ C-terminal processing proxy, with at least three downstream residues. Its
 [paper](https://pubmed.ncbi.nlm.nih.gov/34162981/) reports weaker performance for
 class II than class I. It does not identify which cathepsin cuts the bond.
 
-For enzyme-specific APC questions, [ITCell](itcell.md) now provides human
+For enzyme-specific APC questions, [ITCell](itcell.md) provides human
 cathepsin B/S internal specificity and H initial N-terminal trimming under
-its published pH-6.5 assay scope. Cathepsin L and AEP/legumain prediction
-remain gaps. [Cathepsin S experiments](https://pubmed.ncbi.nlm.nih.gov/9616206/)
+its published pH-6.5 assay scope, and activation-gated rules plus exact-source
+catalogs cover human cathepsin L (`ctsl-p2-aromatic`, `ctsl-observed`) and
+pH-scoped human legumain/AEP (`lgmn-ph6-asn`, `lgmn-ph4-asn-asp`,
+`lgmn-observed`). Transferable quantitative CatL/AEP predictors and cellular
+calibration remain open gaps. [Cathepsin S experiments](https://pubmed.ncbi.nlm.nih.gov/9616206/)
 establish a role in class II presentation; they do not validate a generic
 sequence-only predictor. Use the [curated reference panels](validation.md#apc-endolysosomal-enzymes)
 for their measured substrates and conditions. Keep these coverage gaps explicit

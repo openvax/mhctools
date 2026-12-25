@@ -62,7 +62,7 @@ rule reports binary motif matches, never numerical cleavage probabilities.
 The built-in `mme-hydrophobic` rule already covers the example above; custom rules should
 retain the assay and limits supported by their own references.
 
-The default panel evaluates all 60 built-in models and returns separate
+The default panel evaluates all 68 built-in models and returns separate
 results. `--model` and `--sequence` can be repeated. `--list-models` prints a
 compact discovery table; add `--json` for its full machine-readable catalog.
 Nine bundled [ITCell cathepsin profiles](itcell.md) add human B/S internal
@@ -161,10 +161,18 @@ Strictness grades are explained in [reading the evidence](evidence.md#how-strict
 | `dpp8-xp-xa` | N-terminal X-(Pro/Ala)\|non-Pro | required | Cytosolic DPP8; [characterization](https://pubmed.ncbi.nlm.nih.gov/11012666/), [degradomics](https://pmc.ncbi.nlm.nih.gov/articles/PMC3656252/) |
 | `dpp9-xp-xa` | N-terminal X-(Pro/Ala)\|non-Pro | required | Cytosolic DPP9; [antigen processing](https://pubmed.ncbi.nlm.nih.gov/19667070/), same degradomics study |
 | `tpp2-tripeptidyl` | N-terminal tripeptide, non-Pro P1 and P1′ | permissive | Cytosolic TPP2; [RU1 precursor processing](https://doi.org/10.4049/jimmunol.169.8.4161); topology, not selectivity |
+| `tpp2-observed` | Exact-sequence source lookup | source observations | Cytosolic human erythrocyte TPP2; [Bålöw et al. 1986](https://pubmed.ncbi.nlm.nih.gov/3511062/) HBA1(17–31) sequential tripeptide cleavage |
 | `npepps-n-terminal` | First bond lacking Gly/Pro context | permissive | Puromycin-sensitive aminopeptidase; same RU1 study; broad enzyme, weak flag |
+| `npepps-observed` | Exact-sequence source lookup | source observations | HeLa cytosolic bestatin-sensitive PSA/NPEPPS degradation of `FAPGNYPAL`; [Šarić et al. 2001](https://pubmed.ncbi.nlm.nih.gov/11479311/) |
+| `nrdc-dibasic` | Internal non-(Arg/Lys)\|Arg-(Arg/Lys) dibasic preference | preferred | Cytosolic/cell-surface human NRDC; [Hospital et al. 2000](https://pubmed.ncbi.nlm.nih.gov/10880358/), [Chow et al. 2003](https://pubmed.ncbi.nlm.nih.gov/12590613/), [Kessler et al. 2011](https://pubmed.ncbi.nlm.nih.gov/21151101/), [Fu et al. 2024](https://doi.org/10.1038/s41467-024-47242-3); also cleaves monobasic hydrophobic-basic sites |
+| `nrdc-observed` | Exact-sequence source lookup | source observations | Human 293T NRDC cleavage of Plk3 DR1 peptide WT P21 at Arg354; [Fu et al. 2024](https://doi.org/10.1038/s41467-024-47242-3) |
+| `ide-observed` | Exact-sequence source lookup | source observations | Cytosolic/extracellular human IDE (`P14735`) cleavage of GLP-1(7–37) and glucagon; [Zhang et al. 2026](https://doi.org/10.1126/sciadv.aeh4670); no linear sequence motif rule |
+| `lap3-n-terminal` | Exposed N-terminal non-(Arg/Lys)\|X context | permissive | Cytosolic human LAP3 (`P28838`); [Beninga et al. 1998](https://pubmed.ncbi.nlm.nih.gov/9668046/), [Towne et al. 2005](https://pubmed.ncbi.nlm.nih.gov/16272315/); Leu/hydrophobic preferred, tolerates Pro |
+| `lap3-observed` | Exact-sequence source lookup | source observations | HeLa IFN-γ-induced LAP and purified LAP trimming of `QLESIINFEKL`; [Beninga et al. 1998](https://pubmed.ncbi.nlm.nih.gov/9668046/) |
+| `blmh-n-terminal` | Exposed N-terminal Met/Leu/Ala\|X preference | permissive | Cytosolic human BLMH (`Q13867`); [Brömme et al. 1996](https://pubmed.ncbi.nlm.nih.gov/8639621/), [O'Farrell et al. 1999](https://pubmed.ncbi.nlm.nih.gov/10404591/), [Stoltze et al. 2000](https://pubmed.ncbi.nlm.nih.gov/11062501/), [Towne et al. 2007](https://pubmed.ncbi.nlm.nih.gov/17513741/); broad cysteine aminopeptidase |
 | `prep-pro` | Internal X-Pro\|X | required | PREP/POP, conservative 4–30-residue domain; [human profiling](https://pubmed.ncbi.nlm.nih.gov/22750443/); flanking preferences omitted |
 | `erap2-basic` | N-terminal Arg/Lys\|X preference | preferred | ERAP2 in ER; [biochemistry](https://pubmed.ncbi.nlm.nih.gov/12799365/), [peptide structures](https://pubmed.ncbi.nlm.nih.gov/26381406/); not a full-context predictor |
-| `thop1-observed` | Exact-sequence source lookup | source observations | Cytosolic THOP1; [Knight et al. 1995](https://pubmed.ncbi.nlm.nih.gov/7755557/) |
+| `thop1-observed` | Exact-sequence source lookup | source observations | Cytosolic THOP1 (v2); [Knight et al. 1995](https://pubmed.ncbi.nlm.nih.gov/7755557/) `(GPL)n`/bradykinin and [Šarić et al. 2001](https://pubmed.ncbi.nlm.nih.gov/11479311/) `SIINFEKL` |
 | `nln-observed` | Exact-sequence source lookup | source observations | Cytosolic NLN; [human neurolysin structures and LC-MS](https://pubmed.ncbi.nlm.nih.gov/39117724/) |
 | `lnpep-observed` | Exact-sequence source lookup | source observations | Endosomal LNPEP/IRAP; [Georgiadou et al. 2010](https://pubmed.ncbi.nlm.nih.gov/20592285/) |
 | `ctsl-p2-aromatic` | Internal P2 (Phe/Tyr/Trp)-X\|X preference, explicitly active enzyme | preferred | Endosomal human CTSL; [Biniossek et al. 2011](https://doi.org/10.1021/pr200621z) ([erratum](https://doi.org/10.1021/pr201080h)), [Vidmar et al. 2017](https://doi.org/10.15252/embj.201796750), [Yoon et al. 2023](https://pmc.ncbi.nlm.nih.gov/articles/PMC10399199/); non-aromatic P2 sites can still be cut |
@@ -430,28 +438,37 @@ mhctools cleavage --sequence RPPGFSPFR --model thop1-observed --model app1-xp
 mhctools benchmark --reference-cleavage intracellular --out intracellular-reference.json
 ```
 
-Antigen-processing peptidases are the reason this panel exists, but three of
+Antigen-processing peptidases are the reason this panel exists, and several of
 them publish their specificity as whole-substrate outcomes rather than as a
-transferable pattern. Inventing a motif from those papers would misrepresent
-them, so `thop1-observed`, `nln-observed` and `lnpep-observed` are **source
-references** instead: an exact sequence and chemical form returns what the
-experiment reported, and anything else abstains. There is no nearest-neighbour
-matching and no extrapolation. Results carry a `substrate_observation` of
-`cleavage_reported` or `no_cleavage_detected` alongside any bonds the source's
-product identities actually pin down. Where a source saw degradation but no
-intermediate, cleavage is recorded with no bond rather than guessing one.
+transferable linear pattern. Inventing a motif from those papers would
+misrepresent them, so `thop1-observed`, `nln-observed`, `ide-observed`,
+`lnpep-observed`, `nrdc-observed`, `lap3-observed`, `tpp2-observed`, and
+`npepps-observed` are **source references**: an exact sequence and chemical
+form returns what the experiment reported, and anything else abstains. There is
+no nearest-neighbour matching and no extrapolation. Results carry a
+`substrate_observation` of `cleavage_reported` or `no_cleavage_detected`
+alongside any bonds the source's product identities actually pin down. Where a
+source saw degradation but no intermediate (for example `SIINFEKL` with THOP1,
+`FAPGNYPAL` with NPEPPS, or human glucagon with IDE), cleavage is recorded with
+no bond rather than guessing one.
 
 A reported non-cleavage never becomes a per-bond label. `no_cleavage_detected`
 means that assay saw no loss of that peptide under its own conditions and
 detection limits, which is not the same as a bond that cannot be cleaved.
 
-The remaining cytosolic enzymes are ordinary motif rules, and their grades
-matter. `app1-xp` is `required`: aminopeptidase P is defined by hydrolysing
-the X-Pro bond, so a non-match is real evidence. `tpp2-tripeptidyl` and
-`npepps-n-terminal` are `permissive`. Removing three residues describes TPP2's
-topology, not which peptides it turns over, and puromycin-sensitive
-aminopeptidase is broad enough that its Gly/Pro exclusion is only a hint.
-Do not read a TPP2 match as a prediction that the peptide is consumed.
+The cytosolic motif rules use explicit strictness grades. `app1-xp` is
+`required`: aminopeptidase P is defined by hydrolysing the X-Pro bond, so a
+non-match is real evidence. `nrdc-dibasic` is `preferred`: canonical cleavage
+occurs N-terminal to Arg in `-X|R[KR]-`, while [Chow et al. 2003](https://pubmed.ncbi.nlm.nih.gov/12590613/)
+showed nardilysin also cuts monobasic hydrophobic-basic sites. `tpp2-tripeptidyl`,
+`npepps-n-terminal`, `lap3-n-terminal`, and `blmh-n-terminal` are `permissive`.
+Removing three residues describes TPP2's topology, not which peptides it turns
+over; puromycin-sensitive aminopeptidase, LAP3, and bleomycin hydrolase act
+broadly and show genetic redundancy in vivo ([Towne et al. 2005](https://pubmed.ncbi.nlm.nih.gov/16272315/),
+[Towne et al. 2007](https://pubmed.ncbi.nlm.nih.gov/17513741/)). Insulin-degrading
+enzyme (`IDE`) deliberately has no motif rule because substrate recognition is
+governed by crypt-chamber encapsulation (<~50 residues), N-terminal exosite
+anchoring, and induced cross-β geometry rather than a linear sequence motif.
 
 THOP1 and NLN are closely related and are deliberately kept apart. They cleave
 neurotensin at different bonds and their specificities can be swapped by
@@ -464,19 +481,35 @@ species-unspecified preparations and are excluded rather than relabelled human.
 a second ER enzyme. Its source digested peptides at pH 8.0 with purified
 enzyme, so the records describe that experiment, not an acidified endosome.
 
-The packaged intracellular reference contains 43 source observations across
-four models, including seven reported non-cleavages. Forty-two reproduce; the
-amidated substance P record abstains because C-amidation is outside the
-aminopeptidase P rule's documented input domain. The resistant IRAP precursor
-from Georgiadou 2010 Figure 3F is curated as `DIRSSVQNKL`, matching the paper's
-results text, Table I, IEDB epitope 28403 (`IRSSVQNKL`), and natural source
-protein UniProt `O84606` (residues 100–109); the Figure 3F caption spelling
-`DIRSSQVNKL` is a `VQ`/`QV` transposition typo and remains excluded.
+The packaged intracellular reference contains 70 source observations (61
+positive and 9 negative) across 16 active models, producing 76 comparable
+reproduction checks with zero mismatches. Three records intentionally remain
+unscored or unsupported: amidated substance P abstains because C-amidation is
+outside `app1-xp`'s documented input domain, and two non-canonical negative
+controls (`(Gly-Hyp-Leu)6` with 4-hydroxyproline for THOP1 from
+[Knight et al. 1995](https://pubmed.ncbi.nlm.nih.gov/7755557/), and `dSA-GLP-1`
+with Aib8, D-Ser18, and D-Ala25 for IDE from [Zhang et al. 2026](https://doi.org/10.1126/sciadv.aeh4670))
+return `status="unsupported"` (`Unrepresented chemistry`). `PeptideInput` stays
+strictly canonical 20 L-amino acids: non-canonical chemistries are retained
+explicitly in benchmark panels rather than stripping modifications.
 
-Thimet oligopeptidase contributes no non-cleavage record at all. Every
-resistant peptide in its source is a hydroxyproline analogue or carries an
-N-terminal pyroglutamate, and both are outside the canonical-peptide input
-type. Its absence from the negatives is a curation limit, not a finding.
+The resistant IRAP precursor from Georgiadou 2010 Figure 3F is curated as
+`DIRSSVQNKL`, matching the paper's results text, Table I, IEDB epitope 28403
+(`IRSSVQNKL`), and natural source protein UniProt `O84606` (residues 100–109);
+the Figure 3F caption spelling `DIRSSQVNKL` is a `VQ`/`QV` transposition typo
+and remains excluded.
+
+For THOP1, `thop1-observed` (v2) now adds mature ovalbumin epitope `SIINFEKL`
+degradation from [Šarić et al. 2001](https://pubmed.ncbi.nlm.nih.gov/11479311/),
+while keeping the broader epitope-substrate landscape explicit: Šarić 2001 and
+[York et al. 2003](https://pubmed.ncbi.nlm.nih.gov/12648459/) report rapid
+destruction limiting class I presentation, [Portaro et al. 1999](https://pubmed.ncbi.nlm.nih.gov/10049756/)
+reported most of 13 tested epitopes poorly or not degraded and acting as
+competitive inhibitors, and [Kessler et al. 2011](https://pubmed.ncbi.nlm.nih.gov/21151101/)
+reported productive C-terminal trimming of PRAME, EBNA3C, and MART-1 precursors.
+Full per-sequence tables from Portaro 1999 (13 epitopes), Šarić 2001 (remaining
+4 epitopes), Lévy 2002 (RU1 precursors), and York 2006 (long TPP2 precursors)
+remain paywalled and uncurated.
 
 The report shows no evidence for antigen presentation in primary dendritic
 cells and none for cleavage measured in cytosol rather than purified enzyme.

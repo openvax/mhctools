@@ -174,7 +174,10 @@ def test_prep_length_scope():
 
 def test_compartment_filter_and_explicit_selection():
     results = predict_cleavage("VPYGSFKHV", compartment="cytosol")
-    assert {r.model.enzyme for r in results} == {"DPP8", "DPP9", "PREP", "TPP2", "NPEPPS", "XPNPEP1", "THOP1", "NLN"}
+    assert {r.model.enzyme for r in results} == {
+        "DPP8", "DPP9", "PREP", "TPP2", "NPEPPS", "XPNPEP1",
+        "THOP1", "NLN", "NRDC", "IDE", "LAP3", "BLMH",
+    }
     assert len(predict_cleavage("HAE", models=["dpp4-qpisa", "dpp4-qpisa"])) == 1
     with pytest.raises(ValueError, match="not annotated"):
         predict_cleavage("HAE", models="dpp4-qpisa", compartment="er")
@@ -229,7 +232,7 @@ def test_cli_lists_optional_models_as_table_without_loading_assets(
     lines = output.splitlines()
     assert lines[0].split() == [
         "NAME", "ENZYME", "COMPARTMENTS", "EVIDENCE", "SCORE", "UNITS"]
-    assert len(lines) == 72
+    assert len(lines) == 80
     assert "dpp4-qpisa" in output
     assert "dpp4-p1-pro-ala" in output
     assert "dpp4-p1prime-nonpro" in output
@@ -243,7 +246,7 @@ def test_cli_lists_optional_models_as_json(capsys, monkeypatch):
     main(["cleavage", "--list-models", "--json"])
     data = json.loads(capsys.readouterr().out)
     assert data["schema_version"] == 2
-    assert len(data["models"]) == 71
+    assert len(data["models"]) == 79
     assert any(m["name"] == "eramer-step" for m in data["models"])
     assert any(m["name"] == "pepsickle-in-vivo-human-only" for m in data["models"])
     assert all("rule" in m for m in data["models"] if m["evidence"] == "motif_rule")
