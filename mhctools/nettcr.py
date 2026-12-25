@@ -124,7 +124,7 @@ def _encode_feature(sequences, feature):
                     input_indices=(i,),
                     field=feature,
                     predictor_name="NetTCR",
-                )
+                ) from None
     arr /= _NORM_FACTOR
     return arr
 
@@ -249,7 +249,7 @@ class NetTCR:
                     raise ValueError(
                         "NetTCR model has an unexpected input tensor %r "
                         "(parsed feature %r); expected one of %s"
-                        % (det["name"], key, sorted(encoded)))
+                        % (det["name"], key, sorted(encoded))) from None
                 feed[det["index"]] = tensor
             out = interpreter.run(feed)[output["index"]]
             total += out.reshape(n)

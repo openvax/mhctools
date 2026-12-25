@@ -273,9 +273,9 @@ class CapHLA(NewModelPredictorMixin):
             for pair in pairs:
                 try:
                     peptide, allele = pair
-                except (TypeError, ValueError):
+                except (TypeError, ValueError) as err:
                     raise ValueError(
-                        "Expected (peptide, allele) pairs, got %r" % (pair,))
+                        "Expected (peptide, allele) pairs, got %r" % (pair,)) from err
                 peptide_list.append(peptide)
                 allele_list.append(allele)
         else:

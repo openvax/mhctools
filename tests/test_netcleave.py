@@ -10,7 +10,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from functools import lru_cache
+from functools import cache
 from tests.snapshot_fixtures import populate_snapshot
 import subprocess
 import sys
@@ -218,7 +218,7 @@ except FileNotFoundError:
 # Probed lazily and cached: collecting the unit tests in this module must not
 # spawn a subprocess or fail when a cached NetCleave artifact is present on
 # disk without a compatible Python environment (NETCLEAVE_PYTHON).
-@lru_cache(maxsize=None)
+@cache
 def _runtime_ready():
     if NETCLEAVE_DIR is None:
         return False

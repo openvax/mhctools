@@ -498,8 +498,8 @@ class BasePredictor:
 
         if peptide_lengths is None:
             raise ValueError(
-                ("Must either provide 'peptide_lengths' argument "
-                "or set 'default_peptide_lengths"))
+                "Must either provide 'peptide_lengths' argument "
+                "or set 'default_peptide_lengths")
         peptide_lengths = scan_lengths(peptide_lengths)
         for peptide_length in peptide_lengths:
             if (self.min_peptide_length is not None and
@@ -508,7 +508,7 @@ class BasePredictor:
                     "Invalid peptide length %d, shorter than min %d" % (
                         peptide_length,
                         self.min_peptide_length))
-            elif (self.max_peptide_length is not None and
+            if (self.max_peptide_length is not None and
                     peptide_length > self.max_peptide_length):
                 raise ValueError(
                     "Invalid peptide length %d, longer than max %d" % (
@@ -558,7 +558,7 @@ class BasePredictor:
             require_type(p, str, f"peptides: element at index {index}")
             if not p:
                 raise ValueError("Invalid characters in peptide '%s'" % p)
-            elif not p.isalpha():
+            if not p.isalpha():
                 unsupported = {ch for ch in p if not ch.isalpha()}
                 if check_X and "X" in p:
                     unsupported.add("X")
@@ -572,7 +572,7 @@ class BasePredictor:
                     field="peptide",
                     predictor_name=self.__class__.__name__,
                 )
-            elif check_X and ("X" in p or (not check_lower and "x" in p)):
+            if check_X and ("X" in p or (not check_lower and "x" in p)):
                 unsupported = [ch for ch in ("X", "x") if ch in p and (ch == "X" or not check_lower)]
                 raise UnsupportedResidueError(
                     "Invalid character 'X' in peptide '%s'" % p,
@@ -582,13 +582,13 @@ class BasePredictor:
                     field="peptide",
                     predictor_name=self.__class__.__name__,
                 )
-            elif check_lower and not p.isupper():
+            if check_lower and not p.isupper():
                 raise ValueError("Invalid lowercase letters in peptide '%s'" % p)
-            elif min_length is not None and len(p) < min_length:
+            if min_length is not None and len(p) < min_length:
                 raise ValueError(
                     "Peptide '%s' too short (%d chars), must be at least %d" % (
                         p, len(p), min_length))
-            elif max_length is not None and len(p) > max_length:
+            if max_length is not None and len(p) > max_length:
                 raise ValueError(
                     "Peptide '%s' too long (%d chars), must be at most %d" % (
                         p, len(p), max_length))

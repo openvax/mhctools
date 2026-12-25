@@ -198,7 +198,7 @@ def ls_main(args_list=None):
         if args.name != ["mixtcrpred"]:
             parser.error("--models requires exactly: mhctools ls mixtcrpred")
         try:
-            return print_model_catalog(
+            print_model_catalog(
                 data_dir=args.data_dir,
                 downloaded=args.downloaded,
                 high_confidence=args.high_confidence,
@@ -207,6 +207,7 @@ def ls_main(args_list=None):
             )
         except (OSError, RuntimeError, ValueError) as error:
             parser.error(str(error))
+        return
     if args.downloaded or args.high_confidence or args.non_specific:
         parser.error("--downloaded/--high-confidence/--non-specific require --models")
     try:

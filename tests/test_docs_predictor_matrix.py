@@ -116,11 +116,8 @@ def test_every_cleavage_model_is_documented():
     old_argv = sys.argv
     sys.argv = ["mhctools", "cleavage", "--list-models", "--json"]
     try:
-        with contextlib.redirect_stdout(buf):
-            try:
-                main()
-            except SystemExit:
-                pass
+        with contextlib.redirect_stdout(buf), contextlib.suppress(SystemExit):
+            main()
     finally:
         sys.argv = old_argv
     catalog = json.loads(buf.getvalue())

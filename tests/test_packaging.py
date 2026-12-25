@@ -123,3 +123,17 @@ def test_source_distribution_includes_backend_runtime_assets(tmp_path):
         "tests/data/tusar2023/catl-protected-peptides.json",
         "tests/data/tusar2023/README.md",
     } <= names
+
+
+def test_every_data_license_is_declared_in_pyproject_and_manifest(pyproject):
+    """Every bundled third-party data license must ship in wheel and sdist."""
+    data_licenses = sorted(
+        p.relative_to(REPO_ROOT).as_posix()
+        for p in (REPO_ROOT / "mhctools" / "data").glob("*LICENSE*")
+    )
+    assert data_licenses
+    declared_licenses = set(pyproject["project"]["license-files"])
+    manifest_text = (REPO_ROOT / "MANIFEST.in").read_text(encoding="utf-8")
+    for rel_path in data_licenses:
+        assert rel_path in declared_licenses, f"{rel_path} missing from pyproject.toml license-files"
+        assert rel_path in manifest_text, f"{rel_path} missing from MANIFEST.in"

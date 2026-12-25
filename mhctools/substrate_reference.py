@@ -1,7 +1,7 @@
 """Exact human substrate observations, explicitly separate from predictions."""
 
 from dataclasses import fields as dataclass_fields, MISSING, replace
-from functools import lru_cache
+from functools import cache
 
 from ._resources import load_json_resource
 from .cleavage import (
@@ -81,7 +81,7 @@ _SUBSTRATE_REFERENCE_FILES = (
 )
 
 
-@lru_cache(maxsize=None)
+@cache
 def substrate_references():
     """Load the small packaged factual catalogs; no external weights or runtime."""
     references = []

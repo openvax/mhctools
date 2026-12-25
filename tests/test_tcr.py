@@ -15,6 +15,7 @@
 import json
 
 import pandas as pd
+import pytest
 
 from mhctools import TCR
 
@@ -79,11 +80,8 @@ def test_identifier_falls_back_to_cdr3_pair():
 
 def test_frozen():
     t = _tcr()
-    try:
+    with pytest.raises(AttributeError):
         t.cdr3b = "X"
-        assert False, "TCR should be frozen"
-    except AttributeError:
-        pass
 
 
 def test_to_dict_round_trip():

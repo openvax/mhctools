@@ -20,6 +20,7 @@ tests/test_netmhc_pan.py (which needs the binary) and the multi-allele parser
 tests in tests/test_mhc_formats.py.
 """
 
+from contextlib import suppress
 import os
 from pathlib import Path
 import tempfile
@@ -127,10 +128,8 @@ class _StubPredictor(BaseCommandlinePredictor):
 
 
 def _silent_remove(path):
-    try:
+    with suppress(OSError):
         os.remove(path)
-    except OSError:
-        pass
 
 
 def _allele_arg(command):

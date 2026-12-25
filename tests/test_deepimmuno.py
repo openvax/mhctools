@@ -22,7 +22,7 @@ also provisioned, an additional cross-check compares native NumPy output
 against upstream ``deepimmuno-cnn.py``.
 """
 
-from functools import lru_cache
+from functools import cache
 import os
 import struct
 import subprocess
@@ -57,10 +57,9 @@ _OUTPUT = (
 
 
 def _write(text):
-    f = NamedTemporaryFile("w", suffix="_deepimmuno.txt", delete=False)
-    f.write(text)
-    f.close()
-    return f.name
+    with NamedTemporaryFile("w", suffix="_deepimmuno.txt", delete=False) as f:
+        f.write(text)
+        return f.name
 
 
 def _encode_varint(value: int) -> bytes:
@@ -345,7 +344,7 @@ requires_deepimmuno = pytest.mark.skipif(
            "or set DEEPIMMUNO_HOME)")
 
 
-@lru_cache(maxsize=None)
+@cache
 def _legacy_tf_ready():
     tf_python = os.environ.get("DEEPIMMUNO_PYTHON")
     return bool(DEEPIMMUNO_HOME and tf_python) and deepimmuno_runtime_available(tf_python)

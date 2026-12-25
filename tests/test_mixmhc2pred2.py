@@ -53,10 +53,9 @@ _MM2_OUTPUT = (
 
 
 def _write_output():
-    f = NamedTemporaryFile("w", suffix="_mm2.txt", delete=False)
-    f.write(_MM2_OUTPUT)
-    f.close()
-    return f.name
+    with NamedTemporaryFile("w", suffix="_mm2.txt", delete=False) as f:
+        f.write(_MM2_OUTPUT)
+        return f.name
 
 
 # --- allele nomenclature mapping --------------------------------------------
@@ -85,7 +84,7 @@ def test_parse_mixmhc2pred_shape():
         os.remove(path)
 
     assert set(by_peptide) == {"PKYVKQNTLKLAT", "GELIGTLNAAKVPAD"}
-    for peptide, preds in by_peptide.items():
+    for _peptide, preds in by_peptide.items():
         assert len(preds) == 2
         assert {p.allele for p in preds} == set(alleles)
         for p in preds:

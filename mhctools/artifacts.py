@@ -412,7 +412,7 @@ def managed_path(name, data_dir=None):
     try:
         snapshot = _SNAPSHOTS[canonical]
     except KeyError:
-        raise ValueError("%s is not an mhctools-managed artifact" % name)
+        raise ValueError("%s is not an mhctools-managed artifact" % name) from None
     return data_path(data_dir) / "artifacts" / canonical / snapshot.revision
 
 
@@ -1273,7 +1273,7 @@ def artifact_status(name, data_dir=None):
     except KeyError:
         raise ValueError(
             "Unknown artifact %r. Available: %s" % (
-                name, ", ".join(sorted(_all_names()))))
+                name, ", ".join(sorted(_all_names())))) from None
     return status_function()
 
 

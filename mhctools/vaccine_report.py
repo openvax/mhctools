@@ -536,20 +536,24 @@ def placement_assessments(construct):
                 if 1 <= bond < len(construct.sequence)
             )
 
-            def observed(bonds):
-                return [
-                    (bond, track.scores[bond - 1])
-                    for bond in bonds
-                    if track.scores[bond - 1] is not None
-                ]
-
-            def supported(values):
-                if track.threshold is None:
-                    return []
-                return [bond for bond, score in values if score >= track.threshold]
-
-            internal = observed(internal_bonds)
-            boundary = observed(boundary_bonds)
+            internal = [
+                (bond, track.scores[bond - 1])
+                for bond in internal_bonds
+                if track.scores[bond - 1] is not None
+            ]
+            boundary = [
+                (bond, track.scores[bond - 1])
+                for bond in boundary_bonds
+                if track.scores[bond - 1] is not None
+            ]
+            internal_supported = (
+                [] if track.threshold is None
+                else [bond for bond, score in internal if score >= track.threshold]
+            )
+            boundary_supported = (
+                [] if track.threshold is None
+                else [bond for bond, score in boundary if score >= track.threshold]
+            )
             categories = track.categorical_sites
             rows.append({
                 "construct_id": construct.identifier,
@@ -562,13 +566,13 @@ def placement_assessments(construct):
                 "context": track.context,
                 "route_relevance": policy[track.context].relevance,
                 "threshold": track.threshold,
-                "internal_assessed_bonds": sorted(set(b for b, _ in internal) |
+                "internal_assessed_bonds": sorted({b for b, _ in internal} |
                                                   (set(internal_bonds) & set(categories))),
-                "internal_supported_bonds": sorted(supported(internal) + [
+                "internal_supported_bonds": sorted(internal_supported + [
                     b for b in internal_bonds if categories.get(b) in ("matched", "reported")]),
-                "boundary_assessed_bonds": sorted(set(b for b, _ in boundary) |
+                "boundary_assessed_bonds": sorted({b for b, _ in boundary} |
                                                   (set(boundary_bonds) & set(categories))),
-                "boundary_supported_bonds": sorted(supported(boundary) + [
+                "boundary_supported_bonds": sorted(boundary_supported + [
                     b for b in boundary_bonds if categories.get(b) in ("matched", "reported")]),
                 "score_units": track.units,
                 "evidence_type": track.evidence_type,
@@ -588,27 +592,27 @@ def compact_target_summary(construct):
     construct.validate()
     policies = {p.context: p for p in processing_route_policy(construct)}
     placements = placement_assessments(construct)
+    def evidence(rows, target_bonds, contexts):
+        return [{
+            "model": r["track"], "context": r["context"],
+            "relevance": r["route_relevance"],
+            "internal_cut_flags": r["internal_supported_bonds"],
+            "boundary_cut_flags": r["boundary_supported_bonds"],
+            "internal_assessed_bonds": r["internal_assessed_bonds"],
+            "internal_unassessed_bonds": sorted(
+                target_bonds - set(r["internal_assessed_bonds"])),
+            "conditional_on": r["conditional_on"],
+            "evidence_type": r["evidence_type"],
+            "threshold": r["threshold"], "score_units": r["score_units"],
+        } for r in rows if r["context"] in contexts
+            and r["route_relevance"] != "not_applicable"]
+
     summaries = []
     for target in construct.intended_epitopes:
         rows = [r for r in placements if (r["epitope"], r["epitope_start"], r["epitope_end"])
                 == (target.label, target.start, target.end)]
-
-        def evidence(contexts):
-            return [{
-                "model": r["track"], "context": r["context"],
-                "relevance": r["route_relevance"],
-                "internal_cut_flags": r["internal_supported_bonds"],
-                "boundary_cut_flags": r["boundary_supported_bonds"],
-                "internal_assessed_bonds": r["internal_assessed_bonds"],
-                "internal_unassessed_bonds": sorted(
-                    set(range(target.start, target.end)) - set(r["internal_assessed_bonds"])),
-                "conditional_on": r["conditional_on"],
-                "evidence_type": r["evidence_type"],
-                "threshold": r["threshold"], "score_units": r["score_units"],
-            } for r in rows if r["context"] in contexts
-                and r["route_relevance"] != "not_applicable"]
-
-        processing = evidence(("cytosolic_proteasome", "er_trimming", "endolysosomal"))
+        target_bonds = set(range(target.start, target.end))
+        processing = evidence(rows, target_bonds, ("cytosolic_proteasome", "er_trimming", "endolysosomal"))
         lymphatic = policies["lymphatic_transit"]
         draining_node = policies["draining_lymph_node_extracellular"]
         circulation = policies["circulation"]
@@ -636,7 +640,7 @@ def compact_target_summary(construct):
                 "status": "unassessed" if lymphatic.relevance != "not_applicable" else "not_applicable",
                 "delivery_fraction": None,
                 "target_survival": None,
-                "evidence": evidence(("lymphatic_transit",)),
+                "evidence": evidence(rows, target_bonds, ("lymphatic_transit",)),
                 "reason": (
                     "Lymphatic-fluid kinetics and intact-core transit fractions are not supplied; "
                     "protease-site flags do not measure lymphatic delivery or survival"
@@ -651,7 +655,7 @@ def compact_target_summary(construct):
                 "delivery_fraction": None,
                 "apc_arrival": "unassessed" if draining_node.relevance != "not_applicable" else "not_applicable",
                 "target_survival": None,
-                "evidence": evidence(("draining_lymph_node_extracellular",)),
+                "evidence": evidence(rows, target_bonds, ("draining_lymph_node_extracellular",)),
                 "reason": (
                     "Draining-node intact-core delivery, extracellular survival, and nodal APC uptake "
                     "are not supplied; whole-node exposure and protease-site flags do not establish APC presentation"
@@ -663,7 +667,7 @@ def compact_target_summary(construct):
                 "relevance": circulation.relevance, "exposure_reason": circulation.rationale,
                 "status": "unassessed" if circulation.relevance != "not_applicable" else "not_applicable",
                 "target_survival": None, "parent_half_life": None,
-                "evidence": evidence(("circulation",)),
+                "evidence": evidence(rows, target_bonds, ("circulation",)),
                 "reason": "Fragment-specific serum kinetics are not supplied"
                 if circulation.relevance != "not_applicable" else "No circulating free peptide is declared",
             },

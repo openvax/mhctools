@@ -22,7 +22,7 @@ pytorch-lightning).
 
 from tests.snapshot_fixtures import populate_snapshot
 import os
-from functools import lru_cache
+from functools import cache
 from tempfile import NamedTemporaryFile
 
 import pytest
@@ -52,10 +52,9 @@ _REG_OUTPUT = (
 
 
 def _write(text):
-    f = NamedTemporaryFile("w", suffix="_deeptap.csv", delete=False)
-    f.write(text)
-    f.close()
-    return f.name
+    with NamedTemporaryFile("w", suffix="_deeptap.csv", delete=False) as f:
+        f.write(text)
+        return f.name
 
 
 # --- parser (binary-free) ---------------------------------------------------
@@ -174,7 +173,7 @@ except FileNotFoundError:
 # running the tests, which need not have torch or DeepTAP's pinned
 # pytorch-lightning. Probed lazily and cached, so collecting the unit tests in
 # this module does not pay for a subprocess that imports torch.
-@lru_cache(maxsize=None)
+@cache
 def _runtime_ready():
     return bool(DEEPTAP_HOME) and deeptap_runtime_available()
 

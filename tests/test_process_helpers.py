@@ -12,6 +12,7 @@
 
 """Process lifecycle, concurrency limits and runtime probes."""
 
+from contextlib import suppress
 import errno
 import os
 from pathlib import Path
@@ -125,10 +126,8 @@ def test_timeout_stops_the_whole_process_group(
         assert not process_is_running(child_pid), "Timeout left a running child"
     finally:
         # A failing regression must not leak its own sleeping child.
-        try:
+        with suppress(ProcessLookupError):
             os.killpg(proc.process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
         proc.process.wait()
 
 

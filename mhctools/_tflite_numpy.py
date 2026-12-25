@@ -96,7 +96,7 @@ _TENSOR_TYPE_TO_DTYPE = {
 class _FlatBufferTable:
     """Bounds-checked read-only view over one FlatBuffer table."""
 
-    __slots__ = ("_buf", "_pos", "_vtable_pos", "_vtable_len", "_table_len")
+    __slots__ = ("_buf", "_pos", "_table_len", "_vtable_len", "_vtable_pos")
 
     def __init__(self, buf: memoryview, pos: int):
         buf_len = len(buf)

@@ -59,11 +59,11 @@ _OUTPUT = (
 
 
 def _write(text):
-    handle = tempfile.NamedTemporaryFile(
-        "w", suffix="_peptiverse.csv", delete=False)
-    handle.write(text)
-    handle.close()
-    return handle.name
+    with tempfile.NamedTemporaryFile(
+        "w", suffix="_peptiverse.csv", delete=False
+    ) as handle:
+        handle.write(text)
+        return handle.name
 
 
 # --- kind semantics (no model, no network) ----------------------------------

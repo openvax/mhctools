@@ -534,7 +534,7 @@ def _fetch_one_model(model, files, manifest):
     except KeyError:
         raise RuntimeError(
             "%s is in the upstream catalog but absent from Zenodo record %s"
-            % (model.name, ZENODO_RECORD))
+            % (model.name, ZENODO_RECORD)) from None
     expected_md5 = remote["checksum"].removeprefix("md5:")
     expected_size = int(remote["size"])
     destination = Path(model.path)

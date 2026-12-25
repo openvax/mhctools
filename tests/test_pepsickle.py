@@ -254,7 +254,7 @@ def test_predict_proteins(predictor):
 def test_predict_proteins_scores_vary(predictor):
     result = predictor.predict_proteins({"spike": PROTEIN})
     scores = [pp.preds[0].score for pp in result["spike"]]
-    assert len(set(round(s, 4) for s in scores)) > 1
+    assert len({round(s, 4) for s in scores}) > 1
 
 
 def test_predict_proteins_with_flank_length(predictor):
@@ -413,6 +413,6 @@ def test_scoring_methods_produce_different_scores():
         result = p.predict_proteins({"s": PROTEIN})
         scores_by_fn[fn.__name__] = [
             pp.preds[0].score for pp in result["s"]]
-    unique = set(
-        tuple(round(s, 6) for s in v) for v in scores_by_fn.values())
+    unique = {
+        tuple(round(s, 6) for s in v) for v in scores_by_fn.values()}
     assert len(unique) > 1

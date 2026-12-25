@@ -273,7 +273,7 @@ def _load_predictor(model_kind, predictor, models_path, predictor_version):
                 presentation, version, identity = _load_predictor(
                     "presentation", None, None, predictor_version)
             except RuntimeError:
-                raise missing_affinity
+                raise missing_affinity from None
             return presentation.affinity_predictor, version, identity
     path = _normalize_models_path(models_path)
     cache_key = (model_kind, path)

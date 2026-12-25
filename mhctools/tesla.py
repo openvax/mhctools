@@ -426,7 +426,7 @@ class TESLAClassifier(NewModelPredictorMixin):
             )
             ab_raw = (
                 [abundances]
-                if isinstance(abundances, Real) or isinstance(abundances, bool)
+                if isinstance(abundances, (Real, bool))
                 else list(abundances)
             )
         else:
@@ -468,7 +468,7 @@ class TESLAClassifier(NewModelPredictorMixin):
                 )
                 ab_raw = (
                     [abundances]
-                    if isinstance(abundances, Real) or isinstance(abundances, bool)
+                    if isinstance(abundances, (Real, bool))
                     else list(abundances)
                 )
 

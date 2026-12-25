@@ -230,7 +230,7 @@ def _validate_benchmark_inputs(measurements, predictions, lineages, evaluation):
         raise ValueError("Duplicate measurement/model predictions")
     if any(p.measurement_id not in by_id for p in predictions):
         raise ValueError("Prediction references an unknown measurement")
-    models = sorted(set(p.model for p in predictions) | set(lineage_map))
+    models = sorted({p.model for p in predictions} | set(lineage_map))
     if not models:
         raise ValueError("At least one prediction model or lineage is required")
     return measurements, lineages, lineage_map, prediction_map, models

@@ -190,9 +190,9 @@ class PRIME(BasePredictor):
                         timeout=self.timeout,
                         terminate_process_group=True,
                         env=environment)
-                except TimeoutExpired:
+                except TimeoutExpired as err:
                     raise RuntimeError(
-                        "PRIME timed out after %s seconds" % self.timeout)
+                        "PRIME timed out after %s seconds" % self.timeout) from err
             if exists(output_file_path):
                 preds_by_peptide = parse_prime_results(output_file_path, alleles)
             else:

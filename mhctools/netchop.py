@@ -64,8 +64,11 @@ def manual_netchop_dir(program_name="netChop", netchop_dir=None):
     """Locate a manually installed NetChop tree with an executable launcher."""
     for root in netchop_installation_candidates(program_name, netchop_dir):
         launcher = root / "bin" / "netChop"
-        if launcher.is_file() and os.access(launcher, os.X_OK):
-            return root.resolve()
+        try:
+            if launcher.is_file() and os.access(launcher, os.X_OK):
+                return root.resolve()
+        except OSError:
+            continue
     return None
 
 
@@ -241,16 +244,16 @@ class NetChop(ProteasomePredictor):
                     timeout=NETCHOP_TIMEOUT_SECONDS,
                     env=environment,
                 )
-            except subprocess.TimeoutExpired:
+            except subprocess.TimeoutExpired as err:
                 raise RuntimeError(
                     "%s timed out after %d seconds on a sequence of "
                     "collection containing %d residues"
                     % (self.execution, NETCHOP_TIMEOUT_SECONDS,
-                       sum(map(len, sequences))))
-            except FileNotFoundError:
+                       sum(map(len, sequences)))) from err
+            except FileNotFoundError as err:
                 raise FileNotFoundError(
                     "Could not execute NetChop using the %s backend"
-                    % self.execution)
+                    % self.execution) from err
         stderr_text = result.stderr.decode("utf-8", errors="replace").strip()
         if stderr_text:
             logger.warning("%s stderr:\n%s", self.program_name, stderr_text)
@@ -341,10 +344,10 @@ class NetChop(ProteasomePredictor):
                             "Unexpected netChop output line: %r" % line)
                     try:
                         score = float(parts[3])
-                    except ValueError:
+                    except ValueError as err:
                         raise ValueError(
                             "Could not parse score from netChop "
-                            "output line: %r" % line)
+                            "output line: %r" % line) from err
                     scores[-1].append(score)
                     line = next(line_iterator, "-------")
         return scores

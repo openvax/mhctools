@@ -604,16 +604,21 @@ def simulate_vaccine_trajectory(model, times_hours, cleavage_rates=None, *, max_
         previous = time
         amounts = {state: float(values[i]) for i, state in enumerate(states)}
 
-        def total(predicate):
+        def total(predicate, amounts=amounts):
             return math.fsum(v for (c, s, e), v in amounts.items() if predicate(c, s, e))
 
-        def counter(name):
+        def counter(name, amounts=amounts):
             return amounts.get((name, 0, 0), 0.0)
 
         produced = (initial_copies if model.delivery == "slp" else 0.0) + counter("translated")
         retained = total(lambda c, s, e: e > s)
         destroyed, cleared, pmhc_lost = (counter(name) for name in ("target_destroyed", "antigen_cleared", "pmhc_lost"))
-        surface = {region: total(lambda c, s, e: c == region + "_surface") for region in REGIONS}
+        surface = {
+            region: math.fsum(
+                v for (c, s, e), v in amounts.items() if c == region + "_surface"
+            )
+            for region in REGIONS
+        }
         surface_auc = {region: float(values[observer_index[region + "_surface"]]) for region in REGIONS}
         extracellular_auc = {c: float(values[observer_index[c]]) for c in EXTRACELLULAR}
         node_entry = dict(zip(NODE_ENTRY_ROUTES, map(float, entry_values[len(states):])))

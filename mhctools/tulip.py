@@ -197,9 +197,8 @@ class Tulip:
             proc = subprocess.run(
                 cmd,
                 cwd=self.tulip_home,   # aatok/, mhctok/, src/ resolve here
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                universal_newlines=True)
+                capture_output=True,
+                text=True)
             if proc.returncode != 0:
                 raise RuntimeError(
                     "TULIP predict.py failed (exit %d).\nCommand: %s\n"
@@ -281,7 +280,7 @@ class Tulip:
 
         name = self._predictor_name()
         results = []
-        for (peptide, tcr, mhc), key in zip(items, keys):
+        for (peptide, tcr, _mhc), key in zip(items, keys):
             allele = "" if key[1] == MISSING_TOKEN else key[1]
             results.append(PeptideResult(preds=(Prediction(
                 kind=Kind.pMHC_TCR_binding,

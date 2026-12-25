@@ -140,7 +140,7 @@ def main():
     # selected payload is ~9 MB, so it is held in memory rather than staged
     # through a temporary directory.
     entries = []
-    per_prefix = {prefix: 0 for prefix in INCLUDED_PREFIXES}
+    per_prefix = dict.fromkeys(INCLUDED_PREFIXES, 0)
     with tarfile.open(args.archive, "r|gz") as source:
         for member in source:
             prefix = _matched_prefix(member.name)

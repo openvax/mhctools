@@ -199,7 +199,7 @@ def mixmhcpred_version(program_name, timeout=10):
             [program, "--help"], stderr=STDOUT, text=True, timeout=timeout)
     except (CalledProcessError, OSError, TimeoutExpired) as e:
         raise RuntimeError(
-            f"Could not query MixMHCpred version from {program}: {e}")
+            f"Could not query MixMHCpred version from {program}: {e}") from e
     match = _VERSION_RE.search(output)
     return match.group(1) if match else ""
 

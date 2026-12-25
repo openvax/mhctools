@@ -68,4 +68,4 @@ class IedbSMM_PMBEC(IedbSMM):
     prediction_method = "smmpmbec"
 
 
-__all__ = ["IedbNetMHCcons", "IedbNetMHCpan", "IedbNetMHCIIpan", "IedbSMM", "IedbSMM_PMBEC"]
+__all__ = ["IedbNetMHCIIpan", "IedbNetMHCcons", "IedbNetMHCpan", "IedbSMM", "IedbSMM_PMBEC"]
