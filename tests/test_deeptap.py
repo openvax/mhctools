@@ -274,6 +274,7 @@ def test_deeptap_predict_with_flanks_aggregates_single_batch(tmp_path, monkeypat
         out_dir = args[args.index("-o") + 1]
         import pandas as pd
         peps = list(pd.read_csv(in_path)["peptide"])
+        assert len(peps) == len(set(peps))
         out_path = os.path.join(out_dir, "deeptap_input_DeepTAP_cla_predresult.csv")
         with open(out_path, "w") as handle:
             handle.write("peptide,pred_score,pred_label\n")
@@ -296,6 +297,16 @@ def test_deeptap_predict_with_flanks_aggregates_single_batch(tmp_path, monkeypat
 
     pred_mean = DeepTAP(
         deeptap_home=home, precursor_overhangs=(3, 4), aggregation="mean")
+    rows = pred_max.predict_precursors(["EVLQRGETL"] * 3, ["GGEQLK", "QLK", ""])
+    assert len(calls) == 2
+    assert [list(row) for row in rows] == [[0, 1, 2, 3, 4], [0, 1, 2, 3], [0]]
+    assert {p.peptide: p.score for p in rows[0].values()} == pytest.approx(scores)
+    assert rows[1][3] == rows[0][3]
+    assert pred_mean.predict_precursors("EVLQRGETL", "") == [{}]
+    assert pred_mean.precursor_sequences("AAAAAAAAAAAAAA", "QLKL") == ["LKLAAAAAAAAAAAAAA"]
+    assert pred_mean.predict("EVLQRGETL", c_flanks="ASDF")[0].tap_transport.score == 0.28
+    with pytest.raises(ValueError, match="explicit n_flanks"):
+        pred_max.predict_precursors("EVLQRGETL", None)
     (res_mean,) = pred_mean.predict(["EVLQRGETL"], n_flanks=["GGEQLK"])
     assert res_mean.tap_transport.score == pytest.approx((0.94 + 0.88) / 2.0)
 

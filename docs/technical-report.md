@@ -1,6 +1,25 @@
 # Technical report
 
-**MHCTools 4.41.0 · 2026-12-24**
+**MHCTools 4.42.0 · 2026-12-24**
+
+## Composition and occurrence identity
+
+[Topiary](https://github.com/openvax/topiary/blob/master/docs/class1.md) owns
+the combined class I ranking policies, including expression and calibration.
+MHCTools 4.x keeps its existing combined predictors for compatibility. Native
+MHCflurry presentation remains an individual predictor in MHCTools.
+
+Pepsickle computes cleavage profiles from the original protein for full
+and selected window scans. This preserves the C-terminal no-cut rule.
+Isolated peptides with insufficient downstream context retain missing
+cleavage measurements.
+
+For flank-aware predictors a panel keys cached inference by peptide and both
+flanks. Omitted context and an observed empty boundary are distinct inputs.
+MHCflurry processing uses the loaded model's input windows independently of
+the number of residues recorded in a protein scan. [DeepTAP and ERAMER](predictors/processing.md#individual-precursors)
+expose substrate scores before reduction. Transport can share a measurement
+by sequence, while trimming also depends on the target length.
 
 ## Class I presentation ranking
 

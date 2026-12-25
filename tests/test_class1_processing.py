@@ -306,6 +306,85 @@ def test_class1_processing_panel_reuses_cached_upstream_without_duplicates():
     assert pred_names.count("deeptap_cla") == 1
 
 
+def test_processing_panel_preserves_occurrences_in_prediction_and_annotation():
+    import pandas as pd
+
+    def model():
+        return _StubProcessing(
+            Kind.antigen_processing, "mhcflurry_processing",
+            lambda p, nf, cf: 0.2 + 0.4 * bool(nf) + 0.2 * bool(cf))
+
+    peptides = ["SLLQHLIGL"] * 4
+    n, c = ["LQCL", "", "LQCL", "LQCL"], ["L", "L", "", "L"]
+    weights = {"mhcflurry_processing": 1}
+    direct = mhctools.Class1Processing(weights=weights, mhcflurry_predictor=model())
+    expected = [r.processing.score for r in direct.predict(peptides, n, c)]
+    assert len(set(expected)) == 3
+    upstream = model()
+    panel = Panel([("mf", upstream), ("proc", mhctools.Class1Processing(weights=weights))])
+    rows = panel.predict(peptides, n_flanks=n, c_flanks=c)
+    assert [r.processing.score for r in rows] == pytest.approx(expected)
+    assert upstream.calls == 1
+    table = pd.DataFrame({"peptide": peptides, "n_flank": n, "c_flank": c})
+    annotated = panel.annotate(table)
+    assert list(annotated["proc"]) == pytest.approx(expected)
+    assert upstream.calls == 2
+
+
+def test_cached_predictor_distinguishes_unknown_and_empty_flanks():
+    from mhctools.panel import CachedPredictor
+
+    mf = _StubProcessing(Kind.antigen_processing, "mhcflurry_processing", lambda *args: 0.4)
+    cached = CachedPredictor(mf, {})
+    peptide = "SIINFEKL"
+    cached.predict(peptide)
+    rows = cached.predict([peptide] * 3, n_flanks=iter(["", "QLK", "QLK"]))
+    assert mf.last_flanks == (["", "QLK"], None)
+    assert [r.processing.n_flank for r in rows] == ["", "QLK", "QLK"]
+    cached.predict(peptide, n_flanks="")
+    cached.predict(peptide)
+    assert mf.calls == 2
+    with pytest.raises(ValueError, match="one entry per peptide"):
+        cached.predict([peptide], n_flanks=[])
+
+
+def test_processing_scan_uses_declared_windows_even_with_shorter_recorded_flanks():
+    processing = _StubFlurryProcModel()
+    processing.sequence_lengths = {"n_flank": 3, "c_flank": 2}
+    model = mhctools.MHCflurry_Processing(predictor=processing)
+    assert model.protein_input_flank_lengths() == (3, 2)
+    for record in (0, 6):
+        rows = model.predict_proteins({"ova": "SGLEQLKSIINFEKLTEWTSSN"}, [8], flank_length=record)
+        assert processing.last_kwargs["n_flanks"][7] == "QLK"
+        assert processing.last_kwargs["c_flanks"][7] == "TE"
+        assert rows["ova"][7].processing.c_flank == "TEWTSSN"[:record]
+
+
+def test_processing_uses_native_protein_cleavage_even_with_short_recorded_flanks():
+    class Cleavage(mhctools.Pepsickle):
+        def cleavage_batch(self, sequences):
+            self.sequences = list(sequences)
+            return {seq: [0.3] * (len(seq) - 1) + [0.] for seq in self.sequences}, {}
+
+    cleavage = Cleavage(scoring="cterm")
+    model = mhctools.Class1Processing(weights={"pepsickle": 1}, pepsickle_predictor=cleavage)
+    proteins = {"ova": "SGLEQLKSIINFEKL", "other": "SLLQHLIGL"}
+    selected = [("ova", 7, 8), ("ova", 5, 8), ("ova", 7, 8)]
+    rows = cleavage.predict_protein_windows(proteins, iter(selected), flank_length=2)
+    assert cleavage.sequences == [proteins["ova"]]
+    assert [r.cleavage.score for r in rows] == [1., .3, 1.]
+    assert [r.cleavage.c_flank for r in rows] == ["", "KL", ""]
+    assert cleavage.predict_protein_windows(proteins, []) == []
+    with pytest.raises(ValueError, match="Invalid protein window"):
+        cleavage.predict_protein_windows(proteins, [("ova", 8, 8)])
+    for width in (0, 5):
+        native = cleavage.predict_proteins(proteins, [8], width)["ova"]
+        combined = model.predict_proteins(proteins, [8], width)["ova"]
+        assert [r.cleavage for r in combined] == [r.cleavage for r in native]
+        assert combined[-1].processing.score is not None
+    assert cleavage.predict("SIINFEKL", n_flanks="SGLEQLK", c_flanks="")[0].cleavage is None
+
+
 def test_class1_processing_validation_rejects_bad_mode_or_weights():
     with pytest.raises(ValueError, match="mode"):
         Class1ProcessingPredictor(mode="unknown")

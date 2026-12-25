@@ -215,6 +215,9 @@ class ERAMER(AlleleFreePredictor):
         from .artifacts import fetch
         return fetch("eramer", version=version, data_dir=data_dir)
 
+    uses_flanking_sequences = True
+    default_peptide_lengths = DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+
     def __init__(
             self,
             epitope_length=8,
@@ -314,6 +317,62 @@ class ERAMER(AlleleFreePredictor):
                     predictor_name=self.__class__.__name__,
                 )
 
+    def precursor_sequences(self, peptide, n_flank):
+        """List eligible substrates in the configured overhang order.
+
+        Parameters
+        ----------
+        peptide, n_flank : str
+            Mature peptide and observed upstream sequence in N to C order.
+
+        Returns
+        -------
+        list of str
+            Substrates within the model's length limits.
+        """
+        return expand_eramer_precursors(peptide, n_flank, self.precursor_overhangs)
+
+    def predict_precursors(self, peptides, n_flanks) -> list[dict[int, Prediction]]:
+        """Score individual substrates before aggregation.
+
+        Parameters
+        ----------
+        peptides, n_flanks : str or iterable of str
+            Mature peptides and aligned upstream sequences. Use an empty
+            string for a known protein N terminus.
+
+        Returns
+        -------
+        list of dict of int to Prediction
+            One mapping per occurrence, keyed by extension length. Each
+            prediction names the actual substrate. An empty mapping means
+            that no configured extension fits.
+        """
+        raw, upstream, _ = _check_flank_inputs(peptides, n_flanks)
+        if upstream is None:
+            raise ValueError("predict_precursors requires explicit n_flanks")
+        peptide_list = [p.strip().upper() for p in raw]
+        n_flank_list = [n.strip().upper() for n in upstream]
+        self._check_flanked_inputs(peptide_list, n_flank_list)
+        # A substrate can lead to different targets. The target length is
+        # part of the scoring input even when the substrate is identical.
+        predictions = {}
+        rows = []
+        for peptide, flank in zip(peptide_list, n_flank_list, strict=True):
+            row = {}
+            for seq in self.precursor_sequences(peptide, flank):
+                key = (seq, len(peptide))
+                if key not in predictions:
+                    predictions[key] = Prediction(
+                        kind=Kind.erap_trimming,
+                        score=float(eramer_score(seq, len(peptide), self._ensure_loaded())),
+                        peptide=seq,
+                        predictor_name="eramer",
+                    )
+                row[len(seq) - len(peptide)] = predictions[key]
+            rows.append(row)
+        return rows
+
     def predict(self, peptides, n_flanks=None, c_flanks=None):
         """Predict ERAP1 trimming for precursor peptides or flanked mature epitopes.
 
@@ -365,21 +424,14 @@ class ERAMER(AlleleFreePredictor):
             [f.strip().upper() for f in raw_c_flanks]
             if raw_c_flanks is not None else [""] * len(peptide_list)
         )
-        self._check_flanked_inputs(peptide_list, n_flank_list)
-        weights_by_length = self._ensure_loaded()
-
+        rows = self.predict_precursors(peptide_list, n_flank_list)
         results = []
-        for peptide, n_flank, c_flank in zip(
-                peptide_list, n_flank_list, c_flank_list):
-            precs = expand_eramer_precursors(
-                peptide, n_flank, self.precursor_overhangs)
-            if not precs:
+        for peptide, n_flank, c_flank, row in zip(
+                peptide_list, n_flank_list, c_flank_list, rows, strict=True):
+            if not row:
                 results.append(PeptideResult(preds=()))
                 continue
-            scores = [
-                float(eramer_score(prec, len(peptide), weights_by_length))
-                for prec in precs
-            ]
+            scores = [float(pred.score) for pred in row.values() if pred.score is not None]
             agg = (
                 max(scores) if self.aggregation == "max"
                 else sum(scores) / len(scores)

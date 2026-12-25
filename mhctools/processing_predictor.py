@@ -33,12 +33,13 @@ cleavage profile into a single peptide-level score::
 """
 
 from collections import defaultdict
+from numbers import Integral
 
+from ._validation import scan_lengths
 from .base_predictor import (
     DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
     _check_flank_inputs,
     _normalize_sequence_dict,
-    _peptide_contexts,
 )
 from .pred import (
     Kind,
@@ -398,30 +399,71 @@ class ProcessingPredictor:
         """
         sequence_dict = _normalize_sequence_dict(sequence_dict)
 
-        peptide_lengths = self._resolve_peptide_lengths(peptide_lengths)
-        probs_by_sequence, metadata = self.cleavage_batch(sequence_dict.values())
-
+        lengths = scan_lengths(self._resolve_peptide_lengths(peptide_lengths))
+        windows = (
+            (name, offset, length)
+            for name, sequence in sequence_dict.items()
+            for length in lengths
+            for offset in range(len(sequence) - length + 1)
+        )
         results = defaultdict(list)
-        for context in _peptide_contexts(
-                sequence_dict, peptide_lengths, flank_length):
-            sequence = sequence_dict[context.source_sequence_name]
-            probs = probs_by_sequence[sequence]
+        for row in self.predict_protein_windows(sequence_dict, windows, flank_length):
+            results[row.preds[0].source_sequence_name].append(row)
+        return dict(results)
+
+    def predict_protein_windows(self, sequence_dict, windows, flank_length=0):
+        """Score selected windows using their original protein cleavage profiles.
+
+        Parameters
+        ----------
+        sequence_dict : mapping of str to str
+            Complete proteins keyed by source name.
+        windows : iterable of (str, int, int)
+            Source, zero-based offset and peptide length in request order.
+        flank_length : int, optional
+            Number of residues to record on either side. This does not
+            truncate the sequence used for inference.
+
+        Returns
+        -------
+        list of PeptideResult
+            One result per requested window, including repeated occurrences.
+        """
+        sequence_dict = _normalize_sequence_dict(sequence_dict)
+        if (isinstance(flank_length, bool) or not isinstance(flank_length, Integral)
+                or flank_length < 0):
+            raise ValueError("flank_length must be a non-negative integer")
+        windows = list(windows)
+        if not windows:
+            return []
+        sources = {}
+        for name, offset, length in windows:
+            if (name not in sequence_dict
+                    or isinstance(offset, bool) or not isinstance(offset, Integral) or offset < 0
+                    or isinstance(length, bool) or not isinstance(length, Integral) or length < 1
+                    or offset + length > len(sequence_dict[name])):
+                raise ValueError(f"Invalid protein window {(name, offset, length)!r}")
+            sources[name] = sequence_dict[name]
+        probs_by_sequence, metadata = self.cleavage_batch(sources.values())
+        results = []
+        for name, offset, length in windows:
+            sequence = sources[name]
+            end = offset + length
             score = self._peptide_score(
-                probs, offset=context.offset, length=len(context.peptide), full_protein=True)
+                probs_by_sequence[sequence], offset=offset, length=length, full_protein=True)
             pred = Prediction(
                 kind=self._pred_kind(),
                 score=score,
-                peptide=context.peptide,
-                n_flank=context.n_flank,
-                c_flank=context.c_flank,
-                source_sequence_name=context.source_sequence_name,
-                offset=context.offset,
+                peptide=sequence[offset:end],
+                n_flank=sequence[max(0, offset - flank_length):offset],
+                c_flank=sequence[end:end + flank_length],
+                source_sequence_name=name,
+                offset=offset,
                 predictor_name=self._predictor_name(),
                 **metadata,
             )
-            results[context.source_sequence_name].append(
-                PeptideResult(preds=(pred,)))
-        return dict(results)
+            results.append(PeptideResult(preds=(pred,)))
+        return results
 
     def predict_proteins_dataframe(
             self, sequence_dict, peptide_lengths=None,

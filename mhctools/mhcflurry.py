@@ -611,6 +611,10 @@ class MHCflurry(BasePredictor):
                     len(self.alleles)))
         return presentation_allele_mode
 
+    def protein_input_flank_lengths(self):
+        """Return the processing model's input limits for protein scans."""
+        return self.protein_flank_lengths()
+
     def protein_flank_lengths(self):
         """Return the loaded processing model's protein-scan window limits.
 
@@ -1007,6 +1011,7 @@ class MHCflurry_Processing(AlleleFreePredictor):
     """
 
     mhc_class = "I"
+    default_peptide_lengths = DEFAULT_CLASS_I_PEPTIDE_LENGTHS
     flank_length = 15
 
     @classmethod
@@ -1022,6 +1027,7 @@ class MHCflurry_Processing(AlleleFreePredictor):
             use_flanks=True,
             predictor_version=None):
         self.use_flanks = bool(use_flanks)
+        self.uses_flanking_sequences = self.use_flanks
         if predictor is not None and not hasattr(predictor, "processing_predictor_with_flanks"):
             self._proc_with_flanks = predictor if self.use_flanks else None
             self._proc_without_flanks = predictor
@@ -1047,7 +1053,11 @@ class MHCflurry_Processing(AlleleFreePredictor):
 
     def protein_input_flank_lengths(self):
         """Return upstream/downstream flank residues needed for protein scanning."""
-        return (self.flank_length, self.flank_length) if self.use_flanks else (0, 0)
+        if not self.use_flanks:
+            return (0, 0)
+        lengths = getattr(self._proc_with_flanks, "sequence_lengths", None) or {}
+        return (int(lengths.get("n_flank", self.flank_length)),
+                int(lengths.get("c_flank", self.flank_length)))
 
     def predict(self, peptides, n_flanks=None, c_flanks=None):
         """Predict MHCflurry class I antigen-processing scores for peptides.
@@ -1151,20 +1161,20 @@ class MHCflurry_Processing(AlleleFreePredictor):
             if peptide_lengths is None else peptide_lengths
         )
         record_flank = int(flank_length)
-        model_flank = max(record_flank, self.flank_length) if self.use_flanks else record_flank
+        model_n, model_c = self.protein_input_flank_lengths()
         contexts = _peptide_contexts(
             sequence_dict,
             lengths,
-            n_flank_length=model_flank,
-            c_flank_length=model_flank,
+            n_flank_length=max(record_flank, model_n),
+            c_flank_length=max(record_flank, model_c),
         )
         if not contexts:
             return {name: [] for name in sequence_dict}
 
         batch_results = self.predict(
             [ctx.peptide for ctx in contexts],
-            n_flanks=[ctx.n_flank for ctx in contexts] if self.use_flanks else None,
-            c_flanks=[ctx.c_flank for ctx in contexts] if self.use_flanks else None,
+            n_flanks=[ctx.n_flank[-model_n:] if model_n else "" for ctx in contexts] if self.use_flanks else None,
+            c_flanks=[ctx.c_flank[:model_c] for ctx in contexts] if self.use_flanks else None,
         )
         by_source = defaultdict(list)
         for name in sequence_dict:

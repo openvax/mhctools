@@ -312,7 +312,55 @@ results = proc.predict(["SIINFEKL"], n_flanks=["SGLEQLK"], c_flanks=["TEWTSSN"])
 results[0].processing.score
 ```
 
+## Selected protein cleavage windows
+
+For complete proteins, use `Pepsickle.predict_proteins` or request individual
+coordinates with `predict_protein_windows`. Each triple gives a source name,
+zero-based offset and length. The model scores the original protein once
+and preserves request order. A peptide at the protein C terminus requires
+no cut. The peptide-only API keeps a missing score for insufficient
+downstream context because a fragment alone cannot establish that boundary.
+
+```python
+from mhctools import Pepsickle
+
+model = Pepsickle(scoring="cterm")
+rows = model.predict_protein_windows({"ova": "SGLEQLKSIINFEKL"}, [("ova", 7, 8)])
+assert rows[0].cleavage.score == 1.0
+```
+
+## Individual precursors
+
+Both adapters expose `precursor_sequences(peptide, n_flank)` for inspecting
+eligible substrates and `predict_precursors(peptides, n_flanks)` for scoring
+them. Each output mapping belongs to one input occurrence. Its keys count
+the upstream residues added to the mature peptide. The prediction names
+the actual substrate.
+
+```python
+from mhctools import DeepTAP, ERAMER
+
+peptides = ["SLLQHLIGL", "SLLQHLIGL"]
+upstream = ["LQCL", ""]
+tap = DeepTAP().predict_precursors(peptides, upstream)
+trim = ERAMER().predict_precursors(peptides, upstream)
+for k in sorted(tap[0].keys() & trim[0].keys()):
+    assert tap[0][k].peptide == trim[0][k].peptide
+    print(k, tap[0][k].peptide, tap[0][k].score, trim[0][k].score)
+```
+
+At the second occurrence the protein starts with the peptide. Only the
+mature substrate (`k=0`) exists for DeepTAP and ERAMER returns an empty
+mapping. Omitted upstream context is ambiguous for this operation, so
+`predict_precursors` requires explicit N flanks. Use `predict` for each
+model's unflanked mode. Matching substrates lets you compare the scores
+without interpreting their product as a probability of presentation.
+
 ## Class1ProcessingPredictor
+
+For new workflows use `topiary.Class1Processing` from
+[Topiary 6.32 or later](https://github.com/openvax/topiary/blob/master/docs/class1.md).
+The MHCTools 4.x API below remains available for existing callers.
 
 `Class1Processing` (also exported as `Class1ProcessingPredictor`) combines flank-aware MHC-I processing models into a
 calibrated, batch-invariant composite score on trimmed mature epitopes.

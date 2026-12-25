@@ -170,6 +170,15 @@ def test_eramer_flanked_predict_and_proteins(tmp_path):
         }
     pred._weights_by_length = synth_weights
 
+    rows = pred.predict_precursors(["SIINFEKL", "KSIINFEKL", "SIINFEKL"], ["EQLK", "EQL", ""])
+    assert rows[0][4].peptide == rows[1][3].peptide == "EQLKSIINFEKL"
+    assert rows[0][4].score == pytest.approx(0.25)
+    assert rows[1][3].score == pytest.approx(0.30)
+    assert rows[2] == {}
+    assert pred.precursor_sequences("A" * 13, "EQLK") == ["QLK" + "A" * 13]
+    with pytest.raises(ValueError, match="explicit n_flanks"):
+        pred.predict_precursors("SIINFEKL", None)
+
     # 8mer SIINFEKL with k=3 (11mer) and k=4 (12mer):
     # k=3 intermediates: len 11 (0.3), 10 (0.2), 9 (0.1) -> mean 0.2
     # k=4 intermediates: len 12 (0.4), 11 (0.3), 10 (0.2), 9 (0.1) -> mean 0.25
