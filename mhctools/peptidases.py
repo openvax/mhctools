@@ -702,6 +702,11 @@ def _cleavage_catalog():
     from .merops_cleavage import MEROPS_MODELS, MEROPSCleavage, load_merops_profiles
     from .pepsickle import PEPSICKLE_MODELS, Pepsickle, PepsickleCleavage
     from .phagescout import PHAGESCOUT_MODELS, PHAGESCOUT_OPTIONAL_MODELS, PhageScout
+    from .protease_pwms import (
+        PROTEASE_ASSAY_PWM_MODELS,
+        ProteaseAssayPWM,
+        load_protease_assay_pwms,
+    )
 
     default_models = (
         (DPP4qPISA.model,)
@@ -709,6 +714,10 @@ def _cleavage_catalog():
         + tuple(reference.model for reference in references)
         + tuple(ITCellCleavage.catalog_model(**settings) for settings in ITCELL_MODELS.values())
         + tuple(MEROPSCleavage.catalog_model(**settings) for settings in MEROPS_MODELS.values())
+        + tuple(
+            ProteaseAssayPWM.catalog_model(**settings)
+            for settings in PROTEASE_ASSAY_PWM_MODELS.values()
+        )
         + tuple(PhageScout.catalog_model(**settings) for settings in PHAGESCOUT_MODELS.values())
     )
     optional_models = (
@@ -753,6 +762,20 @@ def _cleavage_catalog():
             )
         else:
             register(name, ("factory", lambda s=settings: MEROPSCleavage(**s)))
+    assay_pwm_profiles = load_protease_assay_pwms()["profiles"]
+    for name, settings in PROTEASE_ASSAY_PWM_MODELS.items():
+        if assay_pwm_profiles[settings["model_name"]]["requires_activation"]:
+            register(
+                name,
+                (
+                    "activatable_factory",
+                    lambda enzyme_state=None, s=settings: ProteaseAssayPWM(
+                        **s, enzyme_state=enzyme_state
+                    ),
+                ),
+            )
+        else:
+            register(name, ("factory", lambda s=settings: ProteaseAssayPWM(**s)))
     for name, settings in {**PHAGESCOUT_MODELS, **PHAGESCOUT_OPTIONAL_MODELS}.items():
         register(name, ("factory", lambda s=settings: PhageScout(**s)))
     register("eramer-step", ("factory", ERAMERCleavage))

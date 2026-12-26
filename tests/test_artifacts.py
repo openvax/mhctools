@@ -80,6 +80,7 @@ def test_curated_json_files_are_explicit_package_resources():
         "model_lineage.json",
         "neoag_gbm_model.json",
         "phagescout_profiles.json",
+        "protease_assay_pwms.json",
         "serum_cleavage_reference.json",
         "serum_contributions.json",
         "serum_calibration.json",

@@ -21,16 +21,19 @@ for the evidence available for each comparison.
   [#470](https://github.com/openvax/mhctools/issues/470)
 - **ProsperousPlus adapter**, blocked on the open-license requirement.
   [#281](https://github.com/openvax/mhctools/issues/281)
-- **Serum and extracellular peptidases.** Bundled LGPL-2.1
-  [MEROPS P4–P4′ PWMs](cleavage/merops.md) now add activation-gated continuous
-  sequence-specificity scoring for human alpha-thrombin (`merops-f2-pwm`,
-  `S01.217`, n=140) and plasmin (`merops-plg-pwm`, `S01.233`, n=120) alongside
-  their motif rules (`thrombin-p2-pro`, `thrombin-p3prime-arg`,
-  `plasmin-p1-lys-extended`, `plasmin-p1-arg-extended`) and exact-source
-  catalogs (`thrombin-observed`, `plasmin-observed`). Human plasma kallikrein
-  (`KLKB1`, n=32 experimental MEROPS sites) and neutrophil proteinase 3
-  (`PRTN3`, n=38) remain below the sample-size floor for an 8-position PWM and
-  stay motif-rule/reference only pending larger open profiling datasets.
+- **Serum and extracellular peptidases.** Bundled
+  [primary-assay protease PWMs](cleavage/protease-pwms.md) (`kretz-f2-pwm`,
+  n=9,043 enriched NNK 6-mers; `mspms-klkb1-pwm`, n=99 MSP-MS cleavage sites
+  across 2,847 bonds) and LGPL-2.1 [MEROPS P4–P4′ PWMs](cleavage/merops.md)
+  (`merops-f2-pwm`, `S01.217`, n=140; `merops-plg-pwm`, `S01.233`, n=120) now
+  provide activation-gated continuous sequence-specificity scoring for human
+  alpha-thrombin (`F2`), plasma kallikrein (`KLKB1`), and plasmin (`PLG`)
+  alongside their motif rules (`thrombin-p2-pro`, `thrombin-p3prime-arg`,
+  `klkb1-extended`, `plasmin-p1-lys-extended`, `plasmin-p1-arg-extended`) and
+  exact-source catalogs (`thrombin-observed`, `klkb1-observed`,
+  `plasmin-observed`). Human neutrophil proteinase 3 (`PRTN3`, n=38 MEROPS
+  sites; Yu 2026 phage `hPR3` clustered with the negative control) remains
+  motif-rule/reference only pending a well-powered open profiling dataset.
   Activation-gated recognition rules and exact-source catalogs also cover
   `ELANE` and `CTSG`. Interpreting sequence preferences still requires evidence
   about activation, inhibitors, exosite and cofactor recruitment, tissue
@@ -44,15 +47,18 @@ for the evidence available for each comparison.
   |---|---|---|
   | [PhageScout ELANE/CTSG classifiers](cleavage/phagescout.md#missing-training-medians-and-reference-predictions) | Obtain the four training-median vectors and verify predictions for sites with missing features. | [#521](https://github.com/openvax/mhctools/issues/521), [upstream #1](https://github.com/YuEnoch/PhageScout/issues/1) |
 
-  Assay-scoped recognition rules, exact-source catalogs, and bundled
-  [MEROPS P4–P4′ PWMs](cleavage/merops.md) are now shipped for human CTSL
-  (`merops-ctsl-pwm`, `ctsl-p2-aromatic`, `ctsl-observed`), LGMN/AEP
-  (`merops-lgmn-pwm`, `lgmn-ph6-asn`, `lgmn-ph4-asn-asp`, `lgmn-observed`),
-  thrombin (`merops-f2-pwm`, `thrombin-p2-pro`, `thrombin-p3prime-arg`,
-  `thrombin-observed`), and plasmin (`merops-plg-pwm`,
-  `plasmin-p1-lys-extended`, `plasmin-p1-arg-extended`, `plasmin-observed`).
-  `KLKB1` (n=32) and `PRTN3` (n=38) remain below the sample-size floor for an
-  8-position PWM and stay motif-only. Cellular/pH calibration for CatL/AEP
+  Assay-scoped recognition rules, exact-source catalogs, bundled
+  [MEROPS P4–P4′ PWMs](cleavage/merops.md), and bundled
+  [primary-assay protease PWMs](cleavage/protease-pwms.md) are now shipped for
+  human CTSL (`merops-ctsl-pwm`, `ctsl-p2-aromatic`, `ctsl-observed`),
+  LGMN/AEP (`merops-lgmn-pwm`, `lgmn-ph6-asn`, `lgmn-ph4-asn-asp`,
+  `lgmn-observed`), thrombin (`kretz-f2-pwm`, `merops-f2-pwm`,
+  `thrombin-p2-pro`, `thrombin-p3prime-arg`, `thrombin-observed`), plasmin
+  (`merops-plg-pwm`, `plasmin-p1-lys-extended`, `plasmin-p1-arg-extended`,
+  `plasmin-observed`), and plasma kallikrein (`mspms-klkb1-pwm`,
+  `klkb1-extended`, `klkb1-observed`). `PRTN3` (n=38 MEROPS sites; Yu 2026
+  `hPR3` clustered with the negative control) remains motif-only pending a
+  well-powered open profiling dataset. Cellular/pH calibration for CatL/AEP
   remains tracked under [#470](https://github.com/openvax/mhctools/issues/470),
   and whole-plasma/whole-serum validation remains tracked under
   [#278](https://github.com/openvax/mhctools/issues/278) and

@@ -262,6 +262,9 @@ chemistry and conditional fragments. [`motif_rule()`][mhctools.motif_rule]
 constructs a sourced custom motif predictor; see the [example](cleavage/models.md#define-a-sourced-motif-rule).
 [`MEROPSCleavage`][mhctools.MEROPSCleavage] scores bundled EMBL-EBI MEROPS
 P4–P4′ PWMs for human CTSL, LGMN, F2, and PLG; see [MEROPS protease PWMs](cleavage/merops.md).
+[`ProteaseAssayPWM`][mhctools.ProteaseAssayPWM] scores bundled primary-assay
+P4–P4′ PWMs for human F2 (`kretz-f2-pwm`) and KLKB1 (`mspms-klkb1-pwm`); see
+[primary-assay protease PWMs](cleavage/protease-pwms.md).
 The biological workflow is explained in the [peptidase activity guide](cleavage/index.md).
 
 See [choosing processing models](cleavage/choosing.md),
@@ -285,6 +288,8 @@ and [batch assessment](https://github.com/openvax/mhctools/blob/master/mhctools/
 ::: mhctools.motif_rule
 
 ::: mhctools.MEROPSCleavage
+
+::: mhctools.ProteaseAssayPWM
 
 ## Whole-substrate MMP evidence
 

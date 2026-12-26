@@ -89,6 +89,7 @@ nav:
               - CleaveNet MMP substrates: cleavage/cleavenet.md
               - ITCell cathepsin profiles: cleavage/itcell.md
               - MEROPS protease PWMs: cleavage/merops.md
+              - Primary-assay protease PWMs: cleavage/protease-pwms.md
               - PhageScout sequence profiles: cleavage/phagescout.md
       - Working with predictions:
           - Results and DataFrames: results.md

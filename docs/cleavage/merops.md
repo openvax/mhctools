@@ -94,10 +94,13 @@ proteins and **0.890** on six monoclonal antibodies at pH 6, compared with
   and ~30% P1-Asp). Use `lgmn-ph6-asn` (endosomal pH ~5.8–6.0) or
   `lgmn-ph4-asn-asp` (lysosomal pH ~4.0–4.5) when pH-specific Asn-only versus
   acidic Asp gating is needed.
-- **Sample-size floor.** Human plasma kallikrein (`KLKB1`, n=32 experimental
-  MEROPS sites) and neutrophil proteinase 3 (`PRTN3`, n=38) fall below the
-  sample-size floor for an 8-position PWM and remain motif-rule/reference only
-  pending larger open profiling datasets.
+- **Sample-size floor and primary-assay complements.** Human plasma kallikrein
+  (`KLKB1`, n=32 experimental MEROPS sites) and neutrophil proteinase 3
+  (`PRTN3`, n=38) fall below the sample-size floor for an 8-position MEROPS
+  PWM. For `KLKB1` and higher-depth alpha-thrombin (`F2`, 9,043 enriched NNK
+  6-mers), see the bundled [primary-assay protease PWMs](protease-pwms.md)
+  (`mspms-klkb1-pwm` and `kretz-f2-pwm`). `PRTN3` remains motif-rule/reference
+  only pending a well-powered open profiling dataset.
 
 ## Provenance and licensing
 
