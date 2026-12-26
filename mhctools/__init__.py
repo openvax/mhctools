@@ -276,6 +276,7 @@ if TYPE_CHECKING:
         load_cleavage_batch as load_cleavage_batch,
         normalize_cleavage_input as normalize_cleavage_input,
         predict_cleavage_batch as predict_cleavage_batch,
+        substrate_cleavage_overlays as substrate_cleavage_overlays,
         write_cleavage_batch as write_cleavage_batch,
     )
     from .dpp4 import (
@@ -431,6 +432,12 @@ if TYPE_CHECKING:
         CleaveNet as CleaveNet,
         CleaveNetResult as CleaveNetResult,
         CleaveNetScore as CleaveNetScore,
+    )
+    from .cleavenet_validation import (
+        audit_cleavenet_overlap as audit_cleavenet_overlap,
+        cleavenet_validation_sequences as cleavenet_validation_sequences,
+        evaluate_cleavenet_validation as evaluate_cleavenet_validation,
+        load_cleavenet_validation_reference as load_cleavenet_validation_reference,
     )
     from .bigmhc import (
         BigMHC as BigMHC,
@@ -665,6 +672,7 @@ _LAZY_IMPORTS = {
     "load_cleavage_batch": (".cleavage_batch", "load_cleavage_batch"),
     "normalize_cleavage_input": (".cleavage_batch", "normalize_cleavage_input"),
     "predict_cleavage_batch": (".cleavage_batch", "predict_cleavage_batch"),
+    "substrate_cleavage_overlays": (".cleavage_batch", "substrate_cleavage_overlays"),
     "write_cleavage_batch": (".cleavage_batch", "write_cleavage_batch"),
     "DPP4qPISA": (".dpp4", "DPP4qPISA"),
     "AssayConditions": (".enzyme_assay", "AssayConditions"),
@@ -754,6 +762,10 @@ _LAZY_IMPORTS = {
     "CleaveNet": (".cleavenet", "CleaveNet"),
     "CleaveNetResult": (".cleavenet", "CleaveNetResult"),
     "CleaveNetScore": (".cleavenet", "CleaveNetScore"),
+    "audit_cleavenet_overlap": (".cleavenet_validation", "audit_cleavenet_overlap"),
+    "cleavenet_validation_sequences": (".cleavenet_validation", "cleavenet_validation_sequences"),
+    "evaluate_cleavenet_validation": (".cleavenet_validation", "evaluate_cleavenet_validation"),
+    "load_cleavenet_validation_reference": (".cleavenet_validation", "load_cleavenet_validation_reference"),
     "BigMHC": (".bigmhc", "BigMHC"),
     "BigMHC_EL": (".bigmhc", "BigMHC_EL"),
     "BigMHC_IM": (".bigmhc", "BigMHC_IM"),
@@ -811,7 +823,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.49.0"
+__version__ = "4.50.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

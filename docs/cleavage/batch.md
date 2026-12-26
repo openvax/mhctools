@@ -13,10 +13,11 @@ The example uses only built-in models. Add exact optional model names from
 `mhctools cleavage --list-models` to a scenario to run proteasome or ERAP1
 models. Missing assets and failed runtimes produce visible failed records.
 Python callers can set `raise_on_error=True` to fail immediately.
-The request file uses schema version 1; saved batch assessments use version 4.
-The saved file stores each model's provenance once in `models`; assessment
-rows reference a model by name and retain their own sites, status and overlays.
-Older saved batch versions remain readable.
+The request file uses schema version 1; saved per-bond batch assessments use
+version 4, and batch assessments that also request whole-substrate models
+(`"substrate_models": ["cleavenet"]`) use schema version 5 with a separate
+`substrate_assessments` track and `substrate_models` provenance catalog.
+Older saved batch versions (1–4) remain readable.
 Motif sites and epitope overlays contain `match: 0|1` with the rule in model
 metadata. Version-1 assessment files remain readable.
 
@@ -96,6 +97,15 @@ native scores/statuses and whole-substrate observations. Sequence endpoints
 are `sequence_endpoint`; unreturned bonds are `unassessed`. A motif non-match
 does not become a zero probability or proof of resistance. Failed models
 have explicit error records rather than empty successful tracks.
+
+When a scenario includes `"substrate_models": ["cleavenet"]` (in a scenario
+with an `"extracellular"` compartment), `predict_cleavage_batch()` records
+whole-substrate or sliding 10-mer window MMP evidence in a dedicated
+`substrate_assessments` list rather than mixing it into per-bond `assessments`.
+Each epitope overlay preserves overlapping window coordinates, centered-padding
+applicability, and per-enzyme peak windows (with exact ties retained), without
+inventing a scissile bond or combined survival probability. See
+[CleaveNet MMP substrate scores](cleavenet.md#canonical-batch-integration).
 
 ## Existing vaccine reports
 

@@ -70,9 +70,19 @@ for the evidence available for each comparison.
   and exact source lookups. [PhageScout sequence profiles](cleavage/phagescout.md) also
   reproduce the deposited scores, including the optional full DESeq2 tables.
 
-- **MMP substrate predictions** (CleaveNet), which need their own native endpoint
-  and assay validation rather than conversion to per-bond probabilities.
-  [#476](https://github.com/openvax/mhctools/issues/476)
+- **MMP substrate predictions (CleaveNet) on free unmodified peptides and physiological matrices.**
+  [CleaveNet](cleavage/cleavenet.md) now integrates cleanly into canonical
+  batch reports (`substrate_models: ["cleavenet"]` -> schema v5
+  `substrate_assessments`, strictly separate from per-bond tracks) and ships
+  leakage-audited CDLA-Permissive-2.0 validation on Bhatia FRET Z-scores
+  (`bhatia_fret_zscore`, n=70 zero-overlap + 1 substring overlap) and
+  CleaveNet in vitro FRET fold changes (`cleavenet_in_vitro_fret_fold_change`,
+  n=80 zero-overlap + 15 Kukreja overlaps). Validation on unmodified linear
+  free-terminal peptides (without 5-FAM/CPQ2 FRET handles), endogenous
+  pro-MMP activation / TIMP inhibition in physiological fluids, and long
+  (20–35 aa) vaccine constructs remains open.
+  [#476](https://github.com/openvax/mhctools/issues/476),
+  [#291](https://github.com/openvax/mhctools/issues/291)
 - **Paywalled intracellular peptidase tables and BLMH substrate catalog.**
   Cytosolic models and source-observation catalogs now cover NRDC
   (`nrdc-dibasic`, `nrdc-observed`), IDE (`ide-observed` v2, deliberately

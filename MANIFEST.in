@@ -1,6 +1,6 @@
 include LICENSE README.md
 include mhctools/data/ITCELL_LICENSE.txt tests/data/itcell_source_reference.json
-include mhctools/data/MEROPS_LICENSE.txt mhctools/data/PROTEASE_ASSAY_PWMS_LICENSE.txt
+include mhctools/data/MEROPS_LICENSE.txt mhctools/data/PROTEASE_ASSAY_PWMS_LICENSE.txt mhctools/data/CLEAVENET_DATA_LICENSE.txt
 include mhctools/data/CAVACO_LICENSE.txt tests/data/cavaco_source_reference.json
 include mhctools/data/NEOAG_LICENSE.txt mhctools/data/PHAGESCOUT_LICENSE.txt mhctools/data/SERUM_CALIBRATION_LICENSE.txt
 include tests/data/peptiverse_cpp_source_reference.json

@@ -3,21 +3,33 @@
 Input records and output manifests are JSON-compatible mappings. All intervals
 are zero-based and half-open; bond b divides sequence[:b] and sequence[b:].
 Scenario labels describe the user's question, not a learned cell-type model.
+Whole-substrate MMP evidence (CleaveNet) is kept in its own separate
+``substrate_assessments`` track and never collapsed into per-bond cleavage
+tracks or combined survival probabilities.
 """
 
 from copy import deepcopy
 from dataclasses import asdict, replace
 import html
 import json
+import math
 from pathlib import Path
 
 from .cleavage import CleavageModel, CleavageResult
-from .peptide_input import PeptideInput
+from .cleavenet import (
+    ASSAY as CLEAVENET_ASSAY,
+    ENDPOINT as CLEAVENET_ENDPOINT,
+    ENZYMES as CLEAVENET_ENZYMES,
+    PAPER as CLEAVENET_PAPER,
+    CleaveNetResult,
+)
+from .peptide_input import PeptideInput, sequence_only_chemistry_error
 from .peptidases import (
     cleavage_model_requires_activation,
     cleavage_models,
     get_cleavage_model,
 )
+from .pred import Kind
 from .substrate_reference import PeptidaseSubstrateReference
 
 
@@ -25,6 +37,17 @@ SCENARIO_COMPARTMENTS = {
     "tumor": ("cytosol", "er"),
     "apc": ("cytosol", "er", "endosome"),
     "extracellular": ("extracellular", "serum", "plasma"),
+}
+
+SUBSTRATE_CLEAVAGE_MODELS = ("cleavenet",)
+SUBSTRATE_MODEL_COMPARTMENTS = {
+    "cleavenet": ("extracellular",),
+}
+SUBSTRATE_COVERAGE_GAPS = {
+    "cleavenet": [
+        "CleaveNet scores whole 1-10-residue substrates (or overlapping 10-mer windows) as relative cleavage Z-scores across 18 isolated MMPs; it does not locate a scissile bond or estimate intact-peptide survival probability.",
+        "Endogenous pro-MMP zymogen activation, TIMP inhibition, extracellular-matrix localization, and unmodified free-peptide (non-FRET) validation remain unmodeled (#476).",
+    ],
 }
 
 _COVERAGE_GAPS = {
@@ -158,8 +181,32 @@ def _normalize_scenarios(scenarios):
         selected = scenario.setdefault("compartments", list(SCENARIO_COMPARTMENTS[context]))
         if not isinstance(selected, list) or not selected or set(selected) - compartments:
             raise ValueError("Scenario requires known compartments")
+        has_substrate = "substrate_models" in scenario
+        substrate_models = scenario.get("substrate_models", [])
+        if has_substrate:
+            if (
+                not isinstance(substrate_models, list)
+                or any(not isinstance(m, str) for m in substrate_models)
+            ):
+                raise ValueError("substrate_models must be a list of model names")
+            if len(set(substrate_models)) != len(substrate_models):
+                raise ValueError("Duplicate substrate model in scenario")
+            unknown_sub = set(substrate_models) - set(SUBSTRATE_CLEAVAGE_MODELS)
+            if unknown_sub:
+                raise ValueError(
+                    "Unknown substrate cleavage model(s): %s"
+                    % ", ".join(sorted(unknown_sub))
+                )
         models = scenario.get("models")
-        if not isinstance(models, list) or not models or any(not isinstance(m, str) for m in models):
+        if models is None:
+            if substrate_models:
+                models = []
+                scenario["models"] = models
+            else:
+                raise ValueError("Each scenario requires an explicit nonempty model list")
+        if not isinstance(models, list) or any(not isinstance(m, str) for m in models):
+            raise ValueError("Each scenario requires a list of model names")
+        if not models and not substrate_models:
             raise ValueError("Each scenario requires an explicit nonempty model list")
         if len(set(models)) != len(models):
             raise ValueError("Duplicate model in scenario")
@@ -205,8 +252,285 @@ def cleavage_overlays(value, result, *, fragment=None, legacy=False):
     } for epitope in value["epitopes"]]
 
 
-def predict_cleavage_batch(inputs, scenarios, *, predictors=None, reference_panels=(),
-                           raise_on_error=False):
+def serialize_substrate_window(value, result):
+    """Convert one ``CleaveNetResult`` into a coordinate-preserving batch window record."""
+    peptide = result.peptide_input
+    window_start = peptide.source_start - value["source_start"]
+    window_end = window_start + len(peptide.sequence)
+    if window_start < 0 or window_end > len(value["sequence"]):
+        raise ValueError("Substrate window coordinates fall outside the parent input sequence")
+    if value["sequence"][window_start:window_end] != peptide.sequence:
+        raise ValueError("Substrate window sequence contradicts parent sequence at its coordinates")
+    return {
+        "window_start": window_start,
+        "window_end": window_end,
+        "source_start": peptide.source_start,
+        "source_end": peptide.source_start + len(peptide.sequence),
+        "sequence": peptide.sequence,
+        "padded_sequence": result.padded_sequence,
+        "applicability": result.applicability,
+        "cache_key": result.cache_key,
+        "scores": [asdict(score) for score in result.scores],
+    }
+
+
+def substrate_cleavage_overlays(value, windows, *, fragment=None, unsupported_reason=None):
+    """Map whole-substrate or 10-mer window MMP scores onto epitope intervals.
+
+    Preserves exact zero-based half-open window coordinates, overlap geometry,
+    and per-enzyme peak windows (retaining exact ties). Never invents a
+    central scissile bond, a release assumption, or a combined survival
+    probability across enzymes.
+
+    Parameters
+    ----------
+    value : Mapping
+        Normalized input dict from :func:`normalize_cleavage_input`.
+    windows : Sequence of CleaveNetResult or dict
+        Assessed ``CleaveNetResult`` instances or serialized window dicts from
+        :func:`serialize_substrate_window`.
+    fragment : Mapping or None, optional
+        Conditional fragment dict if this assessment was run on a fragment.
+    unsupported_reason : str or None, optional
+        Explicit reason when the substrate model abstained on this input.
+
+    Returns
+    -------
+    list[dict]
+        One substrate-cleavage overlay per epitope in ``value["epitopes"]``.
+    """
+    normalized = [
+        serialize_substrate_window(value, item)
+        if isinstance(item, CleaveNetResult)
+        else dict(item)
+        for item in windows
+    ]
+    overlays = []
+    for epitope in value["epitopes"]:
+        e_start, e_end = epitope["start"], epitope["end"]
+        overlapping = []
+        for win in normalized:
+            w_start, w_end = win["window_start"], win["window_end"]
+            if w_start < e_end and w_end > e_start:
+                ov_start = max(w_start, e_start)
+                ov_end = min(w_end, e_end)
+                if w_start == e_start and w_end == e_end:
+                    rel = "exact"
+                elif w_start <= e_start and w_end >= e_end:
+                    rel = "contains_epitope"
+                elif w_start >= e_start and w_end <= e_end:
+                    rel = "within_epitope"
+                else:
+                    rel = "partial_overlap"
+                overlapping.append((win, {
+                    "window_start": w_start,
+                    "window_end": w_end,
+                    "source_start": win["source_start"],
+                    "source_end": win["source_end"],
+                    "sequence": win["sequence"],
+                    "padded_sequence": win["padded_sequence"],
+                    "overlap_start": ov_start,
+                    "overlap_end": ov_end,
+                    "overlap_length": ov_end - ov_start,
+                    "relationship": rel,
+                    "applicability": win["applicability"],
+                }))
+        overlapping.sort(key=lambda pair: (pair[0]["window_start"], pair[0]["window_end"]))
+
+        peak_by_enzyme = {}
+        if overlapping:
+            for enzyme in CLEAVENET_ENZYMES:
+                enzyme_entries = []
+                for win, _ in overlapping:
+                    for score in win["scores"]:
+                        if score["enzyme"] == enzyme:
+                            enzyme_entries.append((win, score))
+                            break
+                if not enzyme_entries:
+                    continue
+                max_z = max(score["z_score"] for _, score in enzyme_entries)
+                tied = [
+                    {
+                        "window_start": win["window_start"],
+                        "window_end": win["window_end"],
+                        "source_start": win["source_start"],
+                        "source_end": win["source_end"],
+                        "sequence": win["sequence"],
+                        "z_score": score["z_score"],
+                        "ensemble_sd": score["ensemble_sd"],
+                    }
+                    for win, score in enzyme_entries
+                    if score["z_score"] == max_z
+                ]
+                peak_by_enzyme[enzyme] = {
+                    "max_z_score": max_z,
+                    "tied_windows": tied,
+                }
+
+        reason = None
+        if not overlapping:
+            if unsupported_reason:
+                reason = unsupported_reason
+            elif fragment and not (fragment["start"] < e_end and fragment["end"] > e_start):
+                reason = "Epitope is outside this conditional fragment"
+            else:
+                reason = "No assessed substrate window overlapped this epitope"
+
+        overlays.append({
+            "epitope": deepcopy(epitope),
+            "conditional_on": deepcopy(fragment),
+            "kind": Kind.substrate_cleavage,
+            "endpoint": CLEAVENET_ENDPOINT,
+            "overlapping_windows": [summary for _, summary in overlapping],
+            "peak_windows_by_enzyme": peak_by_enzyme,
+            "unassessed_reason": reason,
+        })
+    return overlays
+
+
+def substrate_model_catalog_entry(name, result=None):
+    """Build source-attributed metadata for a whole-substrate model in a batch report."""
+    if name != "cleavenet":
+        raise ValueError("Unknown substrate cleavage model %r" % name)
+    entry = {
+        "name": "cleavenet",
+        "kind": Kind.substrate_cleavage,
+        "endpoint": CLEAVENET_ENDPOINT,
+        "score_units": "dimensionless Z-score",
+        "assay": CLEAVENET_ASSAY,
+        "reference": CLEAVENET_PAPER,
+        "enzymes": list(CLEAVENET_ENZYMES),
+        "compartments": list(SUBSTRATE_MODEL_COMPARTMENTS["cleavenet"]),
+        "assay_conditions": "model uses sequence only; no enzyme dose, incubation, pH or matrix inputs",
+        "training_source": "Kukreja et al. 2015 mRNA-display data; pinned splits/kukreja",
+        "validation": (
+            "official-source conformance plus leakage-audited FRET validation "
+            "(cleavenet_validation_reference.json); free unmodified peptides and "
+            "physiological fluids remain unvalidated"
+        ),
+        "predictor_version": None,
+        "inventory": None,
+        "runtime": None,
+    }
+    if result is not None:
+        entry["predictor_version"] = result.inventory.predictor_version
+        entry["inventory"] = result.inventory.to_dict()
+        entry["runtime"] = dict(result.runtime)
+    return entry
+
+
+def _run_substrate_batch(inputs, scenarios, *, substrate_predictors, raise_on_error):
+    from .cleavenet import CleaveNet
+
+    substrate_predictors = {} if substrate_predictors is None else dict(substrate_predictors)
+    requested_models = sorted({
+        name
+        for scenario in scenarios
+        for name in scenario.get("substrate_models", ())
+    })
+    for name in substrate_predictors:
+        if name not in SUBSTRATE_CLEAVAGE_MODELS:
+            raise ValueError("Unknown substrate cleavage model %r" % name)
+
+    # Collect tasks and deduplicate identical window sequences per model.
+    unique_windows: dict[str, dict[str, object]] = {name: {} for name in requested_models}
+    tasks = []
+    for scenario in scenarios:
+        for value in inputs:
+            parent = _peptide(value)
+            for fragment in [None] + value["fragments"]:
+                peptide = parent if fragment is None else parent.fragment(
+                    fragment["start"], fragment["end"],
+                    n_term=fragment["n_term"], c_term=fragment["c_term"],
+                )
+                for name in scenario.get("substrate_models", ()):
+                    chem_error = sequence_only_chemistry_error(peptide)
+                    if chem_error:
+                        window_mode = None
+                        window_peptides = ()
+                    elif len(peptide.sequence) <= 10:
+                        window_mode = "whole_substrate"
+                        window_peptides = (peptide,)
+                    else:
+                        window_mode = "sliding_10mer"
+                        window_peptides = tuple(
+                            replace(
+                                peptide,
+                                sequence=peptide.sequence[start:start + 10],
+                                source_start=peptide.source_start + start,
+                            )
+                            for start in range(len(peptide.sequence) - 9)
+                        )
+                    for wp in window_peptides:
+                        unique_windows[name].setdefault(wp.sequence, None)
+                    tasks.append((scenario, value, fragment, name, chem_error, window_mode, window_peptides))
+
+    model_errors: dict[str, Exception] = {}
+    for name in requested_models:
+        seqs = list(unique_windows[name])
+        if not seqs:
+            continue
+        try:
+            predictor = substrate_predictors.get(name)
+            if predictor is None:
+                predictor = CleaveNet()
+            returned = list(predictor.predict(seqs))
+            if len(returned) != len(seqs):
+                raise ValueError("Substrate predictor returned the wrong number of results")
+            for seq, res in zip(seqs, returned):
+                if not isinstance(res, CleaveNetResult) or res.peptide_input.sequence != seq:
+                    raise ValueError("Substrate predictor changed input sequence or result type")
+                unique_windows[name][seq] = res
+        except Exception as error:
+            if raise_on_error:
+                raise
+            model_errors[name] = error
+
+    substrate_catalog = {name: substrate_model_catalog_entry(name) for name in requested_models}
+    substrate_assessments = []
+    for scenario, value, fragment, name, chem_error, window_mode, window_peptides in tasks:
+        row = {
+            "input_id": value["id"],
+            "scenario_id": scenario["id"],
+            "model": name,
+            "kind": Kind.substrate_cleavage,
+            "fragment": deepcopy(fragment),
+            "window_mode": window_mode,
+            "status": None,
+            "unsupported_reason": None,
+            "error": None,
+            "windows": [],
+            "overlays": [],
+        }
+        if chem_error:
+            row["status"] = "unsupported"
+            row["unsupported_reason"] = chem_error
+            row["overlays"] = substrate_cleavage_overlays(
+                value, (), fragment=fragment, unsupported_reason=chem_error
+            )
+        elif name in model_errors:
+            err = model_errors[name]
+            row["status"] = "failed"
+            row["error"] = "%s: %s" % (type(err).__name__, err)
+        else:
+            occurrence_results = []
+            for wp in window_peptides:
+                cached = unique_windows[name][wp.sequence]
+                assert isinstance(cached, CleaveNetResult)
+                occ = replace(cached, peptide_input=wp)
+                occurrence_results.append(occ)
+                if substrate_catalog[name]["predictor_version"] is None:
+                    substrate_catalog[name] = substrate_model_catalog_entry(name, occ)
+            serialized = [serialize_substrate_window(value, occ) for occ in occurrence_results]
+            row["status"] = "assessed"
+            row["windows"] = serialized
+            row["overlays"] = substrate_cleavage_overlays(value, serialized, fragment=fragment)
+        substrate_assessments.append(row)
+    return substrate_catalog, substrate_assessments
+
+
+def predict_cleavage_batch(inputs, scenarios, *, predictors=None, substrate_predictors=None,
+                           reference_panels=(), raise_on_error=False):
     """Assess named occurrences under explicitly selected biological scenarios.
 
     Parameters
@@ -216,9 +540,15 @@ def predict_cleavage_batch(inputs, scenarios, *, predictors=None, reference_pane
     scenarios : iterable of dict
         Named tumor/APC/extracellular questions with explicit model lists.
         Compartments filter enzyme locations, not experimental validation.
+        Scenarios may optionally include ``substrate_models`` (e.g.
+        ``["cleavenet"]``) to retain whole-substrate MMP evidence in a
+        separate ``substrate_assessments`` track (schema version 5).
     predictors : mapping, optional
-        Already constructed canonical predictors keyed by exact model name.
-        Useful for user-managed assets and source-observation adapters.
+        Already constructed canonical per-bond predictors keyed by exact model
+        name. Useful for user-managed assets and source-observation adapters.
+    substrate_predictors : mapping, optional
+        Already constructed whole-substrate predictors keyed by exact substrate
+        model name (e.g. ``{"cleavenet": CleaveNet(...)}``).
     reference_panels : iterable of dict
         Experimental source catalogs with ``model`` and ``cases`` fields,
         using the PeptidaseSubstrateReference contract. One named panel per
@@ -232,6 +562,10 @@ def predict_cleavage_batch(inputs, scenarios, *, predictors=None, reference_pane
     dict
         Versioned JSON manifest retaining inputs, scenarios, model results,
         conditional fragments, epitope overlays and declared coverage gaps.
+        Emits schema version 4 when only per-bond models are selected, and
+        schema version 5 with separate ``substrate_models`` and
+        ``substrate_assessments`` when any scenario requests
+        ``substrate_models``.
     """
     inputs = [normalize_cleavage_input(value) for value in inputs]
     if len({v["id"] for v in inputs}) != len(inputs):
@@ -254,6 +588,9 @@ def predict_cleavage_batch(inputs, scenarios, *, predictors=None, reference_pane
                 raise ValueError("Unknown cleavage model %r" % name)
             if not set(catalog[name].compartments) & set(scenario["compartments"]):
                 raise ValueError("Model %s is outside the scenario compartments" % name)
+        for sub_name in scenario.get("substrate_models", ()):
+            if not set(SUBSTRATE_MODEL_COMPARTMENTS[sub_name]) & set(scenario["compartments"]):
+                raise ValueError("Substrate model %s is outside the scenario compartments" % sub_name)
         selected_enzymes = {catalog[name].enzyme for name in scenario["models"]}
         if set(scenario["enzyme_states"]) - selected_enzymes:
             raise ValueError("Enzyme state supplied without selecting that enzyme")
@@ -329,21 +666,147 @@ def predict_cleavage_batch(inputs, scenarios, *, predictors=None, reference_pane
         assessments.append(row)
     models = {name: actual_models.get(name, catalog[name].to_dict())
               for scenario in scenarios for name in scenario["models"]}
-    return _json_copy(dict(schema_version=4, inputs=inputs, scenarios=scenarios,
-                          models=models,
-                          reference_panels=reference_panels,
-                          assessments=assessments, coverage_gaps={
-                              s["id"]: _COVERAGE_GAPS[s["context"]] for s in scenarios}))
+
+    has_substrate_models = any(scenario.get("substrate_models") for scenario in scenarios)
+    coverage_gaps = {}
+    for s in scenarios:
+        gaps = list(_COVERAGE_GAPS[s["context"]])
+        for sub_name in s.get("substrate_models", ()):
+            gaps.extend(SUBSTRATE_COVERAGE_GAPS[sub_name])
+        coverage_gaps[s["id"]] = gaps
+
+    if not has_substrate_models:
+        return _json_copy(dict(
+            schema_version=4,
+            inputs=inputs,
+            scenarios=scenarios,
+            models=models,
+            reference_panels=reference_panels,
+            assessments=assessments,
+            coverage_gaps=coverage_gaps,
+        ))
+
+    substrate_catalog, substrate_assessments = _run_substrate_batch(
+        inputs,
+        scenarios,
+        substrate_predictors=substrate_predictors,
+        raise_on_error=raise_on_error,
+    )
+    return _json_copy(dict(
+        schema_version=5,
+        inputs=inputs,
+        scenarios=scenarios,
+        models=models,
+        substrate_models=substrate_catalog,
+        reference_panels=reference_panels,
+        assessments=assessments,
+        substrate_assessments=substrate_assessments,
+        coverage_gaps=coverage_gaps,
+    ))
+
+
+def _validate_substrate_assessments(value, inputs, scenarios):
+    selected = {
+        name for scenario in scenarios.values() for name in scenario.get("substrate_models", ())
+    }
+    sub_models = value.get("substrate_models", {})
+    if set(sub_models) != selected:
+        raise ValueError("Batch substrate_models catalog does not match requested substrate models")
+    for name, metadata in sub_models.items():
+        if metadata.get("name") != name or metadata.get("kind") != Kind.substrate_cleavage:
+            raise ValueError("Batch substrate model metadata contradicts its name or kind")
+
+    keys = set()
+    for row in value.get("substrate_assessments", ()):
+        source = inputs[row["input_id"]]
+        scenario = scenarios[row["scenario_id"]]
+        if row["model"] not in scenario.get("substrate_models", ()):
+            raise ValueError("Substrate assessment model was not requested")
+        if row.get("kind") != Kind.substrate_cleavage:
+            raise ValueError("Substrate assessment kind must be substrate_cleavage")
+        fragment = row["fragment"]
+        if fragment is not None and fragment not in source["fragments"]:
+            raise ValueError("Unknown conditional fragment")
+        key = (source["id"], scenario["id"], row["model"], fragment["id"] if fragment else None)
+        if key in keys:
+            raise ValueError("Duplicate substrate assessment")
+        keys.add(key)
+
+        status = row["status"]
+        if status == "failed":
+            if not row["error"] or row["windows"] or row["overlays"]:
+                raise ValueError("Failed substrate assessment must retain an error without windows")
+            continue
+        if status == "unsupported":
+            if not row["unsupported_reason"] or row["windows"] or row["error"] is not None:
+                raise ValueError("Unsupported substrate assessment must retain a reason without windows")
+            expected_overlays = _json_copy(substrate_cleavage_overlays(
+                source, (), fragment=fragment, unsupported_reason=row["unsupported_reason"]
+            ))
+            if row["overlays"] != expected_overlays:
+                raise ValueError("Saved substrate overlays contradict unsupported status")
+            continue
+        if status != "assessed" or row["error"] is not None or row["unsupported_reason"] is not None:
+            raise ValueError("Saved substrate assessment status contradicts evidence")
+
+        expected_peptide = _peptide(source)
+        if fragment:
+            expected_peptide = expected_peptide.fragment(
+                fragment["start"], fragment["end"],
+                n_term=fragment["n_term"], c_term=fragment["c_term"],
+            )
+        parent_offset = expected_peptide.source_start - source["source_start"]
+        windows = row["windows"]
+        if not windows:
+            raise ValueError("Assessed substrate row must contain at least one window")
+        if len(expected_peptide.sequence) <= 10:
+            expected_intervals = [(parent_offset, parent_offset + len(expected_peptide.sequence))]
+        else:
+            expected_intervals = [
+                (parent_offset + start, parent_offset + start + 10)
+                for start in range(len(expected_peptide.sequence) - 9)
+            ]
+        actual_intervals = []
+        for win in windows:
+            if "bond" in win:
+                raise ValueError("Whole-substrate window must not contain per-bond labels")
+            w_start, w_end = win["window_start"], win["window_end"]
+            actual_intervals.append((w_start, w_end))
+            if win["source_start"] != source["source_start"] + w_start or win["source_end"] != source["source_start"] + w_end:
+                raise ValueError("Saved substrate window source coordinates contradict parent offset")
+            if win["sequence"] != source["sequence"][w_start:w_end]:
+                raise ValueError("Saved substrate window sequence contradicts parent sequence")
+            scores = win["scores"]
+            if [s["enzyme"] for s in scores] != list(CLEAVENET_ENZYMES):
+                raise ValueError("Saved substrate window enzyme set or order is invalid")
+            for s in scores:
+                for field_name in ("z_score", "ensemble_sd"):
+                    v = s[field_name]
+                    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                        raise ValueError("Nonfinite substrate score")
+                if s["ensemble_sd"] < 0:
+                    raise ValueError("Negative substrate ensemble_sd")
+        if actual_intervals != expected_intervals:
+            raise ValueError("Saved substrate windows do not match expected coordinate intervals")
+        if row["overlays"] != _json_copy(substrate_cleavage_overlays(source, windows, fragment=fragment)):
+            raise ValueError("Saved substrate overlays contradict substrate window evidence")
+
+    expected_count = sum(
+        len(s.get("substrate_models", ())) * sum(1 + len(v["fragments"]) for v in inputs.values())
+        for s in scenarios.values()
+    )
+    if len(keys) != expected_count:
+        raise ValueError("Saved assessment is missing requested substrate results")
 
 
 def load_cleavage_batch(path):
     """Read a saved assessment without inference, validating result coordinates."""
     value = json.loads(Path(path).read_text(encoding="utf-8"))
-    if value.get("schema_version") not in (1, 2, 3, 4):
+    if value.get("schema_version") not in (1, 2, 3, 4, 5):
         raise ValueError("Unsupported cleavage batch schema version")
     inputs = {v["id"]: normalize_cleavage_input(v) for v in value["inputs"]}
     scenarios = {s["id"]: s for s in _normalize_scenarios(value["scenarios"])}
-    models = value.get("models", {}) if value["schema_version"] == 4 else None
+    models = value.get("models", {}) if value["schema_version"] in (4, 5) else None
     if models is not None:
         selected = {name for scenario in scenarios.values() for name in scenario["models"]}
         if set(models) != selected:
@@ -396,6 +859,8 @@ def load_cleavage_batch(path):
                          for s in scenarios.values())
     if len(keys) != expected_count:
         raise ValueError("Saved assessment is missing requested results")
+    if value["schema_version"] == 5 or "substrate_assessments" in value:
+        _validate_substrate_assessments(value, inputs, scenarios)
     return value
 
 
@@ -406,8 +871,10 @@ def write_cleavage_batch(report, path, *, html_path=None):
     Path(path).write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     if html_path is None:
         return
+
     def escape(value):
         return html.escape(str(value))
+
     parts = ["<!doctype html><html lang='en'><meta charset='utf-8'>",
              "<title>Cleavage assessment</title><style>body{font:16px system-ui;max-width:1100px;"
              "margin:40px auto;padding:0 20px;color:#192a36}table{border-collapse:collapse;width:100%}"
@@ -447,10 +914,63 @@ def write_cleavage_batch(report, path, *, html_path=None):
                 parts.append("</table>")
             parts.append("<details><summary>Assessment details</summary><pre>%s</pre>"
                          "</details>" % escape(json.dumps(row, indent=2)))
+
+        sub_rows = [
+            r for r in report.get("substrate_assessments", ())
+            if r["scenario_id"] == scenario["id"]
+        ]
+        if sub_rows:
+            parts.append(
+                "<h3>Whole-substrate MMP evidence (separate from per-bond tracks)</h3>"
+                "<p>Whole-substrate cleavage Z-scores across 18 isolated MMPs. "
+                "Window scores do not identify a scissile bond, pro-MMP activation, "
+                "TIMP inhibition, or intact-peptide survival probability.</p>"
+            )
+            for row in sub_rows:
+                parts.append("<h4>%s · %s · %s</h4>" % (
+                    escape(row["input_id"]), escape(row["model"]), escape(row["status"])))
+                if row["fragment"]:
+                    parts.append("<p><strong>Conditional fragment:</strong> %s</p>" % escape(row["fragment"]))
+                if row["unsupported_reason"]:
+                    parts.append("<p><strong>Unsupported:</strong> %s</p>" % escape(row["unsupported_reason"]))
+                if row["error"]:
+                    parts.append("<p>%s</p>" % escape(row["error"]))
+                for overlay in row["overlays"]:
+                    parts.append(
+                        "<h5>Epitope %s [%d, %d) — overlapping substrate windows (%d)</h5>" % (
+                            escape(overlay["epitope"]["id"]),
+                            overlay["epitope"]["start"],
+                            overlay["epitope"]["end"],
+                            len(overlay["overlapping_windows"]),
+                        )
+                    )
+                    if overlay["unassessed_reason"]:
+                        parts.append("<p>%s</p>" % escape(overlay["unassessed_reason"]))
+                    elif overlay["peak_windows_by_enzyme"]:
+                        parts.append(
+                            "<table><tr><th>Enzyme</th><th>Peak Z-score</th>"
+                            "<th>Peak window(s) [start, end)</th><th>Ensemble SD</th></tr>"
+                        )
+                        for enzyme, peak in overlay["peak_windows_by_enzyme"].items():
+                            win_labels = ", ".join(
+                                "%s [%d, %d)" % (w["sequence"], w["window_start"], w["window_end"])
+                                for w in peak["tied_windows"]
+                            )
+                            sd_labels = ", ".join(
+                                "%.4f" % w["ensemble_sd"] for w in peak["tied_windows"]
+                            )
+                            parts.append("<tr><td>%s</td><td>%.4f</td><td>%s</td><td>%s</td></tr>" % (
+                                escape(enzyme), peak["max_z_score"],
+                                escape(win_labels), escape(sd_labels),
+                            ))
+                        parts.append("</table>")
+                parts.append("<details><summary>Substrate assessment details</summary><pre>%s</pre>"
+                             "</details>" % escape(json.dumps(row, indent=2)))
+
     parts.append("<h2>Original inputs and imported evidence</h2><pre>%s</pre>" %
                  escape(json.dumps(report["inputs"], indent=2)))
     additional = {key: value for key, value in report.items()
-                  if key not in ("inputs", "scenarios", "assessments", "coverage_gaps")}
+                  if key not in ("inputs", "scenarios", "assessments", "substrate_assessments", "coverage_gaps")}
     parts.append("<details><summary>Additional assay and validation evidence</summary><pre>%s</pre>"
                  "</details></html>" % escape(json.dumps(additional, indent=2)))
     Path(html_path).write_text("\n".join(parts), encoding="utf-8")

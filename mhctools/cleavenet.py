@@ -143,11 +143,65 @@ class CleaveNetResult:
             kind=Kind.substrate_cleavage, endpoint=ENDPOINT, score_units="dimensionless Z-score", assay=ASSAY, reference=PAPER,
             assay_conditions="model uses sequence only; no enzyme dose, incubation, pH or matrix inputs",
             training_source="Kukreja et al. 2015 mRNA-display data; pinned splits/kukreja",
-            validation="official-source conformance only; no independently audited held-out benchmark",
+            validation=(
+                "official-source conformance plus leakage-audited FRET validation "
+                "(cleavenet_validation_reference.json); free unmodified peptides and "
+                "physiological fluids remain unvalidated"
+            ),
             applicability=self.applicability,
             predictor_version=self.inventory.predictor_version,
             inventory=self.inventory.to_dict(), cache_key=self.cache_key,
             runtime=dict(self.runtime))
+
+    @classmethod
+    def from_dict(cls, value):
+        """Restore serialized whole-substrate evidence without running inference."""
+        from .optional_backend import ArtifactIdentity, BackendInventory, BackendSpec
+
+        record = dict(value)
+        peptide_input = PeptideInput.from_dict(record["peptide_input"])
+        scores = tuple(
+            CleaveNetScore(
+                enzyme=row["enzyme"],
+                z_score=row["z_score"],
+                ensemble_sd=row["ensemble_sd"],
+            )
+            for row in record["scores"]
+        )
+        inv_data = record["inventory"]
+        spec_data = dict(inv_data["spec"])
+        spec = BackendSpec(
+            name=spec_data["name"],
+            endpoint=spec_data["endpoint"],
+            developed_against=spec_data["developed_against"],
+            license=spec_data["license"],
+            serialization=spec_data["serialization"],
+            entry_point=spec_data["entry_point"],
+            supported_platforms=tuple(spec_data["supported_platforms"]),
+            supported_interpreters=tuple(spec_data["supported_interpreters"]),
+            network_policy=spec_data.get("network_policy", "offline"),
+        )
+        artifacts = tuple(ArtifactIdentity(**art) for art in inv_data["artifacts"])
+        settings = tuple(
+            (str(k), str(v))
+            for k, v in sorted(dict(inv_data.get("settings", {})).items())
+        )
+        inventory = BackendInventory(
+            spec=spec,
+            artifacts=artifacts,
+            settings=settings,
+            inference_status=inv_data.get("inference_status", "not_run"),
+        )
+        runtime_raw = record.get("runtime", {})
+        runtime = tuple(sorted((str(k), str(v)) for k, v in dict(runtime_raw).items()))
+        return cls(
+            peptide_input=peptide_input,
+            padded_sequence=str(record["padded_sequence"]),
+            scores=scores,
+            inventory=inventory,
+            cache_key=str(record["cache_key"]),
+            runtime=runtime,
+        )
 
 
 class CleaveNet:

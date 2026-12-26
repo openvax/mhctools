@@ -67,6 +67,7 @@ def test_curated_json_files_are_explicit_package_resources():
         "checkpoint_release.json",
         "class1_processing_calibration.json",
         "cleavage_reference.json",
+        "cleavenet_validation_reference.json",
         "coagulation_cleavage_reference.json",
         "dpp4_keane2011.json",
         "dpp4_qpisa.json",
