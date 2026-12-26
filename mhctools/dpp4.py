@@ -87,6 +87,8 @@ class DPP4qPISA(QuantitativeCleavageMixin):
             reason = "DPP4 requires an exposed free N terminus"
         elif peptide.c_term != "free":
             reason = "Modified or unknown C-terminal chemistry is outside this model"
+        elif peptide.modifications or peptide.unlocalized_modifications:
+            reason = "Residue modifications are outside this model's canonical-peptide domain"
         elif len(peptide.sequence) < 3:
             reason = "The model requires P2, P1 and P1-prime (at least 3 residues)"
         if reason:

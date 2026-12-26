@@ -113,6 +113,10 @@ def test_attachment_mapping_and_order_have_one_canonical_identity():
 @pytest.mark.parametrize("changed", [
     PeptideInput("SIINFEKL", c_term="amidated"),
     PeptideInput("SIINFEKL", n_term="acetylated"),
+    PeptideInput("SIINFEKL", n_term="pyroglutamyl"),
+    PeptideInput("SIINFEKL", c_term="amc"),
+    PeptideInput("SIINFEKL", modifications=((1, "Phospho"),)),
+    PeptideInput("SIINFEKL", unlocalized_modifications=("Phospho",)),
     PeptideInput("SIINFEKL", attachments=(("residue:1", "FITC"),)),
     PeptideInput("SIINFEKL", context=_context(
         administration_route="subcutaneous")),
@@ -216,7 +220,11 @@ def test_string_shorthand_is_explicit_natural_free_peptide():
 
 @pytest.mark.parametrize("peptide_input, message", [
     (PeptideInput("SIINFEKL", n_term="unknown"), "N-terminal"),
+    (PeptideInput("SIINFEKL", n_term="pyroglutamyl"), "N-terminal"),
     (PeptideInput("SIINFEKL", c_term="amidated"), "C-terminal"),
+    (PeptideInput("SIINFEKL", c_term="pna"), "C-terminal"),
+    (PeptideInput("SIINFEKL", modifications=((1, "Phospho"),)), "residue modifications"),
+    (PeptideInput("SIINFEKL", unlocalized_modifications=("Phospho",)), "unlocalized modifications"),
     (PeptideInput(
         "SIINFEKL", attachments=(("residue:4", "FITC"),)), "attachments"),
 ])

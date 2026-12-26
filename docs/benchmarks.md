@@ -105,7 +105,7 @@ the source observations before checking whether each model applies.
 |---|---:|---:|---|
 | `starter` | 4 | 0 | CPN-like plasma activity, aminopeptidase P and DPP9 |
 | `serum` | 15 | 2 | ACE, MME and CPB2, with activation conditions for each CPB2 measurement |
-| `intracellular` | 61 | 9 | THOP1, NLN, LNPEP, XPNPEP1, CTSL, LGMN/AEP, NRDC, IDE, LAP3, TPP2, and NPEPPS (including 2 explicit non-canonical unsupported negatives) |
+| `intracellular` | 61 | 9 | THOP1, NLN, LNPEP, XPNPEP1, CTSL, LGMN/AEP, NRDC, IDE, LAP3, TPP2, and NPEPPS (including 2 ProForma-represented modified negatives reproduced by exact lookup) |
 | `inflammatory` | 5 | 3 | Plasma kallikrein, proteinase 3, neutrophil elastase and cathepsin G |
 | `coagulation` | 17 | 5 | Human alpha-thrombin (2xTrx cooperative substitutions and physiological sites) and plasmin (fibrin lysis, autoactivation negative, plus unsupported fluorogenic/noncanonical `M(O2)` reporters) |
 
@@ -118,14 +118,15 @@ mhctools benchmark --reference-cleavage coagulation --out coagulation-reference-
 ```
 
 The intracellular panel includes 33 observed cleavage sites and 37
-whole-substrate measurements (28 positive and 9 negative, of which 2 carry
-non-canonical 4-hydroxyproline or Aib/D-amino-acid chemistry and remain
-explicitly unsupported for canonical `PeptideInput`). A negative
+whole-substrate measurements (28 positive and 9 negative, including 2
+modified substrates carrying 4-hydroxyproline or Aib/D-amino-acid chemistry
+represented via HUPO-PSI ProForma 2.0 on `PeptideInput` and reproduced by
+`thop1-observed` and `ide-observed`). A negative
 whole-substrate result applies to the substrate under the assay conditions.
 It does not supply an individual measurement at every bond. The `coagulation`
 panel combines 18 canonical site measurements (13 positive and 5 negative) with
 4 whole-substrate fluorogenic and noncanonical `M(O2)` reporter records that
-remain explicitly unsupported for canonical `PeptideInput`. The other three
+remain explicitly unsupported by unmapped reporter chemistry identifiers. The other three
 panels contain only site measurements.
 
 The starter panel contains two bradykinin observations from inhibitor-sensitive
@@ -187,9 +188,13 @@ These numbers and URL are illustrative fixtures, not experimental data.
 Use explicit `unknown` descriptions for unspecified conditions and `null`
 for an unknown measurement value. Censored observations use `less_than`,
 `greater_than` or `unknown`; they remain visible but are excluded from ordinary
-point-error metrics. Chemistry descriptions are preserved verbatim. The
-cleavage runner can currently represent only `linear_L_free`,
-`linear_L_N_acetylated` and `linear_L_C_amidated`; other descriptions abstain.
+point-error metrics. Chemistry descriptions are preserved verbatim. The cleavage runner resolves
+`linear_L_free`, `linear_L_N_acetylated`, `linear_L_C_amidated`,
+`linear_L_N_acetylated_C_amidated`, explicitly mapped modified chemistry
+identifiers (`linear_L_4Hyp_free`, `linear_Aib8_D_Ser18_D_Ala25_free`), and
+generic `proforma:<ProForma 2.0>` strings into exact `PeptideInput` records;
+unrepresented descriptions abstain as `unsupported`, and canonical-only models
+abstain on modified peptidoforms.
 
 ## Metrics and interpretation
 

@@ -7,7 +7,7 @@
     {
       "model": {
         "name": "thop1-observed",
-        "version": "2",
+        "version": "3",
         "enzyme": "THOP1",
         "uniprot": "P52888",
         "species": "Homo sapiens",
@@ -26,8 +26,8 @@
           "https://pubmed.ncbi.nlm.nih.gov/21151101/",
           "https://www.uniprot.org/uniprotkb/P52888/entry"
         ],
-        "assay": "Purified human erythrocyte thimet oligopeptidase hydrolysis of synthetic Gly-Pro-Leu oligomers and bradykinin (Knight, Dando and Barrett 1995, Biochem J 308:145-150), plus human HeLa cytosolic TOP fraction and pure recombinant TOP degradation of ovalbumin epitope SIINFEKL (Saric et al. 2001, J Biol Chem 276:36474-36481)",
-        "limitations": "Exact-sequence lookup only, not a transferable specificity model. The Gly-Pro-Leu oligomers are synthetic repeats, and SIINFEKL cleavage is recorded as whole-substrate degradation without pinning a scissile bond because the Saric et al. 2001 abstract does not state fragment identities or recombinant TOP species (while confirming co-purification with human HeLa TOP). This catalog still holds no canonical non-cleavage for THOP1: Knight 1995 resistant peptides (including the 18-mer (Gly-Hyp-Leu)6 and pyroglutamate neurotensin) contain non-canonical 4-hydroxyproline or pyroglutamate outside canonical PeptideInput and are instead retained explicitly as unsupported non-canonical chemistry records in intracellular_cleavage_reference.json rather than stripping modifications. Primary MHC-I epitope reports remain mixed and partly paywalled: Saric 2001 (PMID 11479311, 6 epitopes, full table paywalled) and York 2003 (PMID 12648459) report rapid destruction limiting class I presentation, Portaro 1999 (PMID 10049756, 13 epitopes, table paywalled) reported most tested epitopes poorly or not degraded and acting as competitive inhibitors, and Kessler 2011 (PMID 21151101) reported productive C-terminal trimming of PRAME, EBNA3C, and MART-1 precursors. Knight 1995 also notes competitive C-terminal product inhibition and an ~18-residue length ceiling."
+        "assay": "Purified human erythrocyte thimet oligopeptidase hydrolysis of synthetic Gly-Pro-Leu oligomers, (Gly-Hyp-Leu)6, and bradykinin (Knight, Dando and Barrett 1995, Biochem J 308:145-150), plus human HeLa cytosolic TOP fraction and pure recombinant TOP degradation of ovalbumin epitope SIINFEKL (Saric et al. 2001, J Biol Chem 276:36474-36481)",
+        "limitations": "Exact-sequence and exact-modification lookup only, not a transferable specificity model. The Gly-Pro-Leu oligomers are synthetic repeats, and SIINFEKL cleavage is recorded as whole-substrate degradation without pinning a scissile bond because the Saric et al. 2001 abstract does not state fragment identities or recombinant TOP species (while confirming co-purification with human HeLa TOP). The resistant 18-mer (Gly-Hyp-Leu)6 from Knight 1995 is recorded as an exact ProForma-modified PeptideInput carrying 4-hydroxyproline at positions 2, 5, 8, 11, 14, and 17, giving THOP1 a verified whole-substrate non-cleavage without matching unmodified GPL6. Canonical unmodified epitope non-cleavages remain absent here because Portaro 1999 (PMID 10049756, 13 epitopes) and the remaining Saric 2001 tables remain paywalled; primary MHC-I epitope reports also remain mixed across Saric 2001, York 2003 (PMID 12648459), Portaro 1999, and Kessler 2011 (PMID 21151101). Knight 1995 also notes competitive C-terminal product inhibition and an ~18-residue length ceiling."
       },
       "cases": [
         {
@@ -171,6 +171,33 @@
             "enzyme_preparation": "human HeLa cell cytosolic extract fraction co-purifying with TOP and pure recombinant TOP (recombinant TOP species not stated in abstract)",
             "epitope_context": "ovalbumin H-2Kb MHC class I epitope SIINFEKL",
             "source_location": "abstract, HeLa cytosolic extract fractionation and recombinant TOP digestion"
+          }
+        },
+        {
+          "sequence": "GPLGPLGPLGPLGPLGPL",
+          "n_term": "free",
+          "c_term": "free",
+          "modifications": [
+            [2, "Hydroxyl"],
+            [5, "Hydroxyl"],
+            [8, "Hydroxyl"],
+            [11, "Hydroxyl"],
+            [14, "Hydroxyl"],
+            [17, "Hydroxyl"]
+          ],
+          "substrate_observation": "no_cleavage_detected",
+          "bonds": [],
+          "interpretation": "Knight, Dando and Barrett 1995 (PMID 7755557) report that the synthetic 18-residue oligomer (Gly-Hyp-Leu)6 carrying 4-hydroxyproline was not cleaved by purified human erythrocyte thimet oligopeptidase, defining the ~18-residue substrate size ceiling; recorded with exact 4-Hyp modifications so unmodified GPL6 is never conflated with it",
+          "source": "https://pubmed.ncbi.nlm.nih.gov/7755557/",
+          "source_measurement_id": "knight1995-thop1-ghypl6",
+          "conditions": {
+            "pH": "7.8",
+            "temperature_C": "37",
+            "buffer": "50 mM Tris/HCl pH 7.8 with 0.01 percent Brij 35 and 0.1 mM dithiothreitol",
+            "enzyme_preparation": "human thimet oligopeptidase, homogeneous on SDS/PAGE, specific activity 3.2 units/mg, as purified from erythrocytes by Dando, Brown and Barrett 1993",
+            "readout": "HPLC on a C18 column monitored at 220 nm",
+            "substrate": "(Gly-Hyp-Leu)6 synthetic 18-residue oligomer carrying 4-hydroxyproline at positions 2, 5, 8, 11, 14, and 17",
+            "source_location": "abstract and Results, size ceiling (>17 residues) of human THOP1"
           }
         }
       ]
@@ -814,7 +841,7 @@
     {
       "model": {
         "name": "ide-observed",
-        "version": "1",
+        "version": "2",
         "enzyme": "IDE",
         "uniprot": "P14735",
         "species": "Homo sapiens",
@@ -830,8 +857,8 @@
           "https://pubmed.ncbi.nlm.nih.gov/20364150/",
           "https://www.uniprot.org/uniprotkb/P14735/entry"
         ],
-        "assay": "Recombinant His6-tagged human IDE (residues 42-1019, 200 nM) LC-MS/MS cleavage of synthetic human GLP-1(7-37) and human glucagon (20 uM, 20 mM Tris-HCl, 100 mM NaCl, pH 7.7, 37 C, 30 min; Zhang et al. 2026, Sci Adv, PMC13510684)",
-        "limitations": "Exact-sequence lookup only, never extrapolated to unseen sequences. IDE has no linear motif rule in mhctools because structural studies show substrate selection is governed by crypt-chamber size encapsulation (<~50 residues), N-terminal exosite anchoring, and induced cross-beta geometry rather than a transferable primary-sequence motif. Purified-buffer degradation at pH 7.7 does not calibrate cytosolic or circulating half-life, ATP/polyanion allosteric activation, or competition with DPP4 and neprilysin. Cytosolic MAGE-A3 (EVDPIGHLY) antigen processing by IDE (Parmentier et al. 2010, PMID 20364150) is noted in provenance without guessing precursor extensions. The IDE-resistant double D-amino-acid analogue dSA-GLP-1 (Aib8, D-Ser18, D-Ala25) from the same study is outside canonical PeptideInput and is retained explicitly as an unsupported non-canonical chemistry record in intracellular_cleavage_reference.json."
+        "assay": "Recombinant His6-tagged human IDE (residues 42-1019, 200 nM) LC-MS/MS cleavage of synthetic human GLP-1(7-37), human glucagon, and dSA-GLP-1 (20 uM, 20 mM Tris-HCl, 100 mM NaCl, pH 7.7, 37 C, 30 min; Zhang et al. 2026, Sci Adv, PMC13510684)",
+        "limitations": "Exact-sequence and exact-modification lookup only, never extrapolated to unseen sequences. IDE has no linear motif rule in mhctools because structural studies show substrate selection is governed by crypt-chamber size encapsulation (<~50 residues), N-terminal exosite anchoring, and induced cross-beta geometry rather than a transferable primary-sequence motif. Purified-buffer degradation at pH 7.7 does not calibrate cytosolic or circulating half-life, ATP/polyanion allosteric activation, or competition with DPP4 and neprilysin. Cytosolic MAGE-A3 (EVDPIGHLY) antigen processing by IDE (Parmentier et al. 2010, PMID 20364150) is noted in provenance without guessing precursor extensions. The IDE-resistant double D-amino-acid analogue dSA-GLP-1 (Aib8, D-Ser18, D-Ala25) is recorded as an exact ProForma-modified PeptideInput (modifications at positions 2, 12, and 19) separately from unmodified GLP-1(7-37)."
       },
       "cases": [
         {
@@ -878,6 +905,33 @@
             "readout": "LC-MS/MS parent-peptide degradation assay",
             "substrate": "Human glucagon, UniProt P01275 residues 53-81",
             "source_location": "Results (IDE degrades GLP-1 to modulate glucose homeostasis) and Fig. 1C",
+            "license": "CC-BY-4.0 (PMC13510684)"
+          }
+        },
+        {
+          "sequence": "HAEGTFTSDVSSYLEGQAAKEFIAWLVKGRG",
+          "n_term": "free",
+          "c_term": "free",
+          "modifications": [
+            [2, "Aib"],
+            [12, "D-Ser"],
+            [19, "D-Ala"]
+          ],
+          "substrate_observation": "no_cleavage_detected",
+          "bonds": [],
+          "interpretation": "Zhang et al. 2026 (Sci Adv, PMC13510684, Fig. 3A-C) showed that substituting Aib8 (pos 2), D-Ser18 (pos 12), and D-Ala25 (pos 19) in dSA-GLP-1 prevented recombinant human IDE cleavage at IG-1 and IG-2; recorded with exact ProForma modifications separately from unmodified GLP-1(7-37)",
+          "source": "https://doi.org/10.1126/sciadv.aeh4670",
+          "source_measurement_id": "zhang2026-ide-dsa-glp1",
+          "conditions": {
+            "pH": "7.7",
+            "temperature_C": "37",
+            "incubation": "30 min",
+            "buffer": "20 mM Tris-HCl, 100 mM NaCl, pH 7.7",
+            "substrate_concentration": "20 uM dSA-GLP-1 with 200 nM recombinant human IDE",
+            "enzyme_preparation": "recombinant N-terminal His6-tagged human IDE (residues 42-1019) expressed in E. coli BL21 and Ni-IMAC purified",
+            "readout": "LC-MS/MS parent-peptide degradation assay",
+            "substrate": "dSA-GLP-1 analogue of GLP-1(7-37) carrying Aib8 (pos 2), D-Ser18 (pos 12), and D-Ala25 (pos 19)",
+            "source_location": "Fig. 3A-C and Results (PMC13510684)",
             "license": "CC-BY-4.0 (PMC13510684)"
           }
         }

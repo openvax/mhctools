@@ -16,12 +16,16 @@ import hashlib
 import json
 import math
 
+from .proforma import (
+    CANONICAL_AMINO_ACIDS,
+    C_TERM_VALUES,
+    N_TERM_VALUES,
+    canonicalize_modification_name,
+    format_proforma,
+    parse_hitlist_peptidoform,
+    parse_proforma,
+)
 from .unsupported_residue import UnsupportedResidueError
-
-
-CANONICAL_AMINO_ACIDS = frozenset("ACDEFGHIKLMNPQRSTVWY")
-N_TERM_VALUES = frozenset(("free", "acetylated", "unknown"))
-C_TERM_VALUES = frozenset(("free", "amidated", "unknown"))
 
 
 def _optional_text(name, value):
@@ -127,11 +131,15 @@ class PeptideContext:
 
 @dataclass(frozen=True)
 class PeptideInput:
-    """Canonical L-peptide chemical form plus provenance and context.
+    """Exact peptide chemical form plus provenance and context.
 
-    ``attachments`` contains ``(site, identity)`` pairs. Sites and identities
-    are deliberately descriptive strings: adapters may support a documented
-    subset, and must reject every other form rather than dropping it. Source
+    ``sequence`` carries the canonical 20-letter backbone residues. Localized
+    residue modifications are recorded in ``modifications`` as sorted,
+    deduplicated 1-based ``(position, canonical_mod_name)`` pairs, and
+    unknown-position modifications are recorded in ``unlocalized_modifications``
+    (HUPO-PSI ProForma 2.0 ``[Mod]?SEQ``). ``attachments`` contains
+    ``(site, identity)`` pairs. Canonical-only adapters must abstain or reject
+    modified forms rather than silently stripping modifications. Source
     occurrence provenance is kept separate from the chemical/context identity
     used for inference caching.
     """
@@ -147,6 +155,8 @@ class PeptideInput:
     source_species: str | None = None
     context: PeptideContext | None = None
     schema_version: int = 1
+    modifications: tuple[tuple[int, str], ...] = ()
+    unlocalized_modifications: tuple[str, ...] = ()
 
     def __post_init__(self):
         if self.schema_version != 1:
@@ -189,6 +199,30 @@ class PeptideInput:
         if len(set(attachments)) != len(attachments):
             raise ValueError("attachments must be unique")
         object.__setattr__(self, "attachments", tuple(sorted(attachments)))
+        if isinstance(self.modifications, (str, bytes, Mapping)):
+            raise TypeError(
+                "modifications must be an iterable of (1-based position, name) pairs")
+        normalized_mods: list[tuple[int, str]] = []
+        for entry in self.modifications:
+            pair = tuple(entry)
+            if len(pair) != 2:
+                raise ValueError(
+                    f"modifications entries must be (position, name) pairs, got {entry!r}")
+            position, mod_name = pair
+            if (not isinstance(position, int) or isinstance(position, bool) or
+                    not 1 <= position <= len(self.sequence)):
+                raise ValueError(
+                    f"Modification position must be an integer in 1..{len(self.sequence)}, "
+                    f"got {position!r}")
+            normalized_mods.append((position, canonicalize_modification_name(mod_name)))
+        object.__setattr__(self, "modifications", tuple(sorted(set(normalized_mods))))
+        if isinstance(self.unlocalized_modifications, (str, bytes, Mapping)):
+            raise TypeError(
+                "unlocalized_modifications must be an iterable of modification name strings")
+        normalized_unlocalized = tuple(
+            sorted(canonicalize_modification_name(name) for name in self.unlocalized_modifications)
+        )
+        object.__setattr__(self, "unlocalized_modifications", normalized_unlocalized)
         if (not isinstance(self.source_start, int) or
                 isinstance(self.source_start, bool) or self.source_start < 0):
             raise ValueError("source_start must be a nonnegative integer")
@@ -204,14 +238,24 @@ class PeptideInput:
             raise TypeError("context must be PeptideContext, a mapping, or None")
 
     @property
+    def has_modifications(self) -> bool:
+        """Whether this peptide carries localized or unlocalized residue modifications."""
+        return bool(self.modifications or self.unlocalized_modifications)
+
+    @property
     def chemical_identity_sha256(self):
-        """Identity of sequence, termini, and attachments only."""
-        return _identity_sha256({
+        """Identity of sequence, termini, modifications, and attachments only."""
+        payload: dict[str, object] = {
             "sequence": self.sequence,
             "n_term": self.n_term,
             "c_term": self.c_term,
             "attachments": self.attachments,
-        })
+        }
+        if self.modifications:
+            payload["modifications"] = self.modifications
+        if self.unlocalized_modifications:
+            payload["unlocalized_modifications"] = self.unlocalized_modifications
+        return _identity_sha256(payload)
 
     @property
     def inference_identity_sha256(self):
@@ -229,6 +273,64 @@ class PeptideInput:
         """Full record identity including occurrence and source provenance."""
         return _identity_sha256(self.to_dict())
 
+    def to_proforma(self) -> str:
+        """Serialize this peptide to strict canonical HUPO-PSI ProForma 2.0.
+
+        Raises ``ValueError`` when ``n_term == "unknown"``, ``c_term == "unknown"``,
+        or ``attachments`` is non-empty to avoid silent chemistry loss.
+        """
+        return format_proforma(self)
+
+    @classmethod
+    def from_proforma(
+        cls,
+        text: str,
+        *,
+        occurrence_id: str | None = None,
+        source_sequence_name: str | None = None,
+        source_start: int = 0,
+        source_gene: str | None = None,
+        source_species: str | None = None,
+        context: PeptideContext | None = None,
+    ) -> PeptideInput:
+        """Parse strict HUPO-PSI ProForma 2.0 into a ``PeptideInput``."""
+        return parse_proforma(
+            text,
+            occurrence_id=occurrence_id,
+            source_sequence_name=source_sequence_name,
+            source_start=source_start,
+            source_gene=source_gene,
+            source_species=source_species,
+            context=context,
+        )
+
+    @classmethod
+    def from_hitlist(
+        cls,
+        sequence: str,
+        modifications="",
+        *,
+        modification_sites="",
+        occurrence_id: str | None = None,
+        source_sequence_name: str | None = None,
+        source_start: int = 0,
+        source_gene: str | None = None,
+        source_species: str | None = None,
+        context: PeptideContext | None = None,
+    ) -> PeptideInput:
+        """Normalize legacy ``hitlist`` modification strings or inline ProForma."""
+        return parse_hitlist_peptidoform(
+            sequence,
+            modifications,
+            modification_sites=modification_sites,
+            occurrence_id=occurrence_id,
+            source_sequence_name=source_sequence_name,
+            source_start=source_start,
+            source_gene=source_gene,
+            source_species=source_species,
+            context=context,
+        )
+
     def to_dict(self, *, compact=False):
         """Return a JSON-friendly representation, optionally omitting defaults."""
         ctx = self.context
@@ -244,6 +346,8 @@ class PeptideInput:
             "source_species": self.source_species,
             "context": ctx.to_dict() if ctx is not None else None,
             "schema_version": self.schema_version,
+            "modifications": self.modifications,
+            "unlocalized_modifications": self.unlocalized_modifications,
         }
         if compact:
             defaults = {
@@ -251,6 +355,7 @@ class PeptideInput:
                 "source_sequence_name": None, "source_start": 0,
                 "source_gene": None, "source_species": None,
                 "context": None, "schema_version": 1,
+                "modifications": (), "unlocalized_modifications": (),
             }
             result = {key: value for key, value in result.items()
                       if key not in defaults or value != defaults[key]}
@@ -259,9 +364,10 @@ class PeptideInput:
     def fragment(self, start, end, *, n_term, c_term):
         """Describe a conditional fragment with explicitly supplied termini.
 
-        Partial fragments of attached peptides cannot be described without
-        a positional attachment map, so they are rejected rather than
-        silently treated as unmodified.
+        Localized residue modifications falling inside ``[start, end)`` are
+        preserved and re-indexed to 1-based fragment coordinates. Partial
+        fragments of peptides with attachments or unlocalized modifications
+        are rejected rather than silently dropping unknown-position chemistry.
         """
         if (type(start) is not int or type(end) is not int or
                 not 0 <= start < end <= len(self.sequence)):
@@ -270,11 +376,25 @@ class PeptideInput:
             raise ValueError("Retained N terminus must preserve chemistry")
         if end == len(self.sequence) and c_term != self.c_term:
             raise ValueError("Retained C terminus must preserve chemistry")
-        if self.attachments and (start != 0 or end != len(self.sequence)):
+        is_partial = start != 0 or end != len(self.sequence)
+        if self.attachments and is_partial:
             raise ValueError("Cannot locate attachments in a partial fragment")
-        return replace(self, sequence=self.sequence[start:end],
-                       n_term=n_term, c_term=c_term,
-                       source_start=self.source_start + start)
+        if self.unlocalized_modifications and is_partial:
+            raise ValueError(
+                "Cannot locate unlocalized modifications in a partial fragment")
+        sliced_modifications = tuple(
+            (pos - start, mod)
+            for pos, mod in self.modifications
+            if start < pos <= end
+        )
+        return replace(
+            self,
+            sequence=self.sequence[start:end],
+            n_term=n_term,
+            c_term=c_term,
+            modifications=sliced_modifications,
+            source_start=self.source_start + start,
+        )
 
     @classmethod
     def from_dict(cls, value):
@@ -310,6 +430,10 @@ def sequence_only_chemistry_error(peptide_input):
         return f"unsupported N-terminal chemistry: {peptide_input.n_term}"
     if peptide_input.c_term != "free":
         return f"unsupported C-terminal chemistry: {peptide_input.c_term}"
+    if peptide_input.modifications:
+        return "residue modifications are unsupported by this sequence-only model"
+    if peptide_input.unlocalized_modifications:
+        return "unlocalized modifications are unsupported by this sequence-only model"
     if peptide_input.attachments:
         return "attachments are unsupported by this sequence-only model"
     return None

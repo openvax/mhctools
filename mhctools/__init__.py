@@ -98,6 +98,11 @@ if TYPE_CHECKING:
         PeptideContext as PeptideContext,
         PeptideInput as PeptideInput,
     )
+    from .proforma import (
+        format_proforma as format_proforma,
+        parse_hitlist_peptidoform as parse_hitlist_peptidoform,
+        parse_proforma as parse_proforma,
+    )
     from .smm import (
         SMM as SMM,
         SMMPMBEC as SMMPMBEC,
@@ -545,6 +550,9 @@ _LAZY_IMPORTS = {
     "list_integrations": (".integrations", "list_integrations"),
     "PeptideContext": (".peptide_input", "PeptideContext"),
     "PeptideInput": (".peptide_input", "PeptideInput"),
+    "format_proforma": (".proforma", "format_proforma"),
+    "parse_hitlist_peptidoform": (".proforma", "parse_hitlist_peptidoform"),
+    "parse_proforma": (".proforma", "parse_proforma"),
     "SMM": (".smm", "SMM"),
     "SMMPMBEC": (".smm", "SMMPMBEC"),
     "IedbNetMHCcons": (".iedb", "IedbNetMHCcons"),
@@ -795,7 +803,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.46.0"
+__version__ = "4.47.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

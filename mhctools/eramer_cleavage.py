@@ -42,6 +42,10 @@ class ERAMERCleavage(QuantitativeCleavageMixin):
         peptide = coerce_peptide(peptide)
         if peptide.n_term != "free" or peptide.c_term != "free":
             return CleavageResult(peptide, self.model, unsupported_reason="ERAMER requires unmodified free termini")
+        if peptide.modifications or peptide.unlocalized_modifications:
+            return CleavageResult(
+                peptide, self.model,
+                unsupported_reason="ERAMER requires unmodified canonical sequence without residue modifications")
         length = len(peptide.sequence)
         if not 9 <= length <= 16:
             return CleavageResult(peptide, self.model, unsupported_reason="ERAMER has PWMs only for 9-16 residues")

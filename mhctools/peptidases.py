@@ -63,6 +63,8 @@ class PeptidaseMotif:
                 self.model.enzyme, self.enzyme_state)
         elif peptide.n_term not in self.n_chemistry or peptide.c_term not in self.c_chemistry:
             reason = "Terminal chemistry is outside this rule's documented input domain"
+        elif peptide.modifications or peptide.unlocalized_modifications:
+            reason = "Residue modifications are outside this rule's documented input domain"
         elif len(seq) < self.min_length:
             reason = "Rule requires at least %d residues" % self.min_length
         elif self.max_length is not None and len(seq) > self.max_length:

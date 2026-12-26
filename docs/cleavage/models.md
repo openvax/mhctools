@@ -16,6 +16,7 @@ mhctools cleavage --list-models --json
 mhctools cleavage --sequence RPPGFSPFR --model app2-xp --model cpn-basic
 mhctools cleavage --sequence VPYGSFKHV --compartment cytosol --out cleavage.json
 mhctools cleavage --sequence HAEGTFTSD --model dpp4-qpisa --n-term acetylated
+mhctools cleavage --proforma "HA[Aib]EGTFTSDVSS[D-Ser]YLEGQAA[D-Ala]KEFIAWLVKGRG" --model ide-observed
 mhctools cleavage --sequence SIINFEKL --model pepsickle-in-vivo-human-only
 ```
 
@@ -166,13 +167,13 @@ Strictness grades are explained in [reading the evidence](evidence.md#how-strict
 | `npepps-observed` | Exact-sequence source lookup | source observations | HeLa cytosolic bestatin-sensitive PSA/NPEPPS degradation of `FAPGNYPAL`; [Šarić et al. 2001](https://pubmed.ncbi.nlm.nih.gov/11479311/) |
 | `nrdc-dibasic` | Internal non-(Arg/Lys)\|Arg-(Arg/Lys) dibasic preference | preferred | Cytosolic/cell-surface human NRDC; [Hospital et al. 2000](https://pubmed.ncbi.nlm.nih.gov/10880358/), [Chow et al. 2003](https://pubmed.ncbi.nlm.nih.gov/12590613/), [Kessler et al. 2011](https://pubmed.ncbi.nlm.nih.gov/21151101/), [Fu et al. 2024](https://doi.org/10.1038/s41467-024-47242-3); also cleaves monobasic hydrophobic-basic sites |
 | `nrdc-observed` | Exact-sequence source lookup | source observations | Human 293T NRDC cleavage of Plk3 DR1 peptide WT P21 at Arg354; [Fu et al. 2024](https://doi.org/10.1038/s41467-024-47242-3) |
-| `ide-observed` | Exact-sequence source lookup | source observations | Cytosolic/extracellular human IDE (`P14735`) cleavage of GLP-1(7–37) and glucagon; [Zhang et al. 2026](https://doi.org/10.1126/sciadv.aeh4670); no linear sequence motif rule |
+| `ide-observed` | Exact-sequence/modification source lookup | source observations | Cytosolic/extracellular human IDE (`P14735`, v2) cleavage of GLP-1(7–37), glucagon, and ProForma-modified resistant analogue `dSA-GLP-1`; [Zhang et al. 2026](https://doi.org/10.1126/sciadv.aeh4670); no linear sequence motif rule |
 | `lap3-n-terminal` | Exposed N-terminal non-(Arg/Lys)\|X context | permissive | Cytosolic human LAP3 (`P28838`); [Beninga et al. 1998](https://pubmed.ncbi.nlm.nih.gov/9668046/), [Towne et al. 2005](https://pubmed.ncbi.nlm.nih.gov/16272315/); Leu/hydrophobic preferred, tolerates Pro |
 | `lap3-observed` | Exact-sequence source lookup | source observations | HeLa IFN-γ-induced LAP and purified LAP trimming of `QLESIINFEKL`; [Beninga et al. 1998](https://pubmed.ncbi.nlm.nih.gov/9668046/) |
 | `blmh-n-terminal` | Exposed N-terminal Met/Leu/Ala\|X preference | permissive | Cytosolic human BLMH (`Q13867`); [Brömme et al. 1996](https://pubmed.ncbi.nlm.nih.gov/8639621/), [O'Farrell et al. 1999](https://pubmed.ncbi.nlm.nih.gov/10404591/), [Stoltze et al. 2000](https://pubmed.ncbi.nlm.nih.gov/11062501/), [Towne et al. 2007](https://pubmed.ncbi.nlm.nih.gov/17513741/); broad cysteine aminopeptidase |
 | `prep-pro` | Internal X-Pro\|X | required | PREP/POP, conservative 4–30-residue domain; [human profiling](https://pubmed.ncbi.nlm.nih.gov/22750443/); flanking preferences omitted |
 | `erap2-basic` | N-terminal Arg/Lys\|X preference | preferred | ERAP2 in ER; [biochemistry](https://pubmed.ncbi.nlm.nih.gov/12799365/), [peptide structures](https://pubmed.ncbi.nlm.nih.gov/26381406/); not a full-context predictor |
-| `thop1-observed` | Exact-sequence source lookup | source observations | Cytosolic THOP1 (v2); [Knight et al. 1995](https://pubmed.ncbi.nlm.nih.gov/7755557/) `(GPL)n`/bradykinin and [Šarić et al. 2001](https://pubmed.ncbi.nlm.nih.gov/11479311/) `SIINFEKL` |
+| `thop1-observed` | Exact-sequence/modification source lookup | source observations | Cytosolic THOP1 (v3); [Knight et al. 1995](https://pubmed.ncbi.nlm.nih.gov/7755557/) `(GPL)n`, `(Gly-Hyp-Leu)6` (4-Hyp non-cleavage), and bradykinin; [Šarić et al. 2001](https://pubmed.ncbi.nlm.nih.gov/11479311/) `SIINFEKL` |
 | `nln-observed` | Exact-sequence source lookup | source observations | Cytosolic NLN; [human neurolysin structures and LC-MS](https://pubmed.ncbi.nlm.nih.gov/39117724/) |
 | `lnpep-observed` | Exact-sequence source lookup | source observations | Endosomal LNPEP/IRAP; [Georgiadou et al. 2010](https://pubmed.ncbi.nlm.nih.gov/20592285/) |
 | `ctsl-p2-aromatic` | Internal P2 (Phe/Tyr/Trp)-X\|X preference, explicitly active enzyme | preferred | Endosomal human CTSL; [Biniossek et al. 2011](https://doi.org/10.1021/pr200621z) ([erratum](https://doi.org/10.1021/pr201080h)), [Vidmar et al. 2017](https://doi.org/10.15252/embj.201796750), [Yoon et al. 2023](https://pmc.ncbi.nlm.nih.gov/articles/PMC10399199/); non-aromatic P2 sites can still be cut |
@@ -482,16 +483,16 @@ a second ER enzyme. Its source digested peptides at pH 8.0 with purified
 enzyme, so the records describe that experiment, not an acidified endosome.
 
 The packaged intracellular reference contains 70 source observations (61
-positive and 9 negative) across 16 active models, producing 76 comparable
-reproduction checks with zero mismatches. Three records intentionally remain
-unscored or unsupported: amidated substance P abstains because C-amidation is
-outside `app1-xp`'s documented input domain, and two non-canonical negative
-controls (`(Gly-Hyp-Leu)6` with 4-hydroxyproline for THOP1 from
+positive and 9 negative) across 16 active models, producing 78 comparable
+reproduction checks with zero mismatches. One record intentionally remains
+unscored: amidated substance P abstains because C-amidation is outside
+`app1-xp`'s documented input domain. The two modified negative controls
+(`(Gly-Hyp-Leu)6` with 4-hydroxyproline for THOP1 from
 [Knight et al. 1995](https://pubmed.ncbi.nlm.nih.gov/7755557/), and `dSA-GLP-1`
 with Aib8, D-Ser18, and D-Ala25 for IDE from [Zhang et al. 2026](https://doi.org/10.1126/sciadv.aeh4670))
-return `status="unsupported"` (`Unrepresented chemistry`). `PeptideInput` stays
-strictly canonical 20 L-amino acids: non-canonical chemistries are retained
-explicitly in benchmark panels rather than stripping modifications.
+are represented as exact HUPO-PSI ProForma 2.0 `PeptideInput` records and
+reproduced by `thop1-observed` and `ide-observed`, while canonical-only motif
+rules and sequence models continue to abstain on modified peptidoforms.
 
 The resistant IRAP precursor from Georgiadou 2010 Figure 3F is curated as
 `DIRSSVQNKL`, matching the paper's results text, Table I, IEDB epitope 28403
@@ -499,8 +500,9 @@ The resistant IRAP precursor from Georgiadou 2010 Figure 3F is curated as
 the Figure 3F caption spelling `DIRSSQVNKL` is a `VQ`/`QV` transposition typo
 and remains excluded.
 
-For THOP1, `thop1-observed` (v2) now adds mature ovalbumin epitope `SIINFEKL`
-degradation from [Šarić et al. 2001](https://pubmed.ncbi.nlm.nih.gov/11479311/),
+For THOP1, `thop1-observed` (v3) covers `(GPL)n`, bradykinin, `(Gly-Hyp-Leu)6`
+4-hydroxyproline non-cleavage ([Knight et al. 1995](https://pubmed.ncbi.nlm.nih.gov/7755557/)),
+and mature ovalbumin epitope `SIINFEKL` degradation from [Šarić et al. 2001](https://pubmed.ncbi.nlm.nih.gov/11479311/),
 while keeping the broader epitope-substrate landscape explicit: Šarić 2001 and
 [York et al. 2003](https://pubmed.ncbi.nlm.nih.gov/12648459/) report rapid
 destruction limiting class I presentation, [Portaro et al. 1999](https://pubmed.ncbi.nlm.nih.gov/10049756/)

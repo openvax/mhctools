@@ -110,6 +110,10 @@ class ITCellCleavage(QuantitativeCleavageMixin):
         if peptide.n_term != "free" or peptide.c_term != "free":
             return CleavageResult(peptide, self.model,
                                   unsupported_reason="ITCell requires canonical sequence with assumed free termini")
+        if peptide.modifications or peptide.unlocalized_modifications:
+            return CleavageResult(
+                peptide, self.model,
+                unsupported_reason="ITCell requires unmodified canonical sequence without residue modifications")
         if len(peptide.sequence) < 2:
             return CleavageResult(peptide, self.model, unsupported_reason="No internal peptide bond")
         padded = "XXX" + peptide.sequence + "XXX"

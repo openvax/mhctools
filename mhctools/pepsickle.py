@@ -382,8 +382,13 @@ class Pepsickle(ProteasomePredictor):
         """
         peptides = tuple(coerce_peptide(p) for p in peptides)
         model = self.cleavage_model()
-        eligible = {p.sequence for p in peptides
-                    if p.n_term in ("free", "unknown") and p.c_term in ("free", "unknown")}
+        eligible = {
+            p.sequence for p in peptides
+            if p.n_term in ("free", "unknown")
+            and p.c_term in ("free", "unknown")
+            and not p.modifications
+            and not p.unlocalized_modifications
+        }
         scores = self.cleavage_probs_many(sorted(eligible))
         return tuple(self._canonical_result(peptide, model, scores.get(peptide.sequence))
                      for peptide in peptides)
@@ -395,6 +400,14 @@ class Pepsickle(ProteasomePredictor):
                 model,
                 unsupported_reason=(
                     "Pepsickle does not model modified terminal chemistry"
+                ),
+            )
+        if peptide.modifications or peptide.unlocalized_modifications:
+            return CleavageResult(
+                peptide,
+                model,
+                unsupported_reason=(
+                    "Pepsickle does not model modified residues"
                 ),
             )
         if len(scores) != len(peptide.sequence):

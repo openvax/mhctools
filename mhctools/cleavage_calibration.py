@@ -290,6 +290,12 @@ class BondCleavageCalibration:
                 % (peptide.n_term, peptide.c_term, self.domain.chemistry)
             )
             return output
+        if peptide.modifications or peptide.unlocalized_modifications:
+            output["reason"] = (
+                "Residue modifications are outside calibrated chemistry %s"
+                % (self.domain.chemistry,)
+            )
+            return output
         if isinstance(bond, bool) or not isinstance(bond, int) or not 1 <= bond < len(peptide.sequence):
             output["reason"] = "Bond %r is not an internal peptide bond" % (bond,)
             return output

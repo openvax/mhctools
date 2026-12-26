@@ -66,6 +66,9 @@ def make_parser():
                         help="With --list-models, emit the full JSON catalog "
                              "instead of the human-readable table")
     parser.add_argument("--sequence", action="append", help="Canonical linear L-peptide; repeat for multiple inputs")
+    parser.add_argument("--proforma", action="append",
+                        help="HUPO-PSI ProForma 2.0 peptidoform (e.g. 'GP[Hydroxyl]L' "
+                             "or '[Acetyl]-PEPTIDE-[Amidated]'); repeat for multiple inputs")
     parser.add_argument("--model", action="append",
                         help="Exact model name (see --list-models); repeat to "
                              "select multiple models. Defaults to every "
@@ -73,10 +76,12 @@ def make_parser():
                              "models needing a fetched asset (eramer-step) "
                              "must be named explicitly.")
     parser.add_argument("--compartment", help="Filter enzyme locations: serum, plasma, extracellular, cytosol, er, endosome")
-    parser.add_argument("--n-term", choices=("free", "acetylated", "unknown"),
+    parser.add_argument("--n-term",
+                        choices=("free", "acetylated", "pyroglutamyl", "formylated", "unknown"),
                         help="N-terminal chemistry of the input peptide "
                              "(default: free)")
-    parser.add_argument("--c-term", choices=("free", "amidated", "unknown"),
+    parser.add_argument("--c-term",
+                        choices=("free", "amidated", "methyl_ester", "amc", "acc", "pna", "unknown"),
                         help="C-terminal chemistry of the input peptide "
                              "(default: free)")
     parser.add_argument("--source-id",
@@ -104,7 +109,8 @@ def main(argv=None):
     from mhctools.peptide_input import PeptideInput
     from mhctools.peptidases import cleavage_models, predict_cleavage
     if args.input:
-        if (args.sequence or args.model or args.compartment or args.list_models or args.json or
+        if (args.sequence or args.proforma or args.model or args.compartment or
+                args.list_models or args.json or
                 args.n_term is not None or args.c_term is not None or args.source_id is not None or
                 args.source_start is not None or args.enzyme_state):
             parser.error("--input defines all batch inputs/scenarios and cannot be combined with scalar options")
@@ -128,7 +134,7 @@ def main(argv=None):
     if args.html:
         parser.error("--html requires --input batch mode")
     if args.list_models:
-        if (args.sequence or args.model or args.compartment or
+        if (args.sequence or args.proforma or args.model or args.compartment or
                 args.n_term is not None or args.c_term is not None or
                 args.source_id is not None or args.source_start is not None or
                 args.enzyme_state):
@@ -144,11 +150,15 @@ def main(argv=None):
             "schema_version": 2,
         }
     else:
-        if not args.sequence:
-            parser.error("Provide --sequence or --list-models")
+        if not args.sequence and not args.proforma:
+            parser.error("Provide --sequence, --proforma, or --list-models")
+        if args.proforma and args.sequence:
+            parser.error("--proforma cannot be combined with --sequence")
+        if args.proforma and (args.n_term is not None or args.c_term is not None):
+            parser.error(
+                "--proforma already encodes terminal chemistry and cannot be "
+                "combined with --n-term or --c-term")
         try:
-            n_term = args.n_term if args.n_term is not None else "free"
-            c_term = args.c_term if args.c_term is not None else "free"
             source_start = (
                 args.source_start if args.source_start is not None else 0)
             states = {}
@@ -157,14 +167,34 @@ def main(argv=None):
                 if enzyme in states:
                     raise ValueError("Duplicate enzyme state for %s" % enzyme)
                 states[enzyme] = state
+            if args.proforma:
+                inputs = [
+                    PeptideInput.from_proforma(
+                        text,
+                        source_sequence_name=args.source_id,
+                        source_start=source_start,
+                    )
+                    for text in args.proforma
+                ]
+            else:
+                n_term = args.n_term if args.n_term is not None else "free"
+                c_term = args.c_term if args.c_term is not None else "free"
+                inputs = [
+                    PeptideInput(
+                        seq, n_term, c_term,
+                        source_sequence_name=args.source_id,
+                        source_start=source_start,
+                    )
+                    for seq in args.sequence
+                ]
             predictions = [
                 prediction
-                for seq in args.sequence
-                for prediction in predict_cleavage(PeptideInput(
-                    seq, n_term, c_term, source_sequence_name=args.source_id,
-                    source_start=source_start),
+                for peptide_input in inputs
+                for prediction in predict_cleavage(
+                    peptide_input,
                     models=args.model, compartment=args.compartment,
-                    enzyme_states=states)]
+                    enzyme_states=states)
+            ]
             result = _compact_report(predictions)
         except Exception as error:
             # Deliberately broad: this is the CLI's user-facing error

@@ -109,18 +109,28 @@ uses its own upstream predictions.
 
 [`TCR`][mhctools.TCR] carries receptor sequences and gene identifiers.
 [`PeptideInput`][mhctools.PeptideInput] records a peptide's sequence, terminal
-chemistry, attachments, and source occurrence.
+chemistry, HUPO-PSI ProForma 2.0 modifications, attachments, and source
+occurrence, with [`parse_proforma()`][mhctools.parse_proforma],
+[`format_proforma()`][mhctools.format_proforma], and
+[`parse_hitlist_peptidoform()`][mhctools.parse_hitlist_peptidoform].
 [`PeptideContext`][mhctools.PeptideContext] adds study, formulation, and assay
 context when those details are known.
 
 See [input shapes](predictors/index.md#input-shapes), the
 [TCR guide](predictors/tcr.md), and [peptide exposure inputs](exposure-results.md).
-Source: [TCR types](https://github.com/openvax/mhctools/blob/master/mhctools/tcr.py)
-and [peptide types](https://github.com/openvax/mhctools/blob/master/mhctools/peptide_input.py).
+Source: [TCR types](https://github.com/openvax/mhctools/blob/master/mhctools/tcr.py),
+[peptide types](https://github.com/openvax/mhctools/blob/master/mhctools/peptide_input.py),
+and [ProForma parser](https://github.com/openvax/mhctools/blob/master/mhctools/proforma.py).
 
 ::: mhctools.TCR
 
 ::: mhctools.PeptideInput
+
+::: mhctools.parse_proforma
+
+::: mhctools.format_proforma
+
+::: mhctools.parse_hitlist_peptidoform
 
 ::: mhctools.PeptideContext
 
