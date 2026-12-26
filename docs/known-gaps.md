@@ -54,17 +54,19 @@ for the evidence available for each comparison.
   [#476](https://github.com/openvax/mhctools/issues/476)
 - **Paywalled intracellular peptidase tables and BLMH substrate catalog.**
   Cytosolic models and source-observation catalogs now cover NRDC
-  (`nrdc-dibasic`, `nrdc-observed`), IDE (`ide-observed`, deliberately without
-  a linear motif rule), LAP3 (`lap3-n-terminal`, `lap3-observed`), BLMH
-  (`blmh-n-terminal`), TPP2 (`tpp2-tripeptidyl`, `tpp2-observed`), NPEPPS
-  (`npepps-n-terminal`, `npepps-observed`), and `THOP1` (`thop1-observed` v2,
-  adding `SIINFEKL`), while keeping `PeptideInput` canonical and preserving
-  non-canonical negatives (`(Gly-Hyp-Leu)6` 4-Hyp, `dSA-GLP-1` Aib/D-amino
-  acids) as explicit `unsupported` benchmark records. Remaining paywalled
-  primary tables are Portaro 1999 (13 THOP1 epitopes, canonical THOP1
-  non-cleavages), Šarić 2001 (remaining 4 epitopes), Lévy 2002 (RU1 precursor
-  trimming by purified TPP2/NPEPPS), York 2006 (long TPP2 precursors), and
-  purified human BLMH peptide precursor sequences.
+  (`nrdc-dibasic`, `nrdc-observed`), IDE (`ide-observed` v2, deliberately
+  without a linear motif rule), LAP3 (`lap3-n-terminal`, `lap3-observed`),
+  BLMH (`blmh-n-terminal`), TPP2 (`tpp2-tripeptidyl`, `tpp2-observed`), NPEPPS
+  (`npepps-n-terminal`, `npepps-observed`), and `THOP1` (`thop1-observed` v3,
+  adding `SIINFEKL` and the ProForma-represented `(Gly-Hyp-Leu)6` 4-Hyp
+  non-cleavage). `PeptideInput` now carries HUPO-PSI ProForma 2.0
+  modifications so exact source catalogs reproduce `(Gly-Hyp-Leu)6` and
+  `dSA-GLP-1` while canonical-only motif and sequence predictors abstain on
+  modified peptides. Remaining paywalled primary tables are Portaro 1999 (13
+  THOP1 epitopes, canonical THOP1 non-cleavages), Šarić 2001 (remaining 4
+  epitopes), Lévy 2002 (RU1 precursor trimming by purified TPP2/NPEPPS), York
+  2006 (long TPP2 precursors), and purified human BLMH peptide precursor
+  sequences.
   [#334](https://github.com/openvax/mhctools/issues/334)
 
 ## Benchmarks and validation

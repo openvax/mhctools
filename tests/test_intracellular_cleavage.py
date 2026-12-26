@@ -120,13 +120,15 @@ def test_intracellular_reference_reproduces_every_source_observation():
     report = evaluate_benchmark(measurements, predictions, evaluation="reproduction")
     comparable = [r for r in report["records"] if r["exclusion"] is None]
     unsupported = [r for r in report["records"] if r["exclusion"] == "unsupported"]
-    assert len(measurements) == 70 and len(comparable) == 76
+    assert len(measurements) == 70 and len(comparable) == 78
     assert all(r["measurement"]["value"] == r["prediction"]["value"] for r in comparable)
-    assert sum(r["measurement"]["value"] == 0 for r in comparable) == 7
-    assert {r["measurement"]["measurement_id"] for r in unsupported} == {
+    assert sum(r["measurement"]["value"] == 0 for r in comparable) == 9
+    assert unsupported == []
+    reproduced_ids = {r["measurement"]["measurement_id"] for r in comparable}
+    assert {
         "knight1995-thop1-ghypl6-noncanonical",
         "zhang2026-ide-dsa-glp1-noncanonical",
-    }
+    } <= reproduced_ids
     assert all(g["claim"] == "reproduction" for g in report["groups"])
     # Amidated substance P is outside the aminopeptidase P rule's documented input domain.
     amidated = [r for r in report["records"]

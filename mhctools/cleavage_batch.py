@@ -75,6 +75,19 @@ def normalize_cleavage_input(value):
     scope = value.setdefault("scope", "native_window")
     if scope not in ("native_window", "protein", "construct"):
         raise ValueError("scope must be native_window, protein or construct")
+    if "proforma" in value and "sequence" not in value:
+        parsed = PeptideInput.from_proforma(value["proforma"])
+        value["sequence"] = parsed.sequence
+        value.setdefault("n_term", parsed.n_term)
+        value.setdefault("c_term", parsed.c_term)
+        if parsed.modifications:
+            value.setdefault(
+                "modifications", [[pos, mod] for pos, mod in parsed.modifications]
+            )
+        if parsed.unlocalized_modifications:
+            value.setdefault(
+                "unlocalized_modifications", list(parsed.unlocalized_modifications)
+            )
     if "sequence" not in value:
         peptide = PeptideInput(value["peptide"]).sequence
         n_flank, c_flank = value["n_flank"], value["c_flank"]
@@ -93,6 +106,16 @@ def normalize_cleavage_input(value):
     value.setdefault("source_start", 0)
     value.setdefault("source_id", value["id"])
     parent = _peptide(value)
+    if "proforma" in value:
+        parsed_check = PeptideInput.from_proforma(value["proforma"])
+        if (
+            parent.sequence != parsed_check.sequence
+            or parent.n_term != parsed_check.n_term
+            or parent.c_term != parsed_check.c_term
+            or parent.modifications != parsed_check.modifications
+            or parent.unlocalized_modifications != parsed_check.unlocalized_modifications
+        ):
+            raise ValueError("Input chemistry fields contradict supplied proforma")
     if scope == "native_window" and (parent.n_term != "unknown" or parent.c_term != "unknown"):
         raise ValueError("Native windows do not establish molecular termini")
     epitope_ids = []
@@ -118,6 +141,8 @@ def normalize_cleavage_input(value):
 def _peptide(value):
     return PeptideInput(
         value["sequence"], n_term=value["n_term"], c_term=value["c_term"],
+        modifications=value.get("modifications", ()),
+        unlocalized_modifications=value.get("unlocalized_modifications", ()),
         source_sequence_name=value["source_id"], source_start=value["source_start"])
 
 

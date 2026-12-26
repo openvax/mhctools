@@ -143,9 +143,9 @@ def test_tpp2_npepps_and_thop1_new_source_observations():
     assert npepps_obs.unsupported_reason is None
     assert get_cleavage_model("npepps-n-terminal").predict("FAPGNYPAL").sites[0].status == "matched"
 
-    # Saric 2001: HeLa/recombinant THOP1 degrades SIINFEKL (v2 catalog; no pinned bond).
+    # Saric 2001: HeLa/recombinant THOP1 degrades SIINFEKL; Knight 1995 (Gly-Hyp-Leu)6 is non-cleaved (v3 catalog).
     thop1 = get_cleavage_model("thop1-observed")
-    assert thop1.model.version == "2"
+    assert thop1.model.version == "3"
     siin = thop1.predict("SIINFEKL")
     assert siin.substrate_observation == "cleavage_reported"
     assert not siin.sites
@@ -153,7 +153,7 @@ def test_tpp2_npepps_and_thop1_new_source_observations():
     assert dict(siin.conditions)["source_measurement_id"] == "saric2001-thop1-siinfekl"
 
 
-def test_noncanonical_intracellular_negatives_stay_explicitly_unsupported():
+def test_noncanonical_intracellular_negatives_reproduce_via_proforma_and_motifs_abstain():
     data = load_json_resource("intracellular_cleavage_reference.json")
     measurements = [AssayMeasurement(**m) for m in data["measurements"]]
     predictions = predict_cleavage_measurements(measurements, data["models"])
@@ -166,14 +166,24 @@ def test_noncanonical_intracellular_negatives_stay_explicitly_unsupported():
     ghypl6 = by_key[("knight1995-thop1-ghypl6-noncanonical", "thop1-observed")]
     assert ghypl6["measurement"]["chemistry"] == "linear_L_4Hyp_free"
     assert ghypl6["measurement"]["value"] == 0
-    assert ghypl6["exclusion"] == "unsupported"
-    assert ghypl6["prediction"]["reason"] == "Unrepresented chemistry"
+    assert ghypl6["exclusion"] is None
+    assert ghypl6["prediction"]["status"] == "scored"
+    assert ghypl6["prediction"]["value"] == 0
 
     dsa_glp1 = by_key[("zhang2026-ide-dsa-glp1-noncanonical", "ide-observed")]
     assert dsa_glp1["measurement"]["chemistry"] == "linear_Aib8_D_Ser18_D_Ala25_free"
     assert dsa_glp1["measurement"]["value"] == 0
-    assert dsa_glp1["exclusion"] == "unsupported"
-    assert dsa_glp1["prediction"]["reason"] == "Unrepresented chemistry"
+    assert dsa_glp1["exclusion"] is None
+    assert dsa_glp1["prediction"]["status"] == "scored"
+    assert dsa_glp1["prediction"]["value"] == 0
+
+    # Canonical-only motif rules still abstain on these modified peptidoforms.
+    ghypl6_input = PeptideInput.from_proforma("GP[Hydroxyl]L" * 6)
+    dsa_input = PeptideInput.from_proforma("HA[Aib]EGTFTSDVSS[D-Ser]YLEGQAA[D-Ala]KEFIAWLVKGRG")
+    for rule_name in ("dpp4-qpisa", "nrdc-dibasic", "lap3-n-terminal"):
+        rule = get_cleavage_model(rule_name)
+        assert rule.predict(ghypl6_input).unsupported_reason is not None
+        assert rule.predict(dsa_input).unsupported_reason is not None
 
 
 def test_cytosolic_peptidases_integrate_with_enzyme_predictor_and_batch(tmp_path):

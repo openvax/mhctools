@@ -263,6 +263,7 @@ def test_cli_list_models_can_write_json(capsys, tmp_path):
 
 @pytest.mark.parametrize("prediction_option", [
     ["--sequence", "HAE"],
+    ["--proforma", "GP[Hydroxyl]L"],
     ["--model", "dpp4-qpisa"],
     ["--compartment", "serum"],
     ["--n-term", "free"],

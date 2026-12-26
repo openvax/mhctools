@@ -211,6 +211,47 @@ _CLEAVAGE_CHEMISTRY = {
     "linear_L_C_amidated": ("free", "amidated"),
     "linear_L_N_acetylated_C_amidated": ("acetylated", "amidated"),
 }
+_DSA_GLP1_SEQUENCE = "HAEGTFTSDVSSYLEGQAAKEFIAWLVKGRG"
+_DSA_GLP1_MODIFICATIONS = ((2, "Aib"), (12, "D-Ser"), (19, "D-Ala"))
+
+
+def resolve_cleavage_peptide(sequence, chemistry):
+    """Build an exact ``PeptideInput`` for a supported benchmark chemistry string.
+
+    Supports canonical linear chemistry identifiers, explicitly mapped modified
+    peptidoform identifiers (``linear_L_4Hyp_free`` and
+    ``linear_Aib8_D_Ser18_D_Ala25_free``), and generic ``proforma:<ProForma>``
+    strings. Returns ``None`` for unrepresented chemistry identifiers so callers
+    emit an explicit ``unsupported`` record rather than stripping modifications.
+    """
+    from .peptide_input import PeptideInput
+
+    if chemistry in _CLEAVAGE_CHEMISTRY:
+        n_term, c_term = _CLEAVAGE_CHEMISTRY[chemistry]
+        return PeptideInput(sequence, n_term, c_term)
+    if chemistry == "linear_L_4Hyp_free":
+        mods = tuple(
+            (pos, "Hydroxyl") for pos, aa in enumerate(sequence, start=1) if aa == "P"
+        )
+        if not mods:
+            return None
+        return PeptideInput(sequence, "free", "free", modifications=mods)
+    if chemistry == "linear_Aib8_D_Ser18_D_Ala25_free":
+        if sequence != _DSA_GLP1_SEQUENCE:
+            return None
+        return PeptideInput(
+            sequence, "free", "free", modifications=_DSA_GLP1_MODIFICATIONS
+        )
+    if chemistry.startswith("proforma:"):
+        proforma_text = chemistry[len("proforma:"):]
+        peptide = PeptideInput.from_proforma(proforma_text)
+        if peptide.sequence != sequence:
+            raise ValueError(
+                "Measurement chemistry %r backbone sequence %r contradicts measurement sequence %r"
+                % (chemistry, peptide.sequence, sequence)
+            )
+        return peptide
+    return None
 
 
 def _validate_benchmark_inputs(measurements, predictions, lineages, evaluation):
@@ -525,19 +566,18 @@ def _predict_cleavage_measurement(
             status="not_assessed",
             reason="Source observations support binary reproduction checks only, not external prediction",
         )
-    if measurement.chemistry not in _CLEAVAGE_CHEMISTRY:
-        return BenchmarkPrediction(**kwargs, status="unsupported", reason="Unrepresented chemistry")
     try:
-        from .peptide_input import PeptideInput
         from .peptidases import get_cleavage_model
 
-        n_term, c_term = _CLEAVAGE_CHEMISTRY[measurement.chemistry]
+        peptide = resolve_cleavage_peptide(measurement.sequence, measurement.chemistry)
+        if peptide is None:
+            return BenchmarkPrediction(**kwargs, status="unsupported", reason="Unrepresented chemistry")
         selected = (
             get_cleavage_model(name, enzyme_state=dict(measurement.conditions).get("enzyme_state"))
             if getattr(predictor, "requires_activation", False)
             else predictor
         )
-        result = selected.predict(PeptideInput(measurement.sequence, n_term, c_term))
+        result = selected.predict(peptide)
         if is_reference and measurement.endpoint == "substrate_depletion":
             return _predict_substrate_depletion(kwargs, result)
         return _predict_site_cleavage(kwargs, measurement, name, result, is_reference)
@@ -551,8 +591,10 @@ def _predict_cleavage_measurement(
 def predict_cleavage_measurements(measurements, models):
     """Run site models against explicit measurements; unassessed bonds abstain.
 
-    Only the exact canonical chemistry identifiers below can be represented
-    by PeptideInput; all other chemistry remains an unsupported record.
+    Supported canonical chemistry identifiers, mapped modified peptidoforms,
+    and ``proforma:<ProForma>`` strings are resolved into exact
+    ``PeptideInput`` records; unrepresented chemistry strings remain
+    explicit ``unsupported`` records.
     """
     measurements = list(measurements)
     predictions = []

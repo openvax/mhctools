@@ -167,6 +167,9 @@ def estimate_assay_parent_fraction(peptide, *, enzyme, minutes=None, conditions=
     if peptide.n_term != "free" or peptide.c_term not in ("free", "amidated"):
         output["reason"] = "Requires an exposed free N terminus and free or amidated C terminus"
         return _condition_estimate(output, enzyme=enzyme, conditions=conditions)
+    if peptide.modifications or peptide.unlocalized_modifications:
+        output["reason"] = "Requires unmodified canonical residues without residue modifications"
+        return _condition_estimate(output, enzyme=enzyme, conditions=conditions)
     if not 11 <= len(peptide.sequence) <= 42:
         output["reason"] = "Source includes only 11-42-residue peptides"
         return _condition_estimate(output, enzyme=enzyme, conditions=conditions)

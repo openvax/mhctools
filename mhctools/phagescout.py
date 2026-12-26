@@ -217,6 +217,10 @@ class PhageScout(QuantitativeCleavageMixin):
         if peptide.n_term != "free" or peptide.c_term != "free":
             return CleavageResult(peptide, self.model, unsupported_reason=
                                   "PhageScout terminal chemistry effects are unestablished; assumed free termini required")
+        if peptide.modifications or peptide.unlocalized_modifications:
+            return CleavageResult(
+                peptide, self.model,
+                unsupported_reason="PhageScout requires unmodified canonical sequence without residue modifications")
         if len(peptide.sequence) < 2:
             return CleavageResult(peptide, self.model, unsupported_reason="No internal peptide bond")
         sites, missing = [], {}
