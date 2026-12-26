@@ -224,6 +224,7 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 |---|---|---|
 | [PhageScout sequence profiles](cleavage/phagescout.md) | none | canonical sequence; human ELANE/CTSG, inferred site contexts |
 | [ITCell cathepsin profiles](cleavage/itcell.md) | none | canonical sequence; B/S internal, H initial N-terminal trimming |
+| [MEROPS protease PWMs](cleavage/merops.md) | none | canonical free-terminal sequence; human CTSL/LGMN/F2/PLG (F2 and PLG require active state) |
 | [CleaveNet](cleavage/cleavenet.md) | none | whole substrates or ten-residue windows; dedicated native result |
 | [Pepsickle](predictors/processing.md#pepsickle) | none | peptides with ≥3 C-flank residues or complete proteins |
 | [NetChop](predictors/processing.md#netchop) | none | peptides (flanks recommended) |
@@ -250,6 +251,15 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 - Prediction kinds: `endolysosomal_cleavage`
 - Default scanning lengths: 2+; missing flanks contribute zero as in author code
 - Installation: bundled human B/S/H profiles, verified with `mhctools fetch itcell`
+- License: open
+
+### MEROPS protease PWMs
+
+- Python classes: `MEROPSCleavage`
+- CLI names: (none)
+- Prediction kinds: `endolysosomal_cleavage`, `antigen_processing`
+- Default scanning lengths: 2+; absent terminal flanks contribute zero
+- Installation: bundled EMBL-EBI MEROPS LGPL-2.1 P4-P4' count profiles; no external runtime
 - License: open
 
 ### CleaveNet

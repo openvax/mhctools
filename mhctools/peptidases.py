@@ -680,7 +680,7 @@ class _CleavageCatalog:
     default_compartments: frozenset
     default_names_by_compartment: dict
     entries_by_name: dict
-    rules_by_name: dict
+    activatable_models: dict
     activatable: dict
 
 
@@ -699,6 +699,7 @@ def _cleavage_catalog():
 
     from .eramer_cleavage import ERAMERCleavage
     from .itcell_cleavage import ITCELL_MODELS, ITCellCleavage
+    from .merops_cleavage import MEROPS_MODELS, MEROPSCleavage, load_merops_profiles
     from .pepsickle import PEPSICKLE_MODELS, Pepsickle, PepsickleCleavage
     from .phagescout import PHAGESCOUT_MODELS, PHAGESCOUT_OPTIONAL_MODELS, PhageScout
 
@@ -707,6 +708,7 @@ def _cleavage_catalog():
         + tuple(rule.model for rule in rules)
         + tuple(reference.model for reference in references)
         + tuple(ITCellCleavage.catalog_model(**settings) for settings in ITCELL_MODELS.values())
+        + tuple(MEROPSCleavage.catalog_model(**settings) for settings in MEROPS_MODELS.values())
         + tuple(PhageScout.catalog_model(**settings) for settings in PHAGESCOUT_MODELS.values())
     )
     optional_models = (
@@ -737,6 +739,20 @@ def _cleavage_catalog():
         register(reference.model.name, ("reference", reference))
     for name, settings in ITCELL_MODELS.items():
         register(name, ("factory", lambda s=settings: ITCellCleavage(**s)))
+    merops_profiles = load_merops_profiles()["profiles"]
+    for name, settings in MEROPS_MODELS.items():
+        if merops_profiles[settings["enzyme"]]["requires_activation"]:
+            register(
+                name,
+                (
+                    "activatable_factory",
+                    lambda enzyme_state=None, s=settings: MEROPSCleavage(
+                        **s, enzyme_state=enzyme_state
+                    ),
+                ),
+            )
+        else:
+            register(name, ("factory", lambda s=settings: MEROPSCleavage(**s)))
     for name, settings in {**PHAGESCOUT_MODELS, **PHAGESCOUT_OPTIONAL_MODELS}.items():
         register(name, ("factory", lambda s=settings: PhageScout(**s)))
     register("eramer-step", ("factory", ERAMERCleavage))
@@ -756,11 +772,13 @@ def _cleavage_catalog():
             for comp in default_compartments
         },
     }
-    rules_by_name = {rule.model.name: rule for rule in rules}
+    activatable_models = {}
     activatable_map = {}
-    for rule in rules:
-        if rule.requires_activation:
-            activatable_map.setdefault(rule.model.enzyme, []).append(rule.model.name)
+    for model in all_models:
+        kind, target = entries_by_name[model.name]
+        if (kind == "rule" and target.requires_activation) or kind == "activatable_factory":
+            activatable_models[model.name] = model.enzyme
+            activatable_map.setdefault(model.enzyme, []).append(model.name)
     activatable = {enzyme: tuple(names) for enzyme, names in activatable_map.items()}
 
     catalog = _CleavageCatalog(
@@ -769,7 +787,7 @@ def _cleavage_catalog():
         default_compartments=default_compartments,
         default_names_by_compartment=default_names_by_compartment,
         entries_by_name=entries_by_name,
-        rules_by_name=rules_by_name,
+        activatable_models=activatable_models,
         activatable=activatable,
     )
     _CATALOG_CACHE = (rules, references, catalog)
@@ -784,8 +802,7 @@ def cleavage_models(include_optional=False):
 
 def cleavage_model_requires_activation(name):
     """Return True if the named built-in cleavage model requires an explicit enzyme_state."""
-    rule = _cleavage_catalog().rules_by_name.get(name)
-    return bool(rule is not None and rule.requires_activation)
+    return name in _cleavage_catalog().activatable_models
 
 
 def get_cleavage_model(name, *, enzyme_state=None):
@@ -794,9 +811,10 @@ def get_cleavage_model(name, *, enzyme_state=None):
     Every source of models (the scored singletons, the motif rules, and
     the reference catalog) is checked for collisions before any is returned.
 
-    ``enzyme_state`` is accepted only for a rule that declares
-    ``requires_activation``; which rule that is can change as new activation-
-    gated enzymes are curated, so this is checked per rule, not by name.
+    ``enzyme_state`` is accepted only for a model that declares
+    ``requires_activation``; which models require activation can change as new
+    activation-gated enzymes are curated, so this is checked per model, not by
+    name.
     """
     catalog = _cleavage_catalog()
     entry = catalog.entries_by_name.get(name)
@@ -804,6 +822,8 @@ def get_cleavage_model(name, *, enzyme_state=None):
         raise ValueError("Unknown cleavage model %r; choices: %s" % (
             name, ", ".join(model.name for model in catalog.all_models)))
     kind, target = entry
+    if kind == "activatable_factory":
+        return target(enzyme_state=enzyme_state)
     if kind == "factory":
         if enzyme_state is not None:
             raise ValueError("Explicit enzyme state is not supported for %s" % name)
@@ -847,10 +867,10 @@ def predict_cleavage(peptide, models=None, compartment=None, *, enzyme_states=No
                 enzyme, " or ".join(state_models)))
     results = []
     for name in models:
-        rule = catalog.rules_by_name.get(name)
+        activatable_enzyme = catalog.activatable_models.get(name)
         state = (
-            enzyme_states.get(rule.model.enzyme)
-            if rule is not None and rule.requires_activation
+            enzyme_states.get(activatable_enzyme)
+            if activatable_enzyme is not None
             else None
         )
         predictor = get_cleavage_model(name, enzyme_state=state)

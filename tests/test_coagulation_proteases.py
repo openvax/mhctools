@@ -244,11 +244,11 @@ def test_predict_cleavage_and_batch_handle_coagulation_rules_and_references(tmp_
     assert enzymes.PLG.enzyme == "PLG"
     f2_preds = EnzymePredictor("F2").predict("LTPRGVRL", enzyme_state="active")
     assert set(f2_preds.by_model) == {
-        "thrombin-p2-pro", "thrombin-p3prime-arg", "thrombin-observed",
+        "thrombin-p2-pro", "thrombin-p3prime-arg", "thrombin-observed", "merops-f2-pwm",
     }
     plg_preds = EnzymePredictor("PLG").predict("ISGGGYRARPAKA", enzyme_state="active")
     assert set(plg_preds.by_model) == {
-        "plasmin-p1-lys-extended", "plasmin-p1-arg-extended", "plasmin-observed",
+        "plasmin-p1-lys-extended", "plasmin-p1-arg-extended", "plasmin-observed", "merops-plg-pwm",
     }
 
     report = predict_cleavage_batch(

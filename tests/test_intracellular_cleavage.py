@@ -96,7 +96,7 @@ def test_compartments_separate_cytosolic_and_endosomal_enzymes():
     assert {r.model.enzyme for r in endosomal} == {
         "LNPEP", "CTSL", "LGMN", "Cathepsin B", "Cathepsin S", "Cathepsin H",
     }
-    assert len(endosomal) == 15  # IRAP/CTSL/LGMN rules+lookups plus nine ITCell profiles.
+    assert len(endosomal) == 17  # IRAP/CTSL/LGMN rules+lookups, nine ITCell profiles, two MEROPS PWMs.
     lnpep_res = next(r for r in endosomal if r.model.name == "lnpep-observed")
     assert [s.bond for s in lnpep_res.sites] == [1]
     with pytest.raises(ValueError, match="not annotated"):
