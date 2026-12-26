@@ -77,6 +77,7 @@ _UNREGISTERED_BY_DESIGN = {
     "ITCellCleavage",
     "MEROPSCleavage",
     "PhageScout",
+    "ProteaseAssayPWM",
     # Whole-substrate results and ensembles, served by `mhctools cleavenet`.
     "CleaveNet",
     # Paired SNV (mut_peptide, ref_peptide) immunogenicity predictor requires

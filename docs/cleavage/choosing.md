@@ -98,8 +98,12 @@ For broader candidate screening, select
 CPN or activated CPB2 for a C-terminal Lys/Arg; ACE for ordinary C-terminal
 dipeptide removal; aminopeptidase P for N-terminal X-Pro; or FAP for its
 N-terminal Ala/Pro and internal Gly-Pro activities. MME, ENPEP, and ANPEP provide narrower preference
-flags. Preserve terminal chemistry and, for CPB2, the explicit active-enzyme
-assumption.
+flags. For activation-gated coagulation, fibrinolysis, and contact-system
+proteases, continuous P4–P4′ PWMs are available via
+[primary-assay protease PWMs](protease-pwms.md) (`kretz-f2-pwm`,
+`mspms-klkb1-pwm`) and [MEROPS protease PWMs](merops.md) (`merops-f2-pwm`,
+`merops-plg-pwm`) alongside their motif rules and exact-source lookups.
+Preserve terminal chemistry and explicit active-enzyme assumptions.
 
 Use `--compartment extracellular` for the broader annotated panel, or select
 `serum` or `plasma` deliberately. These filters establish neither enzyme

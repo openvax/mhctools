@@ -63,7 +63,7 @@ rule reports binary motif matches, never numerical cleavage probabilities.
 The built-in `mme-hydrophobic` rule already covers the example above; custom rules should
 retain the assay and limits supported by their own references.
 
-The default panel evaluates all 72 built-in models and returns separate
+The default panel evaluates all 74 built-in models and returns separate
 results. `--model` and `--sequence` can be repeated. `--list-models` prints a
 compact discovery table; add `--json` for its full machine-readable catalog.
 Nine bundled [ITCell cathepsin profiles](itcell.md) add human B/S internal
@@ -88,6 +88,15 @@ plasmin (`merops-plg-pwm`, activation-gated).
 | `merops-lgmn-pwm` | Human legumain/AEP (`LGMN`, `C13.004`, endosome; n=2,261 sites, pooled acidic pH) | Sum of log2 Dirichlet-smoothed profile/background ratios |
 | `merops-f2-pwm` | Human alpha-thrombin (`F2`, `S01.217`, plasma/serum/extracellular; n=140 sites, requires `enzyme_state="active"`) | Sum of log2 Dirichlet-smoothed profile/background ratios |
 | `merops-plg-pwm` | Human plasmin (`PLG`, `S01.233`, plasma/serum/extracellular; n=120 sites, requires `enzyme_state="active"`) | Sum of log2 Dirichlet-smoothed profile/background ratios |
+
+Two bundled [primary-assay protease PWMs](protease-pwms.md) add activation-gated
+continuous P4–P4′ specificity scoring derived directly from open primary
+high-throughput profiling datasets:
+
+| Primary-assay PWM models | Enzyme and scope | Native score |
+| --- | --- | --- |
+| `kretz-f2-pwm` | Human alpha-thrombin (`F2`, `P00734`, plasma/serum/extracellular; 9,043 enriched NNK 6-mers from Kretz/Tomberg 2018, requires `enzyme_state="active"`) | Sum of log2 Dirichlet-smoothed profile/background ratios |
+| `mspms-klkb1-pwm` | Human plasma kallikrein (`KLKB1`, `P03952`, plasma/serum/extracellular; 99 MSP-MS sites across 2,847 bonds from MassIVE `MSV000081747`, C/M unassayed = `0.0`, requires `enzyme_state="active"`) | Sum of log2 Dirichlet-smoothed profile/background ratios |
 
 Ten bundled [PhageScout sequence profiles](phagescout.md) add separate human
 ELANE and CTSG native scores.
@@ -198,6 +207,8 @@ Strictness grades are explained in [reading the evidence](evidence.md#how-strict
 | `thrombin-p2-pro` | Internal P2-Pro + P1-Arg + small P1′ (Gly/Ala/Ser/Thr) + non-acidic P2′, explicitly active enzyme | preferred | Human alpha-thrombin (`F2`); [Gallwitz et al. 2012](https://doi.org/10.1371/journal.pone.0031756), [Ng et al. 2011](https://pubmed.ncbi.nlm.nih.gov/22050556/), [Tomberg et al. 2018](https://pmc.ncbi.nlm.nih.gov/articles/PMC5809430/); P2 Pro is not universally required (see `thrombin-p3prime-arg`) |
 | `thrombin-p3prime-arg` | Internal cooperative P3′ Arg/Lys with small/aliphatic/Pro P2 + P1-Arg + small P1′ + non-acidic P2′, explicitly active enzyme | preferred | Human alpha-thrombin (`F2`); [Gallwitz et al. 2012](https://doi.org/10.1371/journal.pone.0031756), [Ng et al. 2011](https://pubmed.ncbi.nlm.nih.gov/22050556/), [Tomberg et al. 2018](https://pmc.ncbi.nlm.nih.gov/articles/PMC5809430/); captures non-P2-Pro fibrinogen Aα/Bβ sites and dual-feature consensus |
 | `merops-f2-pwm` | Internal P4–P4′ Dirichlet-smoothed PWM score, explicitly active enzyme | scored | Human alpha-thrombin ([MEROPS S01.217](merops.md)); 140 experimental sites; requires `enzyme_state="active"` |
+| `kretz-f2-pwm` | Internal P4–P4′ Dirichlet-smoothed PWM score, explicitly active enzyme | scored | Human alpha-thrombin ([primary-assay PWM](protease-pwms.md)); 9,043 enriched NNK 6-mers from [Kretz, Tomberg et al. 2018](https://doi.org/10.1038/s41598-018-21021-9) / [Zenodo 16787589](https://doi.org/10.5281/zenodo.16787588); requires `enzyme_state="active"` |
+| `mspms-klkb1-pwm` | Internal P4–P4′ Dirichlet-smoothed PWM score, explicitly active enzyme | scored | Human plasma kallikrein ([primary-assay PWM](protease-pwms.md)); 99 MSP-MS cleavage sites from [Leontovyč et al. 2018](https://doi.org/10.1371/journal.pntd.0006446) / [MassIVE MSV000081747](https://massive.ucsd.edu/ProteoSAFe/dataset.jsp?task=MSV000081747); unassayed C and canonical M receive `0.0`; requires `enzyme_state="active"` |
 | `thrombin-observed` | Exact-sequence source lookup | source observations | Human alpha-thrombin 2xTrx linker substitution series (positives and 0% negatives) and physiological FGA/FGB/PAR-1/FXIII-A sites; [Gallwitz et al. 2012](https://doi.org/10.1371/journal.pone.0031756) |
 | `plasmin-p1-lys-extended` | Internal P4 (Lys/Val/Ile/Phe) + P2 (Phe/Tyr/Trp) + P1-Lys preference, explicitly active enzyme | preferred | Human plasmin (`PLG`) P1-Lys-fixed library; [Backes et al. 2000](https://doi.org/10.1038/nbt0200_187), [Swedberg & Harris 2011](https://pubmed.ncbi.nlm.nih.gov/21877690/); excludes Met substitution for Nle and leaves prime side unmeasured |
 | `plasmin-p1-arg-extended` | Internal non-(Asp/Glu/Pro) P3 + P2 (Phe/Tyr/Trp) + P1-Arg preference, explicitly active enzyme | preferred | Human plasmin (`PLG`) P1-Arg-fixed microarray and phage display; [Gosalia et al. 2006](https://www.seas.upenn.edu/~diamond/Pubs/2006_Gosalia_Biotech_Bioeng.pdf), [Hervio et al. 2000](https://doi.org/10.1016/s1074-5521(00)00125-3); separate from P1-Lys profile and aldehyde inhibitor Ki values |

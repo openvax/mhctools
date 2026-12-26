@@ -1,0 +1,119 @@
+{
+  "schema_version": 1,
+  "positions": [
+    "P4",
+    "P3",
+    "P2",
+    "P1",
+    "P1'",
+    "P2'",
+    "P3'",
+    "P4'"
+  ],
+  "dirichlet_pseudocount_total": 20.0,
+  "profiles": {
+    "kretz-f2-pwm": {
+      "enzyme": "F2",
+      "uniprot": "P00734",
+      "compartments": [
+        "plasma",
+        "serum",
+        "extracellular"
+      ],
+      "requires_activation": true,
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "source_url": "https://zenodo.org/api/records/16787589/files/ADAMTS13_Thrombin_6merdata.csv/content",
+      "source_record": "https://doi.org/10.5281/zenodo.16787588",
+      "attribution": "Kretz CA, Tomberg K, Van Esbroeck A, Yee A, Ginsburg D, Scientific Reports 8:2788 (2018); raw NNK 6-mer replicate counts re-deposited by Yu E, Kretz CA et al. on Zenodo 16787589 (CC BY 4.0)",
+      "filtering": "9,043 thrombin-specific enriched canonical 6-mers from 4,401,008 random NNK phage clones (THR3>=3, THR4>=3, THR3+THR4>=10, CPM >=4x over unselected input THR1+THR2 and >=4x over orthogonal ADAMTS13 control ADAM3+ADAM4); MAP-aligned across all six candidate P1 positions via 15-iteration EM to avoid single-Arg bias against P3'-Arg.",
+      "site_count": 9043,
+      "library_peptide_count": 4401008,
+      "unassayed_amino_acids": [],
+      "background_frequencies_source": "Exact unselected NNK random 6-mer phage library residue frequencies across 4,401,008 unique canonical hexamers (Zenodo 16787589)",
+      "background_frequencies": {
+        "A": 0.079532,
+        "C": 0.035268,
+        "D": 0.03974,
+        "E": 0.046108,
+        "F": 0.02015,
+        "G": 0.113634,
+        "H": 0.025154,
+        "I": 0.022878,
+        "K": 0.02336,
+        "L": 0.07648,
+        "M": 0.028164,
+        "N": 0.024306,
+        "P": 0.053741,
+        "Q": 0.030298,
+        "R": 0.100449,
+        "S": 0.087446,
+        "T": 0.049465,
+        "V": 0.083398,
+        "W": 0.037584,
+        "Y": 0.022845
+      },
+      "column_totals": [
+        3933,
+        5361,
+        6969,
+        9043,
+        7551,
+        6404,
+        5110,
+        3682
+      ],
+      "raw_counts": "A\t355\t324\t643\t2\t1924\t576\t354\t245\nC\t65\t94\t0\t3\t17\t47\t152\t102\nD\t73\t127\t1\t5\t2\t33\t184\t154\nE\t76\t157\t5\t22\t2\t48\t158\t150\nF\t195\t229\t46\t39\t83\t244\t125\t75\nG\t402\t499\t711\t25\t1085\t672\t531\t518\nH\t66\t132\t8\t13\t66\t224\t173\t130\nI\t183\t221\t368\t13\t64\t146\t114\t67\nK\t79\t184\t0\t319\t2\t167\t159\t106\nL\t472\t619\t1030\t60\t230\t453\t339\t263\nM\t113\t176\t234\t6\t179\t185\t109\t72\nN\t76\t160\t11\t3\t50\t239\t179\t89\nP\t499\t122\t2750\t0\t1\t464\t510\t352\nQ\t111\t161\t118\t0\t41\t184\t212\t129\nR\t153\t607\t4\t8405\t28\t739\t571\t281\nS\t278\t422\t80\t45\t2523\t793\t380\t342\nT\t120\t268\t86\t3\t901\t369\t213\t188\nV\t361\t449\t853\t32\t331\t289\t298\t193\nW\t158\t222\t16\t15\t6\t357\t218\t136\nY\t98\t188\t5\t33\t16\t175\t131\t90\n",
+      "sha256": "798883fc22a6658785eff12e802611d1e39325859ad88c96d26c0968a91490ce"
+    },
+    "mspms-klkb1-pwm": {
+      "enzyme": "KLKB1",
+      "uniprot": "P03952",
+      "compartments": [
+        "plasma",
+        "serum",
+        "extracellular"
+      ],
+      "requires_activation": true,
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "ftp://massive-ftp.ucsd.edu/v01/MSV000081747/other/Plasma_Kallikrein.xlsx",
+      "source_record": "https://massive.ucsd.edu/ProteoSAFe/dataset.jsp?task=MSV000081747",
+      "source_file_sha256": "3ef04a8258588a3aacc8f53c1ce72e81fdb57c30d6f7c0d1c3c99e1117bc9870",
+      "attribution": "O'Donoghue AJ / Leontovyc A et al., PLOS Neglected Tropical Diseases 12(5):e0006446 (2018, CC BY 4.0); MassIVE dataset MSV000081747 (CC0 1.0 Public Domain)",
+      "filtering": "99 cumulative human plasma kallikrein (KLKB1, 17 nM, 10 mM Tris-HCl pH 8.0, 0-240 min, >10-fold over t=0, p<0.05) cleavage sites mapped onto 219 exact RealSequence-resolved 14-mer synthetic MSP-MS library peptides (2,847 assayed internal bonds). Noncanonical norleucine (Nle) positions and absent cysteine (C) are excluded from counts and background rather than substituted for canonical Met; C and M receive neutral 0.0 log2 enrichment.",
+      "site_count": 99,
+      "library_peptide_count": 219,
+      "assayed_bond_count": 2847,
+      "unassayed_amino_acids": [
+        "C",
+        "M"
+      ],
+      "background_frequencies_source": "Exact position-specific 18-canonical-AA (excluding C and noncanonical Nle) counts across 2,847 assayed bonds in the 219 RealSequence-resolved MSP-MS library peptides (MSV000081747)",
+      "background_column_totals": [
+        2070,
+        2281,
+        2489,
+        2693,
+        2691,
+        2487,
+        2281,
+        2075
+      ],
+      "background_raw_counts": "A\t118\t133\t144\t158\t157\t143\t131\t121\nC\t0\t0\t0\t0\t0\t0\t0\t0\nD\t123\t132\t145\t159\t158\t142\t130\t114\nE\t120\t133\t141\t155\t157\t142\t134\t122\nF\t103\t118\t132\t139\t136\t129\t116\t103\nG\t123\t136\t150\t165\t165\t151\t140\t131\nH\t122\t130\t141\t157\t157\t142\t133\t120\nI\t102\t113\t126\t133\t132\t125\t110\t100\nK\t110\t121\t133\t140\t142\t134\t123\t114\nL\t122\t129\t140\t154\t154\t140\t128\t113\nM\t0\t0\t0\t0\t0\t0\t0\t0\nN\t124\t135\t146\t161\t161\t148\t133\t121\nP\t129\t140\t148\t162\t162\t147\t138\t127\nQ\t119\t133\t147\t161\t164\t151\t136\t124\nR\t105\t121\t134\t142\t141\t135\t124\t116\nS\t108\t119\t130\t138\t139\t130\t116\t102\nT\t108\t119\t133\t140\t139\t131\t120\t108\nV\t105\t119\t129\t137\t135\t128\t117\t109\nW\t123\t132\t144\t158\t157\t142\t133\t124\nY\t106\t118\t126\t134\t135\t127\t119\t106\n",
+      "background_sha256": "6ef809d9b7da48304f3efc498b0c7f8623eec73f0c76d5baa7d171b453a6603d",
+      "column_totals": [
+        83,
+        88,
+        91,
+        99,
+        92,
+        92,
+        86,
+        73
+      ],
+      "raw_counts": "A\t8\t5\t4\t0\t5\t11\t3\t6\nC\t0\t0\t0\t0\t0\t0\t0\t0\nD\t2\t5\t0\t0\t1\t5\t5\t2\nE\t4\t1\t1\t0\t0\t1\t7\t6\nF\t7\t4\t18\t2\t6\t5\t3\t2\nG\t6\t5\t4\t0\t7\t9\t6\t5\nH\t4\t5\t4\t0\t3\t8\t4\t5\nI\t5\t4\t5\t0\t10\t8\t3\t3\nK\t3\t4\t4\t27\t5\t0\t2\t0\nL\t3\t8\t3\t1\t6\t5\t4\t4\nM\t0\t0\t0\t0\t0\t0\t0\t0\nN\t6\t5\t6\t1\t5\t9\t6\t6\nP\t4\t4\t3\t0\t0\t4\t11\t4\nQ\t5\t6\t5\t0\t3\t4\t3\t5\nR\t3\t4\t2\t68\t11\t2\t5\t1\nS\t5\t7\t6\t0\t11\t5\t3\t2\nT\t4\t4\t3\t0\t3\t1\t5\t8\nV\t6\t4\t5\t0\t6\t5\t4\t6\nW\t5\t6\t9\t0\t4\t4\t7\t5\nY\t3\t7\t9\t0\t6\t6\t5\t3\n",
+      "sha256": "2bdc094e8da8a9cc880ba40de7282aeeb6a3ed07da623acbcf26391d3ee4a170"
+    }
+  }
+}

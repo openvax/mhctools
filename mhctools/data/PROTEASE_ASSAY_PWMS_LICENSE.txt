@@ -1,0 +1,67 @@
+Primary-assay protease P4-P4' specificity PWM attribution and licenses
+
+The bundled count tables in mhctools/data/protease_assay_pwms.json derive from
+two openly licensed primary experimental profiling datasets. Each entry carries
+its own license, attribution, source URL, and SHA-256 digest in the JSON payload.
+
+===============================================================================
+1. kretz-f2-pwm — Human alpha-thrombin (F2, UniProt P00734)
+===============================================================================
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+License URL: https://creativecommons.org/licenses/by/4.0/
+
+Primary publication:
+  Kretz CA, Tomberg K, Van Esbroeck A, Yee A, Ginsburg D (2018).
+  High throughput protease profiling comprehensively defines active site
+  specificity for thrombin and ADAMTS13.
+  Scientific Reports 8:2788.
+  DOI: https://doi.org/10.1038/s41598-018-21021-9
+
+Open raw count deposit (CC BY 4.0):
+  Yu E, Holding ML, Huang R, Chan A, Teney C, Desch KC, Kretz CA (2026).
+  ADAMTS13_Thrombin_6merdata.csv in Zenodo record 16787589, accompanying
+  iScience (doi:10.1016/j.isci.2026.117948).
+  DOI: https://doi.org/10.5281/zenodo.16787588
+  URL: https://zenodo.org/api/records/16787589/files/ADAMTS13_Thrombin_6merdata.csv/content
+
+Summary of adaptation:
+  Filtered 4,401,008 random NNK 6-mer phage display clones to 9,043
+  thrombin-specific enriched canonical hexamers (THR3 >= 3, THR4 >= 3,
+  THR3 + THR4 >= 10, CPM >= 4x over unselected input THR1 + THR2 and >= 4x over
+  orthogonal ADAMTS13 control ADAM3 + ADAM4), EM/MAP-aligned across all six
+  candidate P1 positions, and summarized as P4-P4' integer residue counts
+  alongside exact unselected NNK library background frequencies.
+  No endorsement by the original authors is implied.
+
+===============================================================================
+2. mspms-klkb1-pwm — Human plasma kallikrein (KLKB1, UniProt P03952)
+===============================================================================
+
+Dataset license: Creative Commons CC0 1.0 Universal Public Domain Dedication
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+Article license: Creative Commons Attribution 4.0 International (CC BY 4.0)
+Article license URL: https://creativecommons.org/licenses/by/4.0/
+
+Primary publication:
+  Leontovyc A, Ulrychova L, O'Donoghue AJ, Vondrasek J, Maresova L, Hubalek M,
+  Fajtova P, Chanova M, Jiang Z, Craik CS, Caffrey CR, Mares M, Dvorak J,
+  Horn M (2018).
+  SmSP2: A serine protease secreted by the blood fluke pathogen Schistosoma
+  mansoni with anti-hemostatic properties.
+  PLOS Neglected Tropical Diseases 12(5):e0006446.
+  DOI: https://doi.org/10.1371/journal.pntd.0006446
+
+Open raw dataset deposit (CC0 1.0):
+  MassIVE dataset MSV000081747 (Plasma_Kallikrein.xlsx,
+  TDP_237library_original.fasta, SmSP2.xlsx, Bovine_Trypsin.xlsx).
+  URL: https://massive.ucsd.edu/ProteoSAFe/dataset.jsp?task=MSV000081747
+
+Summary of adaptation:
+  Extracted 99 cumulative human plasma kallikrein (KLKB1, 17 nM, pH 8.0,
+  0-240 min, >10-fold over t=0, p < 0.05) cleavage sites mapped onto 219 exact
+  RealSequence-resolved 14-mer synthetic MSP-MS peptides (2,847 assayed
+  internal bonds) and tabulated P4-P4' cleaved and position-specific background
+  counts across the 18 assayed canonical amino acids (excluding absent Cys and
+  noncanonical norleucine without substituting canonical Met).
+  No endorsement by the original authors is implied.
