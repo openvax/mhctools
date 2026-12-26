@@ -97,6 +97,95 @@ def test_parse_v3_preserves_all_outputs(tmp_path):
         -3.902923)
 
 
+def test_mixmhcpred_na_scores_emit_missing_placeholders_for_mixed_alleles(tmp_path, monkeypatch):
+    """Regression test for #878: NA/NaN scores for unsupported alleles never crash."""
+    mixed_na_output = """####################
+# Output from MixMHCpred (v3.0)
+# Alleles: A0101, B0801, B4002, C0304, C0706
+# Closest Allele (distance score): A0101 (0.0) -- B0801 (0.0) -- B4002 (0.0) -- C0303 (0.0) -- C0706 (NA)
+####################
+Peptide\tScore_bestAllele\tBestAllele\t%Rank_bestAllele\tScore_A0101\t%Rank_A0101\tScore_B0801\t%Rank_B0801\tScore_B4002\t%Rank_B4002\tScore_C0304\t%Rank_C0304\tScore_C0706\t%Rank_C0706
+AEAATLYGI\t-0.341833\tB4002\t0.25007\t-4.037116\t53.742873\t-2.690593\t20.520568\t-0.341833\t0.25007\t-2.573136\t22.210992\tNA\tNA
+ELHPRITQL\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA
+"""
+    alleles = ["HLA-A*01:01", "HLA-B*08:01", "HLA-B*40:02", "HLA-C*03:04", "HLA-C*07:06"]
+    path = _write(tmp_path / "colo829_na.txt", mixed_na_output)
+    detailed = parse_mixmhcpred_output(path, alleles=alleles)
+
+    assert detailed.allele_info[-1].allele == "HLA-C*07:06"
+    assert detailed.allele_info[-1].distance is None
+
+    first, second = detailed.predictions
+    assert len(first.preds) == 5
+    supported = first.filter(allele="HLA-B*40:02")[0]
+    missing = first.filter(allele="HLA-C*07:06")[0]
+    assert supported.score == pytest.approx(-0.341833)
+    assert supported.percentile_rank == pytest.approx(0.25007)
+    assert supported.measurement_context.status == "available"
+    assert missing.score is None
+    assert missing.percentile_rank is None
+    assert missing.measurement_context.status == "missing"
+    assert first.presentation == supported
+
+    # All-NA peptide retains missing placeholders for every allele and presentation is None.
+    assert len(second.preds) == 5
+    assert all(p.score is None and p.percentile_rank is None for p in second.preds)
+    assert all(p.measurement_context.status == "missing" for p in second.preds)
+    assert second.presentation is None
+
+    # Legacy BindingPrediction parser handles BestAllele=NA cleanly.
+    legacy = parse_mixmhcpred_results(path)
+    assert len(legacy) == 2
+    assert legacy[0].allele == "HLA-B*40:02"
+    assert legacy[0].score == pytest.approx(-0.341833)
+    assert legacy[1].allele == ""
+    assert legacy[1].score is None
+    assert legacy[1].percentile_rank is None
+
+    # End-to-end predictor.predict(), predict_dataframe(), and predict_peptides().
+    predictor = MixMHCpred(alleles=alleles, program_name=sys.executable)
+
+    def fake_run(args, stdout_path):
+        _write(Path(args[args.index("-o") + 1]), mixed_na_output)
+        _write(stdout_path, "DONE\n")
+        return "DONE\n"
+
+    monkeypatch.setattr(predictor, "_run_command", fake_run)
+    results = predictor.predict(["AEAATLYGI", "ELHPRITQL"])
+    assert len(results) == 2
+    assert results[0].filter(allele="HLA-C*07:06")[0].score is None
+    df = predictor.predict_dataframe(["AEAATLYGI", "ELHPRITQL"])
+    assert len(df) == 10
+    c0706_rows = df[df["allele"] == "HLA-C*07:06"]
+    assert c0706_rows["score"].isna().all()
+    assert c0706_rows["percentile_rank"].isna().all()
+    bp_collection = predictor.predict_peptides(["AEAATLYGI", "ELHPRITQL"])
+    assert len(bp_collection) == 10
+
+    # Non-numeric corrupt tokens still raise ValueError loudly.
+    corrupt_path = _write(
+        tmp_path / "corrupt.txt",
+        SINGLE_OUTPUT.replace("-1.119737", "corrupt_token"),
+    )
+    corrupt_result = parse_mixmhcpred_output(corrupt_path, alleles=["HLA-A*02:01"])
+    with pytest.raises(ValueError):
+        _ = corrupt_result.predictions
+
+
+def test_parse_optional_score_handles_na_nonfinite_and_rejects_invalid():
+    import numpy as np
+    import pandas as pd
+    from mhctools.parsing import parse_optional_score
+
+    for missing in (None, "", "NA", "na", "NaN", float("nan"), float("inf"), float("-inf"), np.nan, pd.NA):
+        assert parse_optional_score(missing) is None
+    assert parse_optional_score("-1.25") == pytest.approx(-1.25)
+    assert parse_optional_score(0) == 0.0
+    for invalid in (True, False, "not_a_number"):
+        with pytest.raises(ValueError):
+            parse_optional_score(invalid)
+
+
 def test_legacy_parser_remains_compatible(tmp_path):
     path = _write(tmp_path / "legacy.txt", LEGACY_OUTPUT)
     predictions = parse_mixmhcpred_results(path)

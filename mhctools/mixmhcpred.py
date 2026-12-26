@@ -53,6 +53,7 @@ from .base_predictor import (
 )
 from .binding_prediction import BindingPrediction
 from .binding_prediction_collection import BindingPredictionCollection
+from .parsing import parse_optional_score
 from .pred import Kind, PeptideResult, Prediction
 from .process_helpers import run_command
 from .mixmhcpred_runtime import (
@@ -63,7 +64,7 @@ from .mixmhcpred_runtime import (
 )
 
 _VERSION_RE = re.compile(r"MixMHCpred\s*(?:\(v)?([0-9]+(?:\.[0-9]+)+)")
-_CLOSEST_RE = re.compile(r"(.+?)\s*\(([-+0-9.eE]+)\)\s*$")
+_CLOSEST_RE = re.compile(r"(.+?)\s*\(([-+0-9.eE]+|NA|nan)\)\s*$", re.IGNORECASE)
 _SEQUENCE_QUALITY_RE = re.compile(
     r"<h2>(.*?)</h2>\s*"
     r"<h2>closest Allele = (.*?), distance = (.*?)</h2>\s*"
@@ -138,10 +139,10 @@ class MixMHCpredResult:
             for info, score_index, rank_index in allele_columns:
                 preds.append(Prediction(
                     kind=Kind.pMHC_presentation,
-                    score=float(row[score_index]),
+                    score=parse_optional_score(row[score_index]),
                     peptide=peptide,
                     allele=info.allele,
-                    percentile_rank=float(row[rank_index]),
+                    percentile_rank=parse_optional_score(row[rank_index]),
                     predictor_name="mixmhcpred",
                     predictor_version=self.version,
                     software_version=self.version,
@@ -318,7 +319,7 @@ def parse_mixmhcpred_output(
                 raise ValueError(
                     "Could not parse MixMHCpred closest-allele metadata: "
                     f"{item!r}")
-            closest.append((match.group(1), float(match.group(2))))
+            closest.append((match.group(1), parse_optional_score(match.group(2))))
         if len(closest) != len(native_alleles):
             raise ValueError(
                 f"MixMHCpred returned {len(closest)} closest-allele entries "
@@ -361,21 +362,29 @@ def parse_mixmhcpred_output(
 def parse_mixmhcpred_results(filename):
     """Parse MixMHCpred output into legacy ``BindingPrediction`` objects."""
     result = parse_mixmhcpred_output(filename)
-    return [
-        BindingPrediction(
-            peptide=str(peptide),
-            allele=_normalize_output_allele(allele),
-            score=float(score),
-            percentile_rank=float(percentile_rank),
-            prediction_method_name="mixmhcpred",
+    predictions = []
+    for peptide, allele, score, percentile_rank in zip(
+        result.table["Peptide"],
+        result.table["BestAllele"],
+        result.table["Score_bestAllele"],
+        result.table["%Rank_bestAllele"],
+    ):
+        raw_allele = "" if allele is None or pd.isna(allele) else str(allele).strip()
+        normalized_allele = (
+            ""
+            if not raw_allele or raw_allele.upper() == "NA"
+            else _normalize_output_allele(raw_allele)
         )
-        for peptide, allele, score, percentile_rank in zip(
-            result.table["Peptide"],
-            result.table["BestAllele"],
-            result.table["Score_bestAllele"],
-            result.table["%Rank_bestAllele"],
+        predictions.append(
+            BindingPrediction(
+                peptide=str(peptide),
+                allele=normalized_allele,
+                score=parse_optional_score(score),
+                percentile_rank=parse_optional_score(percentile_rank),
+                prediction_method_name="mixmhcpred",
+            )
         )
-    ]
+    return predictions
 
 
 def _validate_prediction_rows(result, peptides):
