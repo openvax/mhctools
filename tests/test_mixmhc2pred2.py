@@ -224,6 +224,28 @@ def test_mixmhc2pred_duplicate_rows_and_invalid_ranks():
         parse_mixmhc2pred_results(StringIO(_MM2_OUTPUT.replace("74.9", "-1")), alleles, names)
 
 
+def test_mixmhc2pred_na_cells_emit_missing_placeholders():
+    from io import StringIO
+
+    alleles = ["HLA-DRB1*15:01", "HLA-DQA1*01:02-DQB1*06:02"]
+    names = [to_mixmhc2pred_allele(a) for a in alleles]
+    lines = _MM2_OUTPUT.splitlines()
+    header_idx = next(i for i, line in enumerate(lines) if not line.startswith("#"))
+    header = lines[header_idx].split("\t")
+    row = lines[header_idx + 1].split("\t")
+    for col in ("%Rank_DQA1_01_02__DQB1_06_02", "Score_DQA1_01_02__DQB1_06_02"):
+        row[header.index(col)] = "NA"
+    lines[header_idx + 1] = "\t".join(row)
+    result = parse_mixmhc2pred_results(StringIO("\n".join(lines) + "\n"), alleles, names)
+    drb, dq = result["PKYVKQNTLKLAT"]
+    assert drb.score == pytest.approx(0.0791)
+    assert drb.percentile_rank == pytest.approx(74.9)
+    assert drb.measurement_context.status == "available"
+    assert dq.score is None
+    assert dq.percentile_rank is None
+    assert dq.measurement_context.status == "missing"
+
+
 @pytest.mark.parametrize("failure", ["launch", "missing", "malformed"])
 def test_mixmhc2pred_failure_cleans_stdout(tmp_path, monkeypatch, failure):
     import tempfile

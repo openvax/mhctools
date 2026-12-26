@@ -13,6 +13,7 @@
 """Stdout parsers for NetMHC, NetMHCpan, NetMHCIIpan, NetMHCcons, and NetMHCstabpan."""
 
 import logging
+import math
 import re
 
 import numpy as np
@@ -131,6 +132,33 @@ def clean_fields(fields, ignored_value_indices, transforms):
         cleaned_fields.append(cleaned_field)
     return cleaned_fields
 
+def parse_optional_score(value):
+    """Return a finite float for a numeric table cell, or ``None`` for missing/NA.
+
+    Converts ``None``, pandas/NumPy missing values, empty strings, ``"NA"``/``"NaN"``,
+    and non-finite floats (``nan``, ``inf``, ``-inf``) to ``None`` so callers can
+    emit ``status="missing"`` placeholders instead of crashing on upstream ``NA``
+    entries. Non-numeric corrupt strings still raise ``ValueError``.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped or stripped.upper() in ("NA", "NAN"):
+            return None
+        numeric = float(stripped)
+        return numeric if math.isfinite(numeric) else None
+    if isinstance(value, bool):
+        raise ValueError(f"Expected numeric score or NA, got bool {value!r}")
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        if str(value).strip().upper() in ("", "<NA>", "NA", "NAN"):
+            return None
+        raise
+    return numeric if math.isfinite(numeric) else None
+
+
 def allele_score_rows(table, columns, kind, predictor_name):
     """Read named score and rank columns without overwriting conflicting rows.
 
@@ -166,13 +194,14 @@ def allele_score_rows(table, columns, kind, predictor_name):
             raise ValueError(f"{predictor_name} missing peptide in row {number}")
         preds = []
         for allele, score_index, rank_index in fields:
-            rank = float(row[rank_index])
-            if not 0 <= rank <= 100:
+            rank = parse_optional_score(row[rank_index])
+            if rank is not None and not 0 <= rank <= 100:
                 raise ValueError(
                     f"{predictor_name} invalid percentile rank {rank} in row "
                     f"{number} for {peptide} and {allele}")
+            score = parse_optional_score(row[score_index])
             pred = Prediction(
-                kind=kind, score=float(row[score_index]), peptide=peptide,
+                kind=kind, score=score, peptide=peptide,
                 allele=allele, percentile_rank=rank, predictor_name=predictor_name)
             if peptide in results and results[peptide][len(preds)] != pred:
                 raise ValueError(

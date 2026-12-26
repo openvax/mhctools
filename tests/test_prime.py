@@ -283,3 +283,17 @@ def test_prime_conflicting_rows_and_invalid_ranks():
         parse_prime_results(StringIO(_PRIME_OUTPUT + last.replace("0.003802", "0.99")), alleles)
     with pytest.raises(ValueError, match="rank.*NLVPMVATV"):
         parse_prime_results(StringIO(_PRIME_OUTPUT.replace("12.663", "101")), alleles)
+
+
+def test_prime_na_cells_emit_missing_placeholders():
+    from io import StringIO
+
+    alleles = ["HLA-A*02:01", "HLA-B*07:02"]
+    na_output = _PRIME_OUTPUT.replace("80.982\t0.000332", "NA\tNA")
+    result = parse_prime_results(StringIO(na_output), alleles)
+    a0201, b0702 = result["SIINFEKL"]
+    assert a0201.score == pytest.approx(0.001067)
+    assert a0201.measurement_context.status == "available"
+    assert b0702.score is None
+    assert b0702.percentile_rank is None
+    assert b0702.measurement_context.status == "missing"
