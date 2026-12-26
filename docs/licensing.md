@@ -21,7 +21,8 @@ trademark rights, and the software comes without warranties. The
 explain these conditions.
 
 Bundled predictor data retain their own licenses: the
-[ITCell profiles](cleavage/itcell.md) are LGPL-2.1-only, and the
+[ITCell profiles](cleavage/itcell.md) and the bundled
+[EMBL-EBI MEROPS protease PWMs](cleavage/merops.md) are LGPL-2.1-only, and the
 [PhageScout matrices and peptide profiles](cleavage/phagescout.md) are
 CC BY 4.0. Their license texts and attribution notices are included in the
 distribution. Package metadata records the combined license expression;

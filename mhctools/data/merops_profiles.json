@@ -1,0 +1,158 @@
+{
+  "source_database": "EMBL-EBI MEROPS",
+  "source_url": "https://ftp.ebi.ac.uk/pub/databases/merops/current_release/database_files/Substrate_search.txt",
+  "source_file_date": "2023-02-22",
+  "source_file_sha256": "a42b67a58666b5a61c94bfeb92dd66dc89116ea4d7926b3131280771ac640ec2",
+  "license": "LGPL-2.1",
+  "license_url": "https://www.ebi.ac.uk/merops/about/availability.shtml",
+  "attribution": "EMBL-EBI MEROPS Peptidase Database (Rawlings et al., Nucleic Acids Res 2018)",
+  "positions": [
+    "P4",
+    "P3",
+    "P2",
+    "P1",
+    "P1'",
+    "P2'",
+    "P3'",
+    "P4'"
+  ],
+  "dirichlet_pseudocount_total": 20.0,
+  "filtering": "Experimental non-theoretical MEROPS Substrate_search rows with canonical L-amino acids at P1 and P1-prime (canonical residues or absent flank '-' across P4-P4-prime), deduplicated by (substrate_uniprot, cleavage_position, octamer).",
+  "background_frequencies_source": "Normalized human proteome residue frequencies (matching ITCell/UniProtKB human background)",
+  "background_frequencies": {
+    "A": 0.069798,
+    "C": 0.023132,
+    "D": 0.046866,
+    "E": 0.069597,
+    "F": 0.036451,
+    "G": 0.067094,
+    "H": 0.026437,
+    "I": 0.043561,
+    "K": 0.05728,
+    "L": 0.098838,
+    "M": 0.022031,
+    "N": 0.03585,
+    "P": 0.063789,
+    "Q": 0.047166,
+    "R": 0.05688,
+    "S": 0.082616,
+    "T": 0.053475,
+    "V": 0.060084,
+    "W": 0.012718,
+    "Y": 0.026337
+  },
+  "profiles": {
+    "CTSL": {
+      "merops_id": "C01.032",
+      "uniprot": "P07711",
+      "compartments": [
+        "endosome"
+      ],
+      "requires_activation": false,
+      "site_count": 2928,
+      "unique_octamer_count": 2874,
+      "cleavage_type_counts": {
+        "non-physiological": 2819,
+        "pathological": 5,
+        "physiological": 96,
+        "synthetic": 8
+      },
+      "column_totals": [
+        2725,
+        2896,
+        2923,
+        2928,
+        2928,
+        2927,
+        2926,
+        2925
+      ],
+      "raw_counts": "A\t241\t221\t71\t273\t362\t262\t266\t186\nC\t49\t41\t21\t41\t26\t38\t31\t19\nD\t118\t69\t12\t91\t162\t209\t199\t387\nE\t203\t120\t6\t230\t236\t307\t237\t347\nF\t104\t103\t385\t72\t51\t52\t75\t41\nG\t233\t248\t10\t386\t358\t236\t280\t234\nH\t65\t90\t16\t73\t106\t85\t103\t72\nI\t125\t166\t368\t40\t139\t142\t144\t115\nK\t207\t276\t22\t343\t192\t134\t129\t116\nL\t170\t346\t819\t128\t121\t124\t161\t100\nM\t51\t90\t56\t78\t63\t28\t56\t24\nN\t95\t132\t5\t109\t138\t106\t138\t112\nP\t193\t137\t80\t5\t8\t344\t347\t483\nQ\t147\t124\t18\t251\t93\t169\t137\t118\nR\t131\t132\t27\t205\t177\t82\t97\t66\nS\t172\t207\t22\t241\t342\t235\t185\t168\nT\t124\t158\t32\t244\t180\t177\t103\t160\nV\t192\t152\t642\t48\t139\t134\t172\t132\nW\t34\t28\t70\t24\t7\t16\t20\t12\nY\t71\t56\t241\t46\t28\t47\t46\t33\n",
+      "sha256": "91cf36b4fa8c6d4a26f813d16c36840fcd6e13c09b0875c555b7752ba2901d89"
+    },
+    "LGMN": {
+      "merops_id": "C13.004",
+      "uniprot": "Q99538",
+      "compartments": [
+        "endosome"
+      ],
+      "requires_activation": false,
+      "site_count": 2261,
+      "unique_octamer_count": 2225,
+      "cleavage_type_counts": {
+        "non-physiological": 2210,
+        "physiological": 51
+      },
+      "column_totals": [
+        2258,
+        2261,
+        2261,
+        2261,
+        2261,
+        2261,
+        2260,
+        2257
+      ],
+      "raw_counts": "A\t195\t254\t209\t14\t196\t187\t197\t188\nC\t21\t21\t26\t1\t0\t2\t4\t5\nD\t149\t175\t100\t669\t169\t141\t119\t107\nE\t200\t189\t279\t5\t176\t255\t187\t184\nF\t71\t70\t50\t5\t72\t55\t65\t55\nG\t178\t225\t127\t12\t254\t184\t169\t170\nH\t50\t25\t20\t4\t41\t36\t38\t56\nI\t81\t96\t86\t3\t98\t98\t91\t97\nK\t115\t130\t184\t6\t180\t181\t172\t174\nL\t159\t168\t166\t6\t148\t163\t208\t159\nM\t55\t43\t57\t9\t54\t33\t40\t41\nN\t78\t63\t40\t1478\t60\t37\t44\t49\nP\t170\t171\t144\t5\t55\t170\t183\t195\nQ\t106\t110\t101\t7\t88\t94\t105\t114\nR\t120\t99\t141\t6\t140\t135\t136\t166\nS\t177\t163\t195\t11\t245\t169\t164\t179\nT\t120\t83\t116\t8\t101\t99\t117\t117\nV\t138\t106\t156\t7\t98\t145\t145\t133\nW\t19\t20\t21\t0\t31\t16\t21\t15\nY\t56\t50\t43\t5\t55\t61\t55\t53\n",
+      "sha256": "a0b4669885012cfa27acf4dd12211476f29531b2244856997c2053d9e7fed3a1"
+    },
+    "F2": {
+      "merops_id": "S01.217",
+      "uniprot": "P00734",
+      "compartments": [
+        "plasma",
+        "serum",
+        "extracellular"
+      ],
+      "requires_activation": true,
+      "site_count": 140,
+      "unique_octamer_count": 124,
+      "cleavage_type_counts": {
+        "non-physiological": 68,
+        "physiological": 71,
+        "synthetic": 1
+      },
+      "column_totals": [
+        121,
+        135,
+        140,
+        140,
+        140,
+        140,
+        140,
+        140
+      ],
+      "raw_counts": "A\t20\t10\t18\t0\t24\t14\t7\t12\nC\t0\t5\t0\t0\t0\t4\t0\t2\nD\t0\t8\t0\t0\t0\t0\t1\t2\nE\t1\t4\t0\t0\t0\t3\t4\t2\nF\t6\t3\t4\t0\t4\t11\t2\t4\nG\t6\t10\t17\t0\t22\t7\t13\t14\nH\t2\t4\t1\t2\t1\t4\t6\t3\nI\t11\t14\t6\t0\t6\t8\t10\t11\nK\t1\t11\t0\t7\t2\t12\t13\t10\nL\t14\t5\t19\t1\t12\t15\t19\t10\nM\t10\t2\t1\t0\t1\t1\t1\t0\nN\t2\t5\t1\t0\t0\t3\t5\t8\nP\t11\t2\t46\t0\t0\t5\t7\t8\nQ\t9\t7\t4\t0\t2\t4\t14\t6\nR\t1\t9\t0\t130\t9\t7\t9\t7\nS\t7\t13\t3\t0\t39\t7\t13\t15\nT\t4\t10\t5\t0\t11\t11\t5\t14\nV\t12\t8\t15\t0\t6\t16\t9\t10\nW\t2\t2\t0\t0\t0\t0\t0\t1\nY\t2\t3\t0\t0\t1\t8\t2\t1\n",
+      "sha256": "aadecb2653c30e19c186857e910f496e2e09fb659264725ea2acd5f17e6ef53f"
+    },
+    "PLG": {
+      "merops_id": "S01.233",
+      "uniprot": "P00747",
+      "compartments": [
+        "plasma",
+        "serum",
+        "extracellular"
+      ],
+      "requires_activation": true,
+      "site_count": 120,
+      "unique_octamer_count": 120,
+      "cleavage_type_counts": {
+        "non-physiological": 13,
+        "pathological": 1,
+        "physiological": 106
+      },
+      "column_totals": [
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120
+      ],
+      "raw_counts": "A\t14\t9\t11\t0\t22\t8\t9\t9\nC\t2\t3\t2\t0\t1\t1\t3\t4\nD\t5\t5\t4\t1\t3\t3\t2\t3\nE\t5\t6\t3\t1\t3\t3\t8\t6\nF\t2\t4\t9\t0\t3\t8\t4\t7\nG\t10\t9\t8\t0\t11\t4\t7\t12\nH\t2\t6\t2\t1\t3\t3\t4\t4\nI\t5\t5\t3\t0\t4\t8\t5\t7\nK\t6\t5\t3\t53\t6\t9\t3\t4\nL\t9\t8\t12\t0\t8\t8\t8\t11\nM\t2\t1\t2\t0\t4\t0\t2\t2\nN\t2\t4\t7\t0\t2\t7\t5\t2\nP\t18\t2\t11\t0\t0\t5\t12\t11\nQ\t6\t11\t7\t1\t1\t7\t9\t4\nR\t13\t16\t3\t63\t10\t14\t6\t7\nS\t8\t12\t14\t0\t23\t12\t13\t8\nT\t5\t6\t3\t0\t6\t3\t6\t6\nV\t4\t4\t5\t0\t6\t12\t6\t6\nW\t0\t1\t3\t0\t0\t0\t2\t0\nY\t2\t3\t8\t0\t4\t5\t6\t7\n",
+      "sha256": "839ffebca92b12d9b3893bba8de332dfb286c43a3969d734774c4d2f9f2c80f4"
+    }
+  }
+}

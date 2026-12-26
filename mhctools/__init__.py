@@ -306,6 +306,9 @@ if TYPE_CHECKING:
     from .itcell_cleavage import (
         ITCellCleavage as ITCellCleavage,
     )
+    from .merops_cleavage import (
+        MEROPSCleavage as MEROPSCleavage,
+    )
     from .phagescout import (
         PhageScout as PhageScout,
     )
@@ -676,6 +679,7 @@ _LAZY_IMPORTS = {
     "predict_cleavage": (".peptidases", "predict_cleavage"),
     "ERAMERCleavage": (".eramer_cleavage", "ERAMERCleavage"),
     "ITCellCleavage": (".itcell_cleavage", "ITCellCleavage"),
+    "MEROPSCleavage": (".merops_cleavage", "MEROPSCleavage"),
     "PhageScout": (".phagescout", "PhageScout"),
     "PHAGESCOUT_CLASSIFIER_FEATURES": (".phagescout_preprocessing", "PHAGESCOUT_CLASSIFIER_FEATURES"),
     "PhageScoutImputationMedians": (".phagescout_preprocessing", "PhageScoutImputationMedians"),
@@ -803,7 +807,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.47.0"
+__version__ = "4.48.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

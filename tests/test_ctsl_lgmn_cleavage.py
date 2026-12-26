@@ -156,14 +156,16 @@ def test_multi_rule_activatable_lgmn_and_mixed_batches_work_cleanly(tmp_path):
     assert enzymes.CTSL.enzyme == "CTSL"
     assert enzymes.LGMN.enzyme == "LGMN"
     lgmn_preds = EnzymePredictor("LGMN").predict("KLMNTNDLEESR", enzyme_state="active")
-    assert set(lgmn_preds.by_model) == {"lgmn-ph6-asn", "lgmn-ph4-asn-asp", "lgmn-observed"}
+    assert set(lgmn_preds.by_model) == {
+        "lgmn-ph6-asn", "lgmn-ph4-asn-asp", "lgmn-observed", "merops-lgmn-pwm",
+    }
     assert lgmn_preds.by_model["lgmn-observed"].substrate_observation == "cleavage_reported"
 
     ctsl_preds = EnzymePredictor("CTSL").predict(
         PeptideInput("KDLLHPSP", n_term="acetylated", c_term="amidated"),
         enzyme_state="active",
     )
-    assert set(ctsl_preds.by_model) == {"ctsl-p2-aromatic", "ctsl-observed"}
+    assert set(ctsl_preds.by_model) == {"ctsl-p2-aromatic", "ctsl-observed", "merops-ctsl-pwm"}
     assert ctsl_preds.by_model["ctsl-observed"].substrate_observation == "cleavage_reported"
 
     # Batch API also handles mixed activatable + reference models for CTSL and LGMN.

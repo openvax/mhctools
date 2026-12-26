@@ -61,11 +61,14 @@ class II than class I. It does not identify which cathepsin cuts the bond.
 
 For enzyme-specific APC questions, [ITCell](itcell.md) provides human
 cathepsin B/S internal specificity and H initial N-terminal trimming under
-its published pH-6.5 assay scope, and activation-gated rules plus exact-source
-catalogs cover human cathepsin L (`ctsl-p2-aromatic`, `ctsl-observed`) and
-pH-scoped human legumain/AEP (`lgmn-ph6-asn`, `lgmn-ph4-asn-asp`,
-`lgmn-observed`). Transferable quantitative CatL/AEP predictors and cellular
-calibration remain open gaps. [Cathepsin S experiments](https://pubmed.ncbi.nlm.nih.gov/9616206/)
+its published pH-6.5 assay scope, [MEROPS protease PWMs](merops.md) provide
+continuous P4–P4′ log2 enrichment scoring for human cathepsin L
+(`merops-ctsl-pwm`) and pooled acidic legumain/AEP (`merops-lgmn-pwm`), and
+activation-gated rules plus exact-source catalogs cover `CTSL`
+(`ctsl-p2-aromatic`, `ctsl-observed`) and pH-scoped `LGMN` (`lgmn-ph6-asn`,
+`lgmn-ph4-asn-asp`, `lgmn-observed`). Calibrated cleavage probabilities,
+pH-separated quantitative AEP models, and cellular calibration remain open
+gaps. [Cathepsin S experiments](https://pubmed.ncbi.nlm.nih.gov/9616206/)
 establish a role in class II presentation; they do not validate a generic
 sequence-only predictor. Use the [curated reference panels](validation.md#apc-endolysosomal-enzymes)
 for their measured substrates and conditions. Keep these coverage gaps explicit

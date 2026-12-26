@@ -75,6 +75,7 @@ _UNREGISTERED_BY_DESIGN = {
     "FAP",
     "ERAMERCleavage",
     "ITCellCleavage",
+    "MEROPSCleavage",
     "PhageScout",
     # Whole-substrate results and ensembles, served by `mhctools cleavenet`.
     "CleaveNet",

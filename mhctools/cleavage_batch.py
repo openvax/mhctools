@@ -33,7 +33,7 @@ _COVERAGE_GAPS = {
         "Cytosolic peptidase rules are partial; THOP1/NLN entries are exact-source observations.",
     ],
     "apc": [
-        "ITCell B/S internal and H initial-trimming profiles are assay-scoped; CTSL and LGMN/AEP provide activation- and pH-scoped recognition rules plus exact-source catalogs, not quantitative cleavage predictors (#470, #514, #515).",
+        "ITCell B/S internal and H initial-trimming profiles and MEROPS CTSL/LGMN PWMs are sequence-specificity log2 enrichment profiles, not calibrated cleavage probabilities or cellular kinetics; CTSL and LGMN/AEP also provide activation- and pH-scoped recognition rules plus exact-source catalogs (#470, #514, #515, #875).",
         "IRAP is an exact-substrate reference, not prediction on new vaccine sequences.",
         "No uptake, endosomal escape, pH/activation or primary-DC presentation calibration.",
     ],

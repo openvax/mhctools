@@ -5,25 +5,37 @@ for the evidence available for each comparison.
 
 ## Cleavage validation and coverage
 
-- **Transferable quantitative Cathepsin L and AEP (legumain) predictors, and cellular validation of cathepsin profiles.**
+- **Calibrated Cathepsin L and AEP (legumain) cleavage kinetics and cellular validation of cathepsin profiles.**
   Bundled [ITCell B/S/H specificity profiles](cleavage/itcell.md) score new
-  canonical sequences under their published pH 6.5 assay scope, and
-  activation-gated recognition rules plus exact-source catalogs now cover
-  human CTSL (`ctsl-p2-aromatic`, `ctsl-observed`) and pH-scoped LGMN/AEP
-  (`lgmn-ph6-asn`, `lgmn-ph4-asn-asp`, `lgmn-observed`). Transferable
-  quantitative CatL/AEP predictors and cellular/pH/exposure calibration remain
-  open. Additional experimental observations can be imported through
-  `reference_panels`. [#470](https://github.com/openvax/mhctools/issues/470)
+  canonical sequences under their published pH 6.5 assay scope, and bundled
+  LGPL-2.1 [MEROPS P4–P4′ PWMs](cleavage/merops.md) (`merops-ctsl-pwm`,
+  `merops-lgmn-pwm`) now provide continuous sequence-specificity log2
+  enrichment scores for human CTSL (`C01.032`, n=2,928 sites) and LGMN/AEP
+  (`C13.004`, n=2,261 sites, pooling acidic Vidmar 2017 conditions) alongside
+  activation- and pH-scoped recognition rules (`ctsl-p2-aromatic`,
+  `lgmn-ph6-asn`, `lgmn-ph4-asn-asp`) and exact-source catalogs
+  (`ctsl-observed`, `lgmn-observed`). Calibrated cleavage probabilities,
+  pH-separated quantitative AEP models, folded-protein accessibility, and
+  cellular/exposure calibration remain open. Additional experimental
+  observations can be imported through `reference_panels`.
+  [#470](https://github.com/openvax/mhctools/issues/470)
 - **ProsperousPlus adapter**, blocked on the open-license requirement.
   [#281](https://github.com/openvax/mhctools/issues/281)
-- **Serum and extracellular peptidases.** Activation-gated recognition rules
-  and exact-source catalogs now cover plasma kallikrein, neutrophil proteases
-  (PRTN3, ELANE, CTSG), thrombin (`thrombin-p2-pro`, `thrombin-p3prime-arg`,
-  `thrombin-observed`), and plasmin (`plasmin-p1-lys-extended`,
-  `plasmin-p1-arg-extended`, `plasmin-observed`). Interpreting sequence
-  preferences still requires evidence about activation, inhibitors, exosite
-  and cofactor recruitment, tissue exposure and assay conditions. Independent
-  inflammatory, coagulation, and whole-serum validation remains open.
+- **Serum and extracellular peptidases.** Bundled LGPL-2.1
+  [MEROPS P4–P4′ PWMs](cleavage/merops.md) now add activation-gated continuous
+  sequence-specificity scoring for human alpha-thrombin (`merops-f2-pwm`,
+  `S01.217`, n=140) and plasmin (`merops-plg-pwm`, `S01.233`, n=120) alongside
+  their motif rules (`thrombin-p2-pro`, `thrombin-p3prime-arg`,
+  `plasmin-p1-lys-extended`, `plasmin-p1-arg-extended`) and exact-source
+  catalogs (`thrombin-observed`, `plasmin-observed`). Human plasma kallikrein
+  (`KLKB1`, n=32 experimental MEROPS sites) and neutrophil proteinase 3
+  (`PRTN3`, n=38) remain below the sample-size floor for an 8-position PWM and
+  stay motif-rule/reference only pending larger open profiling datasets.
+  Activation-gated recognition rules and exact-source catalogs also cover
+  `ELANE` and `CTSG`. Interpreting sequence preferences still requires evidence
+  about activation, inhibitors, exosite and cofactor recruitment, tissue
+  exposure and assay conditions. Independent inflammatory, coagulation, and
+  whole-serum validation remains open.
   [#278](https://github.com/openvax/mhctools/issues/278)
 - **Additional protease candidates** from the
   [primary-source and artifact audit](cleavage/candidates.md).
@@ -32,14 +44,17 @@ for the evidence available for each comparison.
   |---|---|---|
   | [PhageScout ELANE/CTSG classifiers](cleavage/phagescout.md#missing-training-medians-and-reference-predictions) | Obtain the four training-median vectors and verify predictions for sites with missing features. | [#521](https://github.com/openvax/mhctools/issues/521), [upstream #1](https://github.com/YuEnoch/PhageScout/issues/1) |
 
-  Assay-scoped human CTSL (`ctsl-p2-aromatic`, `ctsl-observed`), pH-scoped
-  LGMN/AEP (`lgmn-ph6-asn`, `lgmn-ph4-asn-asp`, `lgmn-observed`), cooperative
-  thrombin (`thrombin-p2-pro`, `thrombin-p3prime-arg`, `thrombin-observed`),
-  and P1-conditioned plasmin (`plasmin-p1-lys-extended`,
-  `plasmin-p1-arg-extended`, `plasmin-observed`) recognition rules and source
-  catalogs are now shipped; transferable quantitative CatL/AEP predictors remain
-  tracked under [#470](https://github.com/openvax/mhctools/issues/470), and
-  whole-plasma/whole-serum validation remains tracked under
+  Assay-scoped recognition rules, exact-source catalogs, and bundled
+  [MEROPS P4–P4′ PWMs](cleavage/merops.md) are now shipped for human CTSL
+  (`merops-ctsl-pwm`, `ctsl-p2-aromatic`, `ctsl-observed`), LGMN/AEP
+  (`merops-lgmn-pwm`, `lgmn-ph6-asn`, `lgmn-ph4-asn-asp`, `lgmn-observed`),
+  thrombin (`merops-f2-pwm`, `thrombin-p2-pro`, `thrombin-p3prime-arg`,
+  `thrombin-observed`), and plasmin (`merops-plg-pwm`,
+  `plasmin-p1-lys-extended`, `plasmin-p1-arg-extended`, `plasmin-observed`).
+  `KLKB1` (n=32) and `PRTN3` (n=38) remain below the sample-size floor for an
+  8-position PWM and stay motif-only. Cellular/pH calibration for CatL/AEP
+  remains tracked under [#470](https://github.com/openvax/mhctools/issues/470),
+  and whole-plasma/whole-serum validation remains tracked under
   [#278](https://github.com/openvax/mhctools/issues/278) and
   [#291](https://github.com/openvax/mhctools/issues/291).
 

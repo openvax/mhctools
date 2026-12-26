@@ -63,7 +63,7 @@ rule reports binary motif matches, never numerical cleavage probabilities.
 The built-in `mme-hydrophobic` rule already covers the example above; custom rules should
 retain the assay and limits supported by their own references.
 
-The default panel evaluates all 68 built-in models and returns separate
+The default panel evaluates all 72 built-in models and returns separate
 results. `--model` and `--sequence` can be repeated. `--list-models` prints a
 compact discovery table; add `--json` for its full machine-readable catalog.
 Nine bundled [ITCell cathepsin profiles](itcell.md) add human B/S internal
@@ -76,6 +76,18 @@ peptide's predicted degradation time.
 | `itcell-catb-15`, `itcell-catb-60`, `itcell-catb-240` | Human cathepsin B internal specificity | Sum of log2 profile/background ratios |
 | `itcell-cats-15`, `itcell-cats-60`, `itcell-cats-240` | Human cathepsin S internal specificity | Sum of log2 profile/background ratios |
 | `itcell-cath-15`, `itcell-cath-60`, `itcell-cath-240` | Human cathepsin H initial N-terminal trimming | Sum of log2 profile/background ratios |
+
+Four bundled [MEROPS protease PWMs](merops.md) add continuous Dirichlet-smoothed
+P4–P4′ specificity scoring for human cathepsin L (`merops-ctsl-pwm`), legumain/AEP
+(`merops-lgmn-pwm`), alpha-thrombin (`merops-f2-pwm`, activation-gated), and
+plasmin (`merops-plg-pwm`, activation-gated).
+
+| MEROPS PWM models | Enzyme and scope | Native score |
+| --- | --- | --- |
+| `merops-ctsl-pwm` | Human cathepsin L (`CTSL`, `C01.032`, endosome; n=2,928 sites) | Sum of log2 Dirichlet-smoothed profile/background ratios |
+| `merops-lgmn-pwm` | Human legumain/AEP (`LGMN`, `C13.004`, endosome; n=2,261 sites, pooled acidic pH) | Sum of log2 Dirichlet-smoothed profile/background ratios |
+| `merops-f2-pwm` | Human alpha-thrombin (`F2`, `S01.217`, plasma/serum/extracellular; n=140 sites, requires `enzyme_state="active"`) | Sum of log2 Dirichlet-smoothed profile/background ratios |
+| `merops-plg-pwm` | Human plasmin (`PLG`, `S01.233`, plasma/serum/extracellular; n=120 sites, requires `enzyme_state="active"`) | Sum of log2 Dirichlet-smoothed profile/background ratios |
 
 Ten bundled [PhageScout sequence profiles](phagescout.md) add separate human
 ELANE and CTSG native scores.
@@ -177,15 +189,19 @@ Strictness grades are explained in [reading the evidence](evidence.md#how-strict
 | `nln-observed` | Exact-sequence source lookup | source observations | Cytosolic NLN; [human neurolysin structures and LC-MS](https://pubmed.ncbi.nlm.nih.gov/39117724/) |
 | `lnpep-observed` | Exact-sequence source lookup | source observations | Endosomal LNPEP/IRAP; [Georgiadou et al. 2010](https://pubmed.ncbi.nlm.nih.gov/20592285/) |
 | `ctsl-p2-aromatic` | Internal P2 (Phe/Tyr/Trp)-X\|X preference, explicitly active enzyme | preferred | Endosomal human CTSL; [Biniossek et al. 2011](https://doi.org/10.1021/pr200621z) ([erratum](https://doi.org/10.1021/pr201080h)), [Vidmar et al. 2017](https://doi.org/10.15252/embj.201796750), [Yoon et al. 2023](https://pmc.ncbi.nlm.nih.gov/articles/PMC10399199/); non-aromatic P2 sites can still be cut |
+| `merops-ctsl-pwm` | Internal P4–P4′ Dirichlet-smoothed PWM score | scored | Endosomal human CTSL ([MEROPS C01.032](merops.md)); 2,928 experimental sites, [Rawlings et al. 2018](https://doi.org/10.1093/nar/gkx1134) |
 | `ctsl-observed` | Exact-sequence/chemistry source lookup | source observations | Endosomal human CTSL protected peptides p3/p4 at pH 5.5; [Tusar et al. 2023](https://doi.org/10.1038/s42003-023-04772-8) |
 | `lgmn-ph6-asn` | Endosomal pH (~5.8–6.0) P1-Asn\|X hydrolysis, explicitly active enzyme | required | Endosomal human LGMN/AEP; [Vidmar et al. 2017](https://doi.org/10.15252/embj.201796750), [Poreba et al. 2018](https://pmc.ncbi.nlm.nih.gov/articles/PMC5939596/), [Dall et al. 2021](https://doi.org/10.1021/acscatal.1c02057); distinct from pH 4 Asp cleavage and ligation |
 | `lgmn-ph4-asn-asp` | Lysosomal pH (~4.0–4.5) P1-(Asn/Asp)\|X hydrolysis, explicitly active enzyme | required | Acidic lysosomal human LGMN/AEP; same sources; P1-Asn remains faster than P1-Asp |
+| `merops-lgmn-pwm` | Internal P4–P4′ Dirichlet-smoothed PWM score | scored | Endosomal human LGMN/AEP ([MEROPS C13.004](merops.md)); 2,261 experimental sites pooling acidic Vidmar 2017 conditions (~65% P1-Asn, ~30% P1-Asp) |
 | `lgmn-observed` | Exact-sequence source lookup | source observations | Human LGMN/AEP hydrolysis (MBP Asn92, prolegumain Asn323, linear AANGG); [Beck et al. 2001](https://pubmed.ncbi.nlm.nih.gov/11745393/), [Manoury et al. 2002](https://pubmed.ncbi.nlm.nih.gov/11812994/), [Dall et al. 2021](https://doi.org/10.1021/acscatal.1c02057) |
 | `thrombin-p2-pro` | Internal P2-Pro + P1-Arg + small P1′ (Gly/Ala/Ser/Thr) + non-acidic P2′, explicitly active enzyme | preferred | Human alpha-thrombin (`F2`); [Gallwitz et al. 2012](https://doi.org/10.1371/journal.pone.0031756), [Ng et al. 2011](https://pubmed.ncbi.nlm.nih.gov/22050556/), [Tomberg et al. 2018](https://pmc.ncbi.nlm.nih.gov/articles/PMC5809430/); P2 Pro is not universally required (see `thrombin-p3prime-arg`) |
 | `thrombin-p3prime-arg` | Internal cooperative P3′ Arg/Lys with small/aliphatic/Pro P2 + P1-Arg + small P1′ + non-acidic P2′, explicitly active enzyme | preferred | Human alpha-thrombin (`F2`); [Gallwitz et al. 2012](https://doi.org/10.1371/journal.pone.0031756), [Ng et al. 2011](https://pubmed.ncbi.nlm.nih.gov/22050556/), [Tomberg et al. 2018](https://pmc.ncbi.nlm.nih.gov/articles/PMC5809430/); captures non-P2-Pro fibrinogen Aα/Bβ sites and dual-feature consensus |
+| `merops-f2-pwm` | Internal P4–P4′ Dirichlet-smoothed PWM score, explicitly active enzyme | scored | Human alpha-thrombin ([MEROPS S01.217](merops.md)); 140 experimental sites; requires `enzyme_state="active"` |
 | `thrombin-observed` | Exact-sequence source lookup | source observations | Human alpha-thrombin 2xTrx linker substitution series (positives and 0% negatives) and physiological FGA/FGB/PAR-1/FXIII-A sites; [Gallwitz et al. 2012](https://doi.org/10.1371/journal.pone.0031756) |
 | `plasmin-p1-lys-extended` | Internal P4 (Lys/Val/Ile/Phe) + P2 (Phe/Tyr/Trp) + P1-Lys preference, explicitly active enzyme | preferred | Human plasmin (`PLG`) P1-Lys-fixed library; [Backes et al. 2000](https://doi.org/10.1038/nbt0200_187), [Swedberg & Harris 2011](https://pubmed.ncbi.nlm.nih.gov/21877690/); excludes Met substitution for Nle and leaves prime side unmeasured |
 | `plasmin-p1-arg-extended` | Internal non-(Asp/Glu/Pro) P3 + P2 (Phe/Tyr/Trp) + P1-Arg preference, explicitly active enzyme | preferred | Human plasmin (`PLG`) P1-Arg-fixed microarray and phage display; [Gosalia et al. 2006](https://www.seas.upenn.edu/~diamond/Pubs/2006_Gosalia_Biotech_Bioeng.pdf), [Hervio et al. 2000](https://doi.org/10.1016/s1074-5521(00)00125-3); separate from P1-Lys profile and aldehyde inhibitor Ki values |
+| `merops-plg-pwm` | Internal P4–P4′ Dirichlet-smoothed PWM score, explicitly active enzyme | scored | Human plasmin ([MEROPS S01.233](merops.md)); 120 experimental sites; requires `enzyme_state="active"` |
 | `plasmin-observed` | Exact-sequence source lookup | source observations | Human plasmin physiological fibrin cleavage segments (FGA/FGB) and plasminogen autoactivation negative control; [Hervio et al. 2000](https://doi.org/10.1016/s1074-5521(00)00125-3) |
 | `eramer-step` (optional) | Initial N-terminal bond; length-specific PWM score | scored | ERAP1 in ER; [ERAMER](https://pubmed.ncbi.nlm.nih.gov/38925438/), 9–16 residues |
 
