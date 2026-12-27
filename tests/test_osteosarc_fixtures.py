@@ -205,7 +205,7 @@ def test_recorded_wrapper_replay_preserves_order_and_duplicates(name, cls, monke
         monkeypatch.setattr(predictor, "_validate_mixmhcpred", lambda: ("recorded-mixmhcpred", "3.0"))
 
     def replay(args, **kwargs):
-        assert Path(args[args.index("-i") + 1]).read_text().splitlines() == peptides
+        assert Path(args[args.index("-i") + 1]).read_text().splitlines() == list(dict.fromkeys(peptides))
         Path(args[args.index("-o") + 1]).write_bytes((ROOT / "outputs" / metadata["raw"]).read_bytes())
 
     monkeypatch.setattr(importlib.import_module("mhctools." + name), "run_command", replay)

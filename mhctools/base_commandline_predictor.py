@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Iterable
+from contextlib import suppress
 from copy import copy
 from dataclasses import replace
 from inspect import Parameter, signature
@@ -25,6 +26,7 @@ import logging
 from multiprocessing import cpu_count
 import os
 import re
+import shutil
 from subprocess import CalledProcessError, check_output
 import tempfile
 from typing import Literal
@@ -42,10 +44,13 @@ from .allele_normalization import (
 
 from .base_predictor import BasePredictor, DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 from .unsupported_allele import UnsupportedAllele
-from .process_helpers import run_command
+from .process_helpers import (
+    DeferredOutputFile,
+    run_command,
+    run_multiple_commands_redirect_stdout,
+)
 from .cleanup_context import CleanupFiles
 from .input_file_formats import create_input_peptides_files
-from .process_helpers import run_multiple_commands_redirect_stdout
 from .binding_prediction_collection import BindingPredictionCollection
 from .pred import PeptideResult, Prediction, peptide_results_dataframe
 
@@ -125,12 +130,40 @@ def _load_allelenames_from_header(supported_alleles_str: str) -> set[str] | None
     return names or None
 
 
+def _close_command_outputs(commands):
+    for output_file in commands:
+        with suppress(Exception):
+            output_file.close()
+
+
+def _cleanup_command_artifacts(commands, input_filenames, dirs):
+    for output_file in commands:
+        with suppress(Exception):
+            output_file.close()
+        with suppress(OSError):
+            os.remove(output_file.name)
+    for input_filename in input_filenames:
+        with suppress(OSError):
+            os.remove(input_filename)
+    for temp_dirname in dirs:
+        shutil.rmtree(temp_dirname, ignore_errors=True)
+
+
 def _read_command_outputs(commands):
     outputs = []
-    for output_file in commands:
-        output_file.seek(0)
-        outputs.append(output_file.read())
-        output_file.close()
+    try:
+        for output_file in commands:
+            try:
+                if isinstance(output_file, DeferredOutputFile) and output_file.closed:
+                    with open(output_file.name, errors="replace") as handle:
+                        outputs.append(handle.read())
+                else:
+                    output_file.seek(0)
+                    outputs.append(output_file.read())
+            finally:
+                output_file.close()
+    finally:
+        _close_command_outputs(commands)
     return outputs
 
 
@@ -412,8 +445,9 @@ class BaseCommandlinePredictor(BasePredictor):
                     "(possibly an incorrect executable version?)" % (
                         command, supported_allele_flag))
 
-            _supported_alleles_cache[cache_key] = supported_alleles
-            return supported_alleles
+            frozen_alleles = frozenset(supported_alleles)
+            _supported_alleles_cache[cache_key] = frozen_alleles
+            return frozen_alleles
         except Exception as e:
             logger.exception(e)
             raise SystemError("Failed to run %s %s. Possibly an incorrect executable version?" % (
@@ -436,8 +470,9 @@ class BaseCommandlinePredictor(BasePredictor):
         deterministically.
         """
         provenance = allele_identity_provenance()
+        raw_key = raw_names if isinstance(raw_names, frozenset) else frozenset(raw_names)
         cache_key = (command, supported_allele_flag, provenance["policy"],
-                     provenance["mhcgnomes"], frozenset(raw_names))
+                     provenance["mhcgnomes"], raw_key)
         cached = _normalized_supported_cache.get(cache_key)
         if cached is not None:
             return cached
@@ -731,19 +766,22 @@ class BaseCommandlinePredictor(BasePredictor):
                 filenames=filenames_to_delete,
                 directories=temp_dir_list):
             try:
-                run_multiple_commands_redirect_stdout(
-                    commands,
-                    print_commands=True,
-                    process_limit=self.process_limit,
-                    redirect_stderr_to_stdout=True)
-            except CalledProcessError as error:
+                try:
+                    run_multiple_commands_redirect_stdout(
+                        commands,
+                        print_commands=True,
+                        process_limit=self.process_limit,
+                        redirect_stderr_to_stdout=True)
+                except CalledProcessError as error:
+                    outputs = _read_command_outputs(commands)
+                    raise RuntimeError(
+                        "%s\nPredictor output tail:\n%s" % (
+                            error, _output_tail(outputs))) from error
                 outputs = _read_command_outputs(commands)
-                raise RuntimeError(
-                    "%s\nPredictor output tail:\n%s" % (
-                        error, _output_tail(outputs))) from error
-            outputs = _read_command_outputs(commands)
-            for file_contents in outputs:
-                results.extend(parse_one(file_contents))
+                for file_contents in outputs:
+                    results.extend(parse_one(file_contents))
+            finally:
+                _close_command_outputs(commands)
 
         if len(results) == 0:
             raise ValueError(
@@ -855,36 +893,39 @@ class BaseCommandlinePredictor(BasePredictor):
         dirs = []
         tempfile_program_name = os.path.basename(self.program_name)
 
-        for i, input_filename in enumerate(input_filenames):
-            for j, allele_group in enumerate(
-                    self._allele_groups(
-                        n_input_files=len(input_filenames),
-                        alleles=alleles)):
-                if self.tempdir_flag:
-                    temp_dirname = tempfile.mkdtemp(
-                        prefix="tmp_%d_%d_%s" % (
-                            i,
-                            j,
-                            tempfile_program_name),
-                        suffix="XXXXXX")
-                    logger.debug(
-                        "Created temporary directory %s for alleles %s",
-                        temp_dirname,
-                        allele_group)
-                    dirs.append(temp_dirname)
-                else:
-                    temp_dirname = None
-                output_file = tempfile.NamedTemporaryFile(
-                    "w+",
-                    prefix="%s_output_length_%d_%d" % (
-                        tempfile_program_name, i, j),
-                    delete=False)
-                commands[output_file] = self._build_command(
-                    input_filename=input_filename,
-                    alleles=allele_group,
-                    peptide_mode=True,
-                    temp_dirname=temp_dirname,
-                    allele_cli_names=allele_cli_names)
+        try:
+            for i, input_filename in enumerate(input_filenames):
+                for j, allele_group in enumerate(
+                        self._allele_groups(
+                            n_input_files=len(input_filenames),
+                            alleles=alleles)):
+                    if self.tempdir_flag:
+                        temp_dirname = tempfile.mkdtemp(
+                            prefix="tmp_%d_%d_%s" % (
+                                i,
+                                j,
+                                tempfile_program_name),
+                            suffix="XXXXXX")
+                        logger.debug(
+                            "Created temporary directory %s for alleles %s",
+                            temp_dirname,
+                            allele_group)
+                        dirs.append(temp_dirname)
+                    else:
+                        temp_dirname = None
+                    command = self._build_command(
+                        input_filename=input_filename,
+                        alleles=allele_group,
+                        peptide_mode=True,
+                        temp_dirname=temp_dirname,
+                        allele_cli_names=allele_cli_names)
+                    output_file = DeferredOutputFile(
+                        prefix="%s_output_length_%d_%d" % (
+                            tempfile_program_name, i, j))
+                    commands[output_file] = command
+        except BaseException:
+            _cleanup_command_artifacts(commands, input_filenames, dirs)
+            raise
         return commands, input_filenames, dirs
 
     def _predict_binding_predictions_for_alleles(
@@ -1020,30 +1061,77 @@ class BaseCommandlinePredictor(BasePredictor):
                 unique_alleles)
             unsupported = []
         skipped = set(unsupported)
-        indices_by_allele = defaultdict(list)
-        for index, allele in enumerate(allele_list):
-            indices_by_allele[allele].append(index)
-
+        supported_alleles = [
+            allele for allele in unique_alleles if allele not in skipped]
         results = [None] * len(peptide_list)
-        for allele in unique_alleles:
+        if not supported_alleles:
+            return results
+
+        # Group requested supported pairs by native CLI allele first so distinct
+        # canonical spellings of one native model (e.g. DR beta vs DRA/DRB pair)
+        # share one scoring job, then group native alleles with identical unique
+        # peptide sets so max_alleles_per_command batching and process_limit
+        # parallelism run all pair jobs in one combined subprocess batch.
+        rep_by_native = {}
+        peptides_by_native = defaultdict(list)
+        for index, allele in enumerate(allele_list):
             if allele in skipped:
                 continue
-            indices = indices_by_allele[allele]
-            group_peptides = _unique_in_order(
-                peptide_list[index] for index in indices)
-            group_results = self._predict_for_alleles(
-                peptides=group_peptides,
-                alleles=[allele],
-                allele_cli_names=allele_cli_names)
-            lookup = self._result_lookup_for_allele(group_results, allele)
-            for index in indices:
-                peptide = peptide_list[index]
-                peptide_result = lookup.get(peptide)
-                if peptide_result is None:
-                    raise ValueError(
-                        "Missing predictions, example peptide='%s' allele='%s'"
-                        % (peptide, allele))
-                results[index] = PeptideResult(preds=tuple(peptide_result.preds))
+            native = self._cli_allele_name(allele, allele_cli_names)
+            rep_by_native.setdefault(native, allele)
+            peptides_by_native[native].append(peptide_list[index])
+
+        groups_by_peptides = defaultdict(list)
+        for native, rep_allele in rep_by_native.items():
+            unique_group_peptides = tuple(_unique_in_order(peptides_by_native[native]))
+            groups_by_peptides[unique_group_peptides].append(rep_allele)
+
+        all_commands = {}
+        all_input_filenames = []
+        all_dirs = []
+        try:
+            for group_peptides, group_alleles in groups_by_peptides.items():
+                commands, input_filenames, dirs = self._build_peptide_commands(
+                    peptides=list(group_peptides),
+                    alleles=group_alleles,
+                    allele_cli_names=allele_cli_names)
+                all_commands.update(commands)
+                all_input_filenames.extend(input_filenames)
+                all_dirs.extend(dirs)
+        except BaseException:
+            _cleanup_command_artifacts(all_commands, all_input_filenames, all_dirs)
+            raise
+
+        if self.parse_to_preds_fn is None:
+            collection = self.run_commands_and_collect_predictions(
+                commands=all_commands,
+                input_filenames=all_input_filenames,
+                temp_dir_list=all_dirs)
+            collection = BindingPredictionCollection(
+                self._restore_requested_identities(
+                    collection, supported_alleles, allele_cli_names))
+            predictions = collection.to_preds(kind=self._default_pred_kind())
+        else:
+            predictions = self.run_commands_and_collect_preds(
+                commands=all_commands,
+                input_filenames=all_input_filenames,
+                temp_dir_list=all_dirs)
+            predictions = self._restore_requested_identities(
+                predictions, supported_alleles, allele_cli_names)
+
+        by_pair = defaultdict(list)
+        for pred in predictions:
+            by_pair[(pred.peptide, pred.allele)].append(pred)
+
+        for index, (peptide, allele) in enumerate(zip(peptide_list, allele_list)):
+            if allele in skipped:
+                continue
+            pair_preds = by_pair.get((peptide, allele))
+            if not pair_preds:
+                raise ValueError(
+                    "Missing predictions, example peptide='%s' allele='%s'"
+                    % (peptide, allele))
+            results[index] = PeptideResult(preds=tuple(pair_preds))
         return results
 
     def predict_pairs_dataframe(

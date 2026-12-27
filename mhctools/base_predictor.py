@@ -675,12 +675,16 @@ class BasePredictor:
         normalize = normalize_allele_name_or_raw if keep_unparseable else normalize_allele_name
         alleles = list(dict.fromkeys(normalize(a) for a in alleles))
         if valid_alleles is not None:
+            valid_set = (
+                valid_alleles if isinstance(valid_alleles, (set, frozenset))
+                else set(valid_alleles)
+            )
             # For some reason netMHCpan drops the '*' in names, so
             # 'HLA-A*03:01' becomes 'HLA-A03:01'
             missing_alleles = [
                 allele
                 for allele in alleles
-                if allele not in valid_alleles
+                if allele not in valid_set
             ]
             if len(missing_alleles) > 0:
                 raise UnsupportedAllele(

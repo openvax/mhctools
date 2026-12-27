@@ -8,6 +8,7 @@
 
 """Artifact identity and isolated execution for optional predictor backends."""
 
+from collections import OrderedDict
 from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
@@ -16,6 +17,8 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
+import threading
+import time
 from typing import Mapping, Optional, Sequence, Tuple
 
 
@@ -111,7 +114,7 @@ def probe_executable(
     command = [path] + [str(arg) for arg in args]
     try:
         completed = subprocess.run(
-            command, capture_output=True, text=True, timeout=timeout)
+            command, capture_output=True, text=True, errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
         return ExecutableCapability(
             program=str(program), path=path, runnable=False, returncode=None,
@@ -124,8 +127,9 @@ def probe_executable(
     output = "\n".join(
         part.strip() for part in (completed.stdout, completed.stderr)
         if part and part.strip())
+    output_lower = output.lower()
     matched = next(
-        (pattern for pattern in failure_patterns if pattern in output), None)
+        (pattern for pattern in failure_patterns if pattern.lower() in output_lower), None)
     if (completed.returncode and not matched and usage_response is not None
             and usage_response(completed.returncode, output)):
         return ExecutableCapability(
@@ -297,13 +301,88 @@ class BackendInventory:
         }
 
 
-def sha256_file(path, chunk_size=1024 * 1024):
-    """Return the SHA-256 digest of a file without loading it all into memory."""
+# Stat-keyed SHA-256 cache for large immutable model artifacts so repeated
+# predictor construction/calls do not re-hash multi-GB checkpoints. Files
+# below _SHA256_CACHE_MIN_BYTES or modified within _SHA256_RACY_WINDOW_NS of
+# the hash start are always hashed directly to avoid coarse-mtime races.
+_SHA256_CACHE_MIN_BYTES = 256 * 1024
+_SHA256_RACY_WINDOW_NS = 50_000_000  # 50 ms (> Linux coarse timer tick)
+_SHA256_CACHE_MAX_ENTRIES = 2048
+_SHA256_CACHE_LOCK = threading.Lock()
+_SHA256_CACHE: OrderedDict[tuple, str] = OrderedDict()
+
+
+def clear_sha256_cache():
+    """Clear the in-process stat-keyed SHA-256 file digest cache."""
+    with _SHA256_CACHE_LOCK:
+        _SHA256_CACHE.clear()
+
+
+def _sha256_stat_key(resolved, stat_result):
+    return (
+        str(resolved),
+        stat_result.st_dev,
+        stat_result.st_ino,
+        stat_result.st_size,
+        stat_result.st_mtime_ns,
+        stat_result.st_ctime_ns,
+    )
+
+
+def sha256_file(path, chunk_size=1024 * 1024, *, use_cache=True):
+    """Return the SHA-256 digest of a file without loading it all into memory.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        Path to hash.
+    chunk_size : int
+        Read buffer size in bytes.
+    use_cache : bool
+        When True (default), reuse cached digests for large files whose
+        ``(resolved_path, st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns)``
+        metadata is unchanged and outside the coarse filesystem timestamp
+        window. Pass ``use_cache=False`` to force a full disk read.
+    """
+    file_path = Path(path)
+    cache_key = None
+    hash_start_ns = 0
+    stat_before = None
+    if use_cache:
+        try:
+            resolved = file_path.expanduser().resolve()
+            stat_before = resolved.stat()
+        except OSError:
+            stat_before = None
+        if stat_before is not None and stat_before.st_size >= _SHA256_CACHE_MIN_BYTES:
+            cache_key = _sha256_stat_key(resolved, stat_before)
+            with _SHA256_CACHE_LOCK:
+                cached = _SHA256_CACHE.get(cache_key)
+                if cached is not None:
+                    _SHA256_CACHE.move_to_end(cache_key)
+                    return cached
+            hash_start_ns = time.time_ns()
+
     digest = hashlib.sha256()
-    with Path(path).open("rb") as input_file:
+    with file_path.open("rb") as input_file:
         for chunk in iter(lambda: input_file.read(chunk_size), b""):
             digest.update(chunk)
-    return digest.hexdigest()
+    hex_digest = digest.hexdigest()
+
+    if (cache_key is not None and stat_before is not None
+            and stat_before.st_mtime_ns < hash_start_ns - _SHA256_RACY_WINDOW_NS):
+            try:
+                stat_after = file_path.expanduser().resolve().stat()
+            except OSError:
+                stat_after = None
+            if stat_after is not None and _sha256_stat_key(
+                    file_path.expanduser().resolve(), stat_after) == cache_key:
+                with _SHA256_CACHE_LOCK:
+                    _SHA256_CACHE[cache_key] = hex_digest
+                    _SHA256_CACHE.move_to_end(cache_key)
+                    while len(_SHA256_CACHE) > _SHA256_CACHE_MAX_ENTRIES:
+                        _SHA256_CACHE.popitem(last=False)
+    return hex_digest
 
 
 def inspect_artifact(

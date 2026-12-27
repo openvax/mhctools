@@ -23,6 +23,7 @@ explicit acknowledgement instead, since refusing to fetch grants no rights
 either way.
 """
 
+from collections import OrderedDict
 from dataclasses import asdict, dataclass, field, replace
 import errno
 import hashlib
@@ -37,6 +38,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zlib
 
@@ -805,11 +807,75 @@ def reference_status(name, source):
         path=path, fetchable=False, detail=detail)
 
 
+_BUNDLE_RACY_WINDOW_NS = 50_000_000
+_BUNDLE_CACHE_MAX_ENTRIES = 256
+_BUNDLE_CACHE_LOCK = threading.Lock()
+_VERIFIED_BUNDLE_CACHE: OrderedDict[tuple, object] = OrderedDict()
+
+
+def clear_bundle_verification_cache():
+    """Clear the in-process stat-keyed bundle verification cache."""
+    with _BUNDLE_CACHE_LOCK:
+        _VERIFIED_BUNDLE_CACHE.clear()
+
+
+def _bundle_stat_signature(bundle_dir, assets):
+    stats = []
+    latest_mtime_ns = 0
+    for name in sorted(assets):
+        st = (bundle_dir / name).stat()
+        stats.append((name, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+        latest_mtime_ns = max(latest_mtime_ns, st.st_mtime_ns)
+    manifest = bundle_dir / "manifest.json"
+    if manifest.is_file():
+        st = manifest.stat()
+        stats.append(("__manifest__", st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+        latest_mtime_ns = max(latest_mtime_ns, st.st_mtime_ns)
+    return tuple(stats), latest_mtime_ns
+
+
+def _cached_inspect_bundle(root, assets, *, use_cache=True):
+    """Verify an immutable datacache bundle, reusing prior verified results when unchanged."""
+    if not use_cache:
+        return inspect_bundle(root, assets, verify_files=True)
+    meta = inspect_bundle(root, assets, verify_files=False)
+    if meta.status != "available" or not meta.bundle:
+        return meta
+    bundle_dir = Path(meta.bundle).resolve()
+    try:
+        stat_sig, latest_mtime_ns = _bundle_stat_signature(bundle_dir, assets)
+    except OSError:
+        return inspect_bundle(root, assets, verify_files=True)
+    spec_sig = tuple(
+        (name, spec.get("sha256"), spec.get("size"), spec.get("url"))
+        for name, spec in sorted(assets.items()))
+    cache_key = (str(Path(root).expanduser().resolve()), str(bundle_dir), spec_sig, stat_sig)
+    with _BUNDLE_CACHE_LOCK:
+        cached = _VERIFIED_BUNDLE_CACHE.get(cache_key)
+        if cached is not None:
+            _VERIFIED_BUNDLE_CACHE.move_to_end(cache_key)
+            return cached
+    hash_start_ns = time.time_ns()
+    result = inspect_bundle(root, assets, verify_files=True)
+    if result.verified and latest_mtime_ns < hash_start_ns - _BUNDLE_RACY_WINDOW_NS:
+        try:
+            stat_after, _ = _bundle_stat_signature(bundle_dir, assets)
+        except OSError:
+            stat_after = None
+        if stat_after == stat_sig:
+            with _BUNDLE_CACHE_LOCK:
+                _VERIFIED_BUNDLE_CACHE[cache_key] = result
+                _VERIFIED_BUNDLE_CACHE.move_to_end(cache_key)
+                while len(_VERIFIED_BUNDLE_CACHE) > _BUNDLE_CACHE_MAX_ENTRIES:
+                    _VERIFIED_BUNDLE_CACHE.popitem(last=False)
+    return result
+
+
 def inference_source(name, data_dir=None, *, download=False):
     """Resolve the verified inference sources separately from model weights."""
     spec = SOURCES[name]
     store = data_path(data_dir) / "artifacts" / name / "source" / spec.revision
-    inspection = inspect_bundle(store, spec.assets)
+    inspection = _cached_inspect_bundle(store, spec.assets, use_cache=not download)
     command = ["mhctools", "fetch", name, "--runtime"]
     if data_dir is not None:
         command.extend(["--data-dir", str(data_path(data_dir))])
@@ -831,7 +897,7 @@ def inference_source(name, data_dir=None, *, download=False):
     return Path(inspection.bundle)
 
 
-def bundle_status(name, data_dir=None):
+def bundle_status(name, data_dir=None, *, use_cache=True):
     """Check an immutable file set against its trusted manifest, entirely offline."""
     from . import __version__
 
@@ -841,7 +907,7 @@ def bundle_status(name, data_dir=None):
         return reference_status(name, source)
     root = managed_path(name, data_dir)
     software = __version__ if spec.reference_env else ""
-    result = inspect_bundle(root, spec.assets)
+    result = _cached_inspect_bundle(root, spec.assets, use_cache=use_cache)
     ready = result.verified
     path = root
     if ready:
@@ -919,7 +985,7 @@ def install_model_bundle(name, *, source=None, version=None, data_dir=None):
                              f"Check the local files against release {spec.revision}.") from error
         raise RuntimeError(f"Could not fetch {name} ({error}). Retry the download or use "
                            f"`mhctools install {name} SOURCE` with local files.") from error
-    status = bundle_status(name, data_dir)
+    status = bundle_status(name, data_dir, use_cache=False)
     if status.status != "ready":
         raise RuntimeError(status.detail)
     return status
@@ -1084,20 +1150,7 @@ def _snapshot_status(name, data_dir=None, explicit=None):
         detail += " The initial fetch requires explicit acceptance of %s (%s)" % (
             snapshot.license_name, snapshot.license_url)
     if name == "mixtcrpred" and ready:
-        try:
-            from .mixtcrpred import partition_model_catalog
-            catalog = partition_model_catalog(mixtcrpred_path=path)
-            models = catalog.models
-            downloaded = sum(model.status == "ready" for model in models)
-            detail += "; %d/%d pMHC model weights available" % (
-                downloaded, len(models))
-            if catalog.non_specific_models:
-                detail += (
-                    "; %d non-specific MHC target models excluded from "
-                    "single-allele catalog" % len(catalog.non_specific_models)
-                )
-        except (OSError, RuntimeError, ValueError):
-            pass
+        detail += _mixtcrpred_catalog_suffix(path)
     return ArtifactStatus(
         name=name,
         status="ready" if ready else "missing",
@@ -1349,11 +1402,29 @@ def _fetch_mhcflurry(name, download_name, relative_path, version=None):
     return status
 
 
+def _mixtcrpred_catalog_suffix(path):
+    """Summarize downloaded MixTCRpred model weights inside *path*."""
+    try:
+        from .mixtcrpred import partition_model_catalog
+        catalog = partition_model_catalog(mixtcrpred_path=path)
+        models = catalog.models
+        downloaded = sum(model.status == "ready" for model in models)
+        suffix = "; %d/%d pMHC model weights available" % (downloaded, len(models))
+        if catalog.non_specific_models:
+            suffix += (
+                "; %d non-specific MHC target models excluded from "
+                "single-allele catalog" % len(catalog.non_specific_models)
+            )
+        return suffix
+    except (OSError, RuntimeError, ValueError):
+        return ""
+
+
 def _resolve_revision(name, snapshot, version):
     if version is None or version == "default":
         return snapshot.revision
-    requested = str(version).lower()
-    if snapshot.revision.lower().startswith(requested):
+    requested = str(version).strip().lower()
+    if requested and snapshot.revision.lower().startswith(requested):
         return snapshot.revision
     raise ValueError(
         "%s is tested only at revision %s, not %s" % (
@@ -1634,7 +1705,7 @@ def fetch(
         status = install_model_bundle(canonical, version=version, data_dir=data_dir)
         if runtime and not status.software_version:
             inference_source(canonical, data_dir, download=True)
-            return bundle_status(canonical, data_dir)
+            return bundle_status(canonical, data_dir, use_cache=False)
         return status
     if canonical in ("mhcflurry", "mhcflurry-affinity"):
         # Ready is a no-op here too. Re-running otherwise restarted
@@ -1680,7 +1751,11 @@ def fetch(
                 high_confidence=high_confidence,
                 include_non_specific=include_non_specific,
             )
-            return _snapshot_status(canonical, data_dir=data_dir)
+            base_detail = status.detail.split("; ", 1)[0]
+            return replace(
+                status,
+                detail=base_detail + _mixtcrpred_catalog_suffix(status.path),
+            )
         return status
 
     status = artifact_status(canonical, data_dir=data_dir)

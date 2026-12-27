@@ -22,6 +22,7 @@ class _ParserOptions(TypedDict):
 
 AlleleParseError = ParseError
 ALLELE_IDENTITY_POLICY = "mhctools-canonical-v1"
+_MHCGNOMES_VERSION = version("mhcgnomes")
 PARSER_OPTIONS: _ParserOptions = {
     "use_allele_aliases": False,
     "infer_class2_pairing": False,
@@ -186,6 +187,7 @@ def normalize_allele_name_or_raw(name):
     return parsed.to_string()
 
 
+@lru_cache(maxsize=16384)
 def native_allele_identity(name):
     """Resolve one *verified native catalog entry* to a canonical identity.
 
@@ -214,5 +216,5 @@ def native_allele_identity(name):
 
 def allele_identity_provenance():
     """Return the canonicalization policy and parser version for cache keys."""
-    return dict(policy=ALLELE_IDENTITY_POLICY, mhcgnomes=version("mhcgnomes"),
+    return dict(policy=ALLELE_IDENTITY_POLICY, mhcgnomes=_MHCGNOMES_VERSION,
                 parser_options=dict(PARSER_OPTIONS))
