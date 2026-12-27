@@ -171,6 +171,7 @@ def assess_vaccine_windows(request):
                   "dose": asdict(dose) if dose else None, "initial_copies": dose.copies if dose else None,
                   "metadata": candidate.get("metadata", {}), "cores": []}
         identities = set()
+        cleavage_tables = {}
         for core in candidate["cores"]:
             target = DegradationTarget(core["label"], core["start"], core["end"])
             target.validate(peptide.sequence)
@@ -213,8 +214,11 @@ def assess_vaccine_windows(request):
                     "organism": candidate.get("organism", request.get("organism")),
                     gate: profile[gate], "rates": profile.get("rates", {}),
                 })
+                if mhc_class not in cleavage_tables:
+                    cleavage_tables[mhc_class] = fragment_cleavage_table(
+                        peptide.sequence, profile.get("cleavage_assessments", []))
                 trajectory = simulate_vaccine_trajectory(
-                    model, times, fragment_cleavage_table(peptide.sequence, profile.get("cleavage_assessments", [])))
+                    model, times, cleavage_tables[mhc_class])
                 record.update(status=trajectory["status"], trajectory=trajectory,
                               exposure=summarize_core_exposure(trajectory),
                               presentation=summarize_vaccine_trajectory(trajectory)["presentation"],

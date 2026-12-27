@@ -152,7 +152,7 @@ class PhageScout(QuantitativeCleavageMixin):
         """Describe an exact source model without external inference."""
         if enzyme not in ENZYMES or profile not in PROFILES + OPTIONAL_PROFILES:
             raise ValueError("PhageScout requires enzyme ELANE/CTSG and an exact released profile")
-        source, label, uniprot, assay = ENZYMES[enzyme]
+        source, _label, uniprot, assay = ENZYMES[enzyme]
         if profile in OPTIONAL_PROFILES:
             from .phagescout_artifacts import asset as optional_asset
             digest = optional_asset(enzyme)[2]
@@ -169,7 +169,7 @@ class PhageScout(QuantitativeCleavageMixin):
                      "mean matched five-mer phage log2 fold change")
         return CleavageModel(
             name="phagescout-%s-%s" % (enzyme.lower(), profile),
-            version="asset-sha256:" + digest, enzyme=label, uniprot=uniprot,
+            version="asset-sha256:" + digest, enzyme=enzyme, uniprot=uniprot,
             species="Homo sapiens", compartments=("extracellular",),
             evidence="quantitative_model",
             references=("https://doi.org/10.3390/ijms27177593",

@@ -37,10 +37,18 @@ def make_parser():
         action="store_true",
         help="With --validate, evaluate only zero-overlap substrates (excluding Kukreja overlaps)",
     )
-    parser.add_argument("--source-name")
-    parser.add_argument("--source-start", type=int, default=0)
-    parser.add_argument("--cleavenet-home")
-    parser.add_argument("--cleavenet-python")
+    parser.add_argument(
+        "--source-name",
+        help="Optional source sequence identifier recorded on each input record")
+    parser.add_argument(
+        "--source-start", type=int, default=0,
+        help="0-based starting coordinate of the supplied sequence(s) in the source (default: 0)")
+    parser.add_argument(
+        "--cleavenet-home",
+        help="Path to a CleaveNet checkout/weights directory (overrides CLEAVENET_HOME)")
+    parser.add_argument(
+        "--cleavenet-python",
+        help="Python executable with CleaveNet/TensorFlow dependencies (overrides CLEAVENET_PYTHON)")
     parser.add_argument("--out", help="Write JSON output to this path instead of stdout")
     return parser
 

@@ -203,6 +203,33 @@ class CleaveNetResult:
             runtime=runtime,
         )
 
+    def to_dataframe(self):
+        """Flatten this substrate result to one row per enzyme."""
+        columns = [
+            "peptide", "source_sequence_name", "source_start", "source_end",
+            "padded_sequence", "enzyme", "z_score", "ensemble_sd", "endpoint",
+            "assay", "applicability", "predictor_version", "cache_key", "reference",
+        ]
+        item = self.peptide_input
+        rows = [
+            dict(
+                peptide=item.sequence,
+                source_sequence_name=item.source_sequence_name,
+                source_start=item.source_start,
+                source_end=item.source_start + len(item.sequence),
+                padded_sequence=self.padded_sequence,
+                **asdict(score),
+                endpoint=ENDPOINT,
+                assay=ASSAY,
+                applicability=self.applicability,
+                predictor_version=self.inventory.predictor_version,
+                cache_key=self.cache_key,
+                reference=PAPER,
+            )
+            for score in self.scores
+        ]
+        return pd.DataFrame(rows, columns=columns)
+
 
 class CleaveNet:
     """Optional local inference for canonical sequences of 1–10 residues.
@@ -301,16 +328,25 @@ class CleaveNet:
             return []
         sequences = ["-" * ((10 - len(item.sequence)) // 2) + item.sequence
                      + "-" * ((11 - len(item.sequence)) // 2) for item in inputs]
-        output = self._run_sidecar(sequences)
+        unique_sequences = list(dict.fromkeys(sequences))
+        output = self._run_sidecar(unique_sequences)
+        by_padded = dict(zip(
+            unique_sequences,
+            zip(output["means"], output["ensemble_sd"], strict=True),
+            strict=True,
+        ))
+        inventory = self.artifact_inventory.with_inference_reproduced()
+        runtime = tuple(sorted(output["runtime"].items()))
         results = []
-        for item, padded, means, deviations in zip(inputs, sequences, output["means"], output["ensemble_sd"]):
+        for item, padded in zip(inputs, sequences, strict=True):
+            means, deviations = by_padded[padded]
             scores = tuple(CleaveNetScore(enzyme, mean, deviation)
                            for enzyme, mean, deviation in zip(ENZYMES, means, deviations))
             results.append(CleaveNetResult(
-                item, padded, scores, self.artifact_inventory.with_inference_reproduced(),
+                item, padded, scores, inventory,
                 prediction_cache_key(item, self.artifact_inventory),
-                tuple(sorted(output["runtime"].items()))))
-        self.artifact_inventory = self.artifact_inventory.with_inference_reproduced()
+                runtime))
+        self.artifact_inventory = inventory
         return results
 
     def predict_windows(self, peptide):

@@ -6,10 +6,12 @@ model training is performed. User-supplied family assignments are retained.
 
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
+from functools import lru_cache
 import math
 from typing import Optional, Tuple
 
 from ._resources import load_json_resource
+from .cleavage_calibration import LINEAR_CHEMISTRY_TERMINI
 
 
 ENDPOINTS = frozenset((
@@ -260,16 +262,73 @@ def binary_rank_metrics(truth, scores):
     }
 
 
+class _LineageIndex:
+    """Pre-indexed overlap sets for one ModelLineage."""
+
+    def __init__(self, lineage, min_substring_length=7, window_size=8):
+        self.lineage = lineage
+        self.datasets = frozenset(lineage.datasets)
+        self.studies = frozenset(lineage.studies)
+        self.assays = frozenset(lineage.assays)
+        self.sequences = frozenset(s for s in lineage.sequences if s)
+        self.families = frozenset(lineage.families)
+        self.cell_types = frozenset(lineage.cell_types)
+        self.chemical_forms = frozenset(lineage.chemical_forms)
+        self.min_substring_length = min_substring_length
+        self.window_size = window_size
+        windows_by_kmer = {}
+        short_refs = []
+        long_refs = []
+        for ref in self.sequences:
+            n = len(ref)
+            if min_substring_length <= n < window_size:
+                short_refs.append(ref)
+            elif n >= window_size:
+                long_refs.append(ref)
+                for i in range(n - window_size + 1):
+                    kmer = ref[i:i + window_size]
+                    owners = windows_by_kmer.get(kmer)
+                    if owners is None:
+                        windows_by_kmer[kmer] = (ref,)
+                    elif len(owners) == 1 and owners[0] != ref:
+                        windows_by_kmer[kmer] = (owners[0], ref)
+        self._windows_by_kmer = windows_by_kmer
+        self._short_refs = tuple(short_refs)
+        self._all_min_refs = tuple(short_refs + long_refs)
+
+    def has_substring_overlap(self, sequence):
+        if not sequence or not self.sequences:
+            return False
+        w = self.window_size
+        if len(sequence) >= w:
+            if self._windows_by_kmer:
+                for i in range(len(sequence) - w + 1):
+                    owners = self._windows_by_kmer.get(sequence[i:i + w])
+                    if owners is not None and (len(owners) > 1 or owners[0] != sequence):
+                        return True
+            for ref in self._short_refs:
+                if ref in sequence:
+                    return True
+            return False
+        if len(sequence) < self.min_substring_length:
+            return False
+        for ref in self._all_min_refs:
+            if ref != sequence and (sequence in ref or ref in sequence):
+                return True
+        return False
+
+
 def _overlaps(row, lineage):
+    index = lineage if isinstance(lineage, _LineageIndex) else _LineageIndex(lineage)
     flags = []
-    for attr, values in (("dataset", lineage.datasets), ("study", lineage.studies),
-                         ("assay", lineage.assays), ("sequence", lineage.sequences),
-                         ("family", lineage.families), ("cell_type", lineage.cell_types)):
+    for attr, values in (("dataset", index.datasets), ("study", index.studies),
+                         ("assay", index.assays), ("sequence", index.sequences),
+                         ("family", index.families), ("cell_type", index.cell_types)):
         if getattr(row, attr) is not None and getattr(row, attr) in values:
             flags.append(attr)
-    if lineage.sequences and sequence_substring_overlap(row.sequence, lineage.sequences):
+    if index.sequences and index.has_substring_overlap(row.sequence):
         flags.append("sequence_substring")
-    if (row.sequence, row.chemistry) in lineage.chemical_forms:
+    if (row.sequence, row.chemistry) in index.chemical_forms:
         flags.append("chemical_form")
     return flags
 
@@ -306,12 +365,7 @@ _ALLOWED_DOMAIN_KEYS = frozenset({
     "max_length",
 })
 _DOMAIN_MATCH_FIELDS = ("endpoint", "species", "matrix", "cell_type")
-_CLEAVAGE_CHEMISTRY = {
-    "linear_L_free": ("free", "free"),
-    "linear_L_N_acetylated": ("acetylated", "free"),
-    "linear_L_C_amidated": ("free", "amidated"),
-    "linear_L_N_acetylated_C_amidated": ("acetylated", "amidated"),
-}
+_CLEAVAGE_CHEMISTRY = LINEAR_CHEMISTRY_TERMINI
 _DSA_GLP1_SEQUENCE = "HAEGTFTSDVSSYLEGQAAKEFIAWLVKGRG"
 _DSA_GLP1_MODIFICATIONS = ((2, "Aib"), (12, "D-Ser"), (19, "D-Ala"))
 
@@ -411,9 +465,10 @@ def _classify_exclusion(measurement, prediction, evaluation):
     return None
 
 
-def _evaluate_record(measurement, model, prediction, lineage, partition, evaluation):
-    flags = _overlaps(measurement, lineage)
-    partition_flags = _overlaps(measurement, partition) if measurement.split == "test" else []
+def _evaluate_record(measurement, model, prediction, lineage_index, partition_index, evaluation):
+    lineage = lineage_index.lineage if isinstance(lineage_index, _LineageIndex) else lineage_index
+    flags = _overlaps(measurement, lineage_index)
+    partition_flags = _overlaps(measurement, partition_index) if measurement.split == "test" else []
     independent = (
         lineage.provenance == "complete"
         and measurement.family is not None
@@ -573,15 +628,16 @@ def evaluate_benchmark(measurements, predictions, lineages=(), evaluation="exter
     measurements, lineages, lineage_map, prediction_map, models = _validate_benchmark_inputs(
         measurements, predictions, lineages, evaluation
     )
-    partition = _build_partition_lineage(measurements)
+    partition_index = _LineageIndex(_build_partition_lineage(measurements))
     eval_measurements = [m for m in measurements if m.split != "train"]
     rows = []
     groups = defaultdict(list)
     for model in models:
         lineage = lineage_map.get(model, ModelLineage(model, "unknown"))
+        lineage_index = _LineageIndex(lineage)
         for m in eval_measurements:
             p = prediction_map.get((m.measurement_id, model))
-            row, key = _evaluate_record(m, model, p, lineage, partition, evaluation)
+            row, key = _evaluate_record(m, model, p, lineage_index, partition_index, evaluation)
             rows.append(row)
             groups[key].append((m, p, row))
     summaries = [_summarize_group(key, values, evaluation) for key, values in groups.items()]
@@ -601,9 +657,15 @@ def evaluate_benchmark(measurements, predictions, lineages=(), evaluation="exter
     }
 
 
+@lru_cache(maxsize=1)
+def _cached_model_lineage_inventory():
+    return load_json_resource("model_lineage.json")
+
+
 def model_lineage_inventory():
     """Read the curated model/data relationships and unresolved provenance."""
-    return load_json_resource("model_lineage.json")
+    from copy import deepcopy
+    return deepcopy(_cached_model_lineage_inventory())
 
 
 def _load_cleavage_predictor(name):
@@ -676,6 +738,9 @@ def _predict_cleavage_measurement(
     failure,
     is_reference,
     endpoints,
+    *,
+    state_predictors=None,
+    result_cache=None,
 ):
     kwargs = dict(
         measurement_id=measurement.measurement_id,
@@ -706,14 +771,47 @@ def _predict_cleavage_measurement(
         peptide = resolve_cleavage_peptide(measurement.sequence, measurement.chemistry)
         if peptide is None:
             return BenchmarkPrediction(**kwargs, status="unsupported", reason="Unrepresented chemistry")
-        selected = (
-            get_cleavage_model(name, enzyme_state=dict(measurement.conditions).get("enzyme_state"))
+        enzyme_state = (
+            dict(measurement.conditions).get("enzyme_state")
             if getattr(predictor, "requires_activation", False)
-            else predictor
+            else None
         )
-        result = selected.predict(peptide)
+        if getattr(predictor, "requires_activation", False):
+            if state_predictors is not None:
+                if enzyme_state not in state_predictors:
+                    state_predictors[enzyme_state] = get_cleavage_model(
+                        name, enzyme_state=enzyme_state)
+                selected = state_predictors[enzyme_state]
+            else:
+                selected = get_cleavage_model(name, enzyme_state=enzyme_state)
+        else:
+            selected = predictor
+        cache_key = (enzyme_state, peptide)
+        if result_cache is not None and cache_key in result_cache:
+            result = result_cache[cache_key]
+        else:
+            result = selected.predict(peptide)
+            if result_cache is not None:
+                result_cache[cache_key] = result
         if is_reference and measurement.endpoint == "substrate_depletion":
             return _predict_substrate_depletion(kwargs, result)
+        if not is_reference and measurement.endpoint == "substrate_depletion":
+            if measurement.bond is not None:
+                return _predict_site_cleavage(kwargs, measurement, name, result, is_reference)
+            scored_sites = [s for s in result.sites if s.status == "scored" and s.score is not None]
+            if len(scored_sites) == 1:
+                return BenchmarkPrediction(
+                    measurement.measurement_id,
+                    name,
+                    result.model.scored_endpoint,
+                    result.model.score_units,
+                    scored_sites[0].score,
+                )
+            return BenchmarkPrediction(
+                **kwargs,
+                status="not_assessed",
+                reason=_site_absent_reason(result, is_reference),
+            )
         return _predict_site_cleavage(kwargs, measurement, name, result, is_reference)
     except Exception as error:
         # Same reasoning as above: a per-bond predict() call can also
@@ -735,7 +833,14 @@ def predict_cleavage_measurements(measurements, models):
     for name in models:
         predictor, failure = _load_cleavage_predictor(name)
         is_reference = predictor is not None and predictor.model.evidence == "substrate_reference"
-        endpoints = ("site_cleavage", "substrate_depletion") if is_reference else ("site_cleavage",)
+        if is_reference:
+            endpoints = ("site_cleavage", "substrate_depletion")
+        elif predictor is not None and predictor.model.scored_endpoint:
+            endpoints = tuple(dict.fromkeys(("site_cleavage", predictor.model.scored_endpoint)))
+        else:
+            endpoints = ("site_cleavage",)
+        state_predictors = {}
+        result_cache = {}
         for m in measurements:
             predictions.append(
                 _predict_cleavage_measurement(
@@ -745,6 +850,8 @@ def predict_cleavage_measurements(measurements, models):
                     failure,
                     is_reference,
                     endpoints,
+                    state_predictors=state_predictors,
+                    result_cache=result_cache,
                 )
             )
     return tuple(predictions)

@@ -41,7 +41,11 @@ def make_parser():
                       help="Rebuild all subsets from pinned sources (about 804 MiB on the first run)")
     mode.add_argument("--checkpoint-cohort", metavar="NAME", choices=CHECKPOINT_COHORTS,
                       help="Compare installed models on %s" % ", ".join(CHECKPOINT_COHORTS))
-    parser.add_argument("--data-dir", help="Data root for checkpoint benchmarks and model installations")
+    parser.add_argument(
+        "--data-dir",
+        "--cache-root",
+        dest="data_dir",
+        help="Data root for checkpoint benchmarks and model installations")
     mode.add_argument("--lineage-inventory", action="store_true",
                       help="Report the curated model/dataset relationship "
                            "inventory and exit")

@@ -15,7 +15,9 @@ def make_parser():
     parser.add_argument(
         "--input", required=True, action="extend", nargs="+",
         help="Two or more trajectory RESULT JSON files, in display order (repeatable)")
-    parser.add_argument("--output", required=True, help="New comparison JSON")
+    parser.add_argument(
+        "--output", "--out", dest="output", required=True,
+        help="New comparison JSON")
     parser.add_argument("--report", required=True, help="New readable Markdown comparison")
     return parser
 

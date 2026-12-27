@@ -14,7 +14,9 @@ def make_parser():
         prog="mhctools vaccine-trajectory",
         description="Conditional local SLP/secreted-mRNA trajectories to APC pMHC; requires explicit kinetics.")
     parser.add_argument("--input", required=True, help="Trajectory schema JSON, including observation times")
-    parser.add_argument("--output", required=True, help="Output JSON with curves and full mechanism/assumption audit")
+    parser.add_argument(
+        "--output", "--out", dest="output", required=True,
+        help="Output JSON with curves and full mechanism/assumption audit")
     parser.add_argument("--report", help="Optional new Markdown report with dose, presentation exposure and missing inputs")
     return parser
 

@@ -23,7 +23,9 @@ import subprocess
 import sys
 
 from .process_helpers import resolve_sidecar_python
-from .cleavage import CleavageModel, CleavageResult, CleavageSite, coerce_peptide
+from .cleavage import (
+    CleavageModel, CleavageResult, CleavageSite, QuantitativeCleavageMixin,
+    coerce_peptide)
 from .processing_predictor import score_internal_survival
 from .proteasome_predictor import ProteasomePredictor
 from .pepsickle_runtime import load_pepsickle_model, runtime_identity
@@ -638,7 +640,7 @@ class Pepsickle(ProteasomePredictor):
         return output
 
 
-class PepsickleCleavage:
+class PepsickleCleavage(QuantitativeCleavageMixin):
     """Canonical facade that leaves legacy peptide-level ``predict`` intact."""
 
     def __init__(self, **kwargs):

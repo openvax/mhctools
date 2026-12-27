@@ -249,6 +249,16 @@ def merops_pwm_weights(profile, background, dirichlet_pseudocount_total=20.0):
     return MappingProxyType(weights)
 
 
+@lru_cache(maxsize=16)
+def _cached_merops_weights(enzyme, beta):
+    data = load_merops_profiles()
+    return merops_pwm_weights(
+        data["profiles"][enzyme],
+        data["background_frequencies"],
+        beta,
+    )
+
+
 class MEROPSCleavage(QuantitativeCleavageMixin):
     """Score bundled EMBL-EBI MEROPS P4-P4' specificity PWMs on canonical sequence.
 
@@ -302,11 +312,7 @@ class MEROPSCleavage(QuantitativeCleavageMixin):
             self.enzyme_state = "unknown"
         self.model = self.catalog_model(enzyme)
         self.dirichlet_pseudocount_total = float(data["dirichlet_pseudocount_total"])
-        self.weights = merops_pwm_weights(
-            profile,
-            data["background_frequencies"],
-            self.dirichlet_pseudocount_total,
-        )
+        self.weights = _cached_merops_weights(enzyme, self.dirichlet_pseudocount_total)
 
     @staticmethod
     def catalog_model(enzyme="CTSL"):

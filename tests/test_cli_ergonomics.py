@@ -139,10 +139,10 @@ def test_typo_suggestions_across_cli_and_python_apis(capsys):
     with pytest.raises(ValueError, match="Did you mean KLKB1"):
         EnzymePredictor("KLKB")
 
-    with pytest.raises(AttributeError, match="Did you mean CTSL"):
+    with pytest.raises(AttributeError, match="Did you mean.*CTSL"):
         _ = enzymes.CTLS
 
-    with pytest.raises(KeyError, match="Did you mean CTSL"):
+    with pytest.raises(KeyError, match="Did you mean.*CTSL"):
         _ = enzymes["CTLS"]
 
     with pytest.raises(ValueError, match="Did you mean netmhcpan"):
@@ -220,7 +220,8 @@ def test_enzyme_predictions_to_dataframe_and_enzymes_container_protocol():
     assert "cathepsin s" in enzymes
     assert "not-an-enzyme" not in enzymes
     assert enzymes["f2"].enzyme == "F2"
-    assert enzymes["CathepsinS"].enzyme == "Cathepsin S"
+    assert enzymes["CTSS"].enzyme == "CTSS"
+    assert enzymes["CathepsinS"].enzyme == "CTSS"
     assert list(enzymes) == list(enzymes.list())
 
     peptide = "HAE" + "G" * 27

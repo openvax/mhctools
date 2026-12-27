@@ -56,7 +56,7 @@ class RandomBindingPredictor(BasePredictor):
                 allele=allele,
                 peptide=p,
                 score=random.random(),
-                affinity=random.random() * 10000.0,
+                affinity=(1.0 - random.random()) * 10000.0,
                 percentile_rank=random.randint(0, 99),
                 prediction_method_name="random")
             for p in sequence_list(peptides)

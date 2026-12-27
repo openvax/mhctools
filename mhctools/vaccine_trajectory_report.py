@@ -4,6 +4,23 @@ from collections import Counter
 import math
 
 from .vaccine_exposure import summarize_core_exposure
+from .vaccine_trajectory import NODE_ENTRY_ROUTES
+
+_NODE_ENTRY_ROUTE_LABELS = {
+    "node_fluid_uptake": "Uptake from node fluid",
+    "local_apc_migration": "Carried by a migrating APC",
+    "node_apc_translation": "Produced in a node APC",
+    "cross_dressing": "Preformed pMHC transfer",
+}
+
+_ANTIGEN_FATE_LABELS = (
+    ("antigen_copies_supplied", "Supplied or translated"),
+    ("target_retained_copies", "Target retained, including loaded/displayed complexes"),
+    ("target_destroyed_copies", "Target destroyed by internal cuts"),
+    ("antigen_cleared_copies", "Antigen cleared"),
+    ("pmhc_lost_copies", "Loaded/displayed pMHC lost"),
+    ("antigen_balance_error", "Balance error"),
+)
 
 
 def summarize_vaccine_trajectory(result):
@@ -80,9 +97,8 @@ def format_vaccine_trajectory_report(result):
                 _number(entry["copies_per_input_molecule"]), _number(entry["fraction_of_antigen_supplied_by_horizon"])),
                 "Endogenous production inside a node APC counts as first presence. These copies per transcript are not an injected-RNA dose fraction."]
         lines += ["", "| First presence route | Core-bearing copies |", "|---|---:|"]
-        labels = ("Uptake from node fluid", "Carried by a migrating APC", "Produced in a node APC", "Preformed pMHC transfer")
-        for label, value in zip(labels, entry["by_route"].values()):
-            lines += ["| %s | %s |" % (label, _number(value))]
+        for route in NODE_ENTRY_ROUTES:
+            lines += ["| %s | %s |" % (_NODE_ENTRY_ROUTE_LABELS[route], _number(entry["by_route"][route]))]
         interval = blood["post_peak_half_decline"]["hours_after_sampled_peak_interval"]
         lines += ["", "Blood at the horizon: %s exact free-core copies and %s copies in longer core-bearing precursors; integrated blood exposure: %s copy-hours." % (
             _number(blood["exact_free_core_copies_at_horizon"]), _number(blood["longer_precursor_copies_at_horizon"]), _number(blood["auc_copy_hours"])),
@@ -115,10 +131,8 @@ def format_vaccine_trajectory_report(result):
                       _number(summary["cumulative_loaded_copies"]), _number(summary["extracellular_target_auc_copy_hours"])),
                   "", "## Antigen accounting at the horizon", "",
                   "| Quantity | Copies |", "|---|---:|"]
-        labels = ("Supplied or translated", "Target retained, including loaded/displayed complexes",
-                  "Target destroyed by internal cuts", "Antigen cleared", "Loaded/displayed pMHC lost", "Balance error")
-        for label, value in zip(labels, summary["antigen_fates"].values()):
-            lines += ["| %s | %s |" % (label, _number(value))]
+        for key, label in _ANTIGEN_FATE_LABELS:
+            lines += ["| %s | %s |" % (label, _number(summary["antigen_fates"][key]))]
     rate_counts = Counter(step["rate"]["basis"] if step["rate"] else "missing" for step in result["steps"])
     cut_counts = Counter(cut["basis"] for cut in result["cuts"])
     channel_counts = Counter(channel["basis"] for cut in result["cuts"] for channel in cut["channels"])

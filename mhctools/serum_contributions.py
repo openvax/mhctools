@@ -4,7 +4,9 @@ Published reference substrates are not universal vaccine rate calibrators.
 The plasma library supplies a boundary spectrum, not enzyme turnover rates.
 """
 
+from copy import deepcopy
 from dataclasses import dataclass
+from functools import lru_cache
 import math
 from numbers import Integral
 
@@ -39,9 +41,14 @@ class EnzymeCutRate:
                 raise ValueError(name + " must be nonempty")
 
 
+@lru_cache(maxsize=1)
+def _serum_contribution_data():
+    return load_json_resource("serum_contributions.json")
+
+
 def serum_contribution_evidence():
     """Load the source-linked factual inventory; no network or model download."""
-    return load_json_resource("serum_contributions.json")
+    return deepcopy(_serum_contribution_data())
 
 
 def serum_reference_kinetics(substrate_id, *, concentration_um, serum_fraction):
@@ -71,7 +78,7 @@ def serum_reference_kinetics(substrate_id, *, concentration_um, serum_fraction):
     fraction = _nonnegative(serum_fraction, "serum_fraction")
     if concentration == 0 or not 0 < fraction <= 1:
         raise ValueError("Positive concentration and serum_fraction in (0, 1] required")
-    evidence = serum_contribution_evidence()
+    evidence = _serum_contribution_data()
     substrates = evidence["kinetic_reference"]["substrates"]
     if substrate_id not in substrates:
         raise ValueError("No measured reference kinetics for this exact assay substrate")

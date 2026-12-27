@@ -14,7 +14,9 @@ def make_parser():
     """Build the command parser without running predictions or probing assets."""
     parser = ArgumentParser(prog="mhctools vaccine-windows", description=__doc__)
     parser.add_argument("--input", required=True, help="Window schema JSON with explicit kinetic profiles")
-    parser.add_argument("--output", required=True, help="New JSON with full per-core trajectory audits")
+    parser.add_argument(
+        "--output", "--out", dest="output", required=True,
+        help="New JSON with full per-core trajectory audits")
     parser.add_argument("--table", required=True, help="New per-core CSV")
     parser.add_argument("--report", required=True, help="New readable Markdown report")
     return parser

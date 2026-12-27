@@ -132,8 +132,9 @@ def test_concrete_classes_and_configuration_registry():
     assert EnzymePredictor.from_name("ace").enzyme == "ACE"
     assert isinstance(enzymes.DPP4, DPP4)
     assert enzymes.ACE.enzyme == "ACE"
-    assert enzymes.CathepsinS.enzyme == "Cathepsin S"
-    assert "CathepsinS" in dir(enzymes)
+    assert enzymes.CTSS.enzyme == "CTSS"
+    assert enzymes.CathepsinS.enzyme == "CTSS"
+    assert "CTSS" in dir(enzymes)
     with pytest.raises(AttributeError, match="No cataloged enzyme"):
         _ = enzymes.NotAnEnzyme
     with pytest.raises(TypeError, match="already selects"):

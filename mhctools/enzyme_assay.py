@@ -43,12 +43,17 @@ class AssayConditions:
             raise ValueError("enzyme_concentration_um must be finite and positive")
 
 
+@lru_cache(maxsize=8)
+def _assay_resource(resource):
+    return load_json_resource(resource)
+
+
 def assay_fraction_method(enzyme):
     """Catalog a supported Keane assay endpoint without estimating a peptide."""
     if enzyme not in _ASSAY_METHODS:
         return None
     name, resource = _ASSAY_METHODS[enzyme]
-    data = load_json_resource(resource)
+    data = _assay_resource(resource)
     return {
         "name": name, "evidence_type": "assay_estimate",
         "endpoint": "parent_peptide_loss_fraction",
@@ -91,7 +96,7 @@ def _fap_calibration():
 def _condition_estimate(result, *, enzyme, conditions):
     """Apply one shared exposure scenario to either source half-life estimate."""
     _, resource = _ASSAY_METHODS[enzyme]
-    reference_concentration = load_json_resource(resource)["enzyme_concentration_um"]
+    reference_concentration = _assay_resource(resource)["enzyme_concentration_um"]
     concentration = (reference_concentration if conditions.enzyme_concentration_um is None
                      else conditions.enzyme_concentration_um)
     result = dict(result)

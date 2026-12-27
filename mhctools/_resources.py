@@ -5,11 +5,13 @@ lineage inventories, benchmark panels, licenses) goes through this module so a
 missing or corrupt packaged file fails the same clear way everywhere.
 """
 
+from functools import cache
 import hashlib
 from importlib.resources import files
 import json
 
 
+@cache
 def load_resource_bytes(filename):
     """Read raw bytes of one file packaged under ``mhctools/data/<filename>``."""
     return files("mhctools.data").joinpath(filename).read_bytes()

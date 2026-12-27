@@ -142,8 +142,10 @@ def audit_cleavenet_overlap(sequences, *, training_sequences, test_sequences=())
     """
     train_raw = {str(s).strip() for s in training_sequences if str(s).strip()}
     test_raw = {str(s).strip() for s in test_sequences if str(s).strip()}
-    train_unpad = sorted({s.replace("-", "") for s in train_raw})
-    test_unpad = sorted({s.replace("-", "") for s in test_raw})
+    train_unpad_set = {s.replace("-", "") for s in train_raw}
+    test_unpad_set = {s.replace("-", "") for s in test_raw}
+    train_unpad = sorted(train_unpad_set)
+    test_unpad = sorted(test_unpad_set)
 
     records = []
     for raw in sequences:
@@ -151,8 +153,8 @@ def audit_cleavenet_overlap(sequences, *, training_sequences, test_sequences=())
         unpad = raw_str.replace("-", "")
         if not unpad:
             raise ValueError("Sequence cannot be empty")
-        in_train_exact = raw_str in train_raw or unpad in train_raw
-        in_test_exact = raw_str in test_raw or unpad in test_raw
+        in_train_exact = raw_str in train_raw or unpad in train_unpad_set
+        in_test_exact = raw_str in test_raw or unpad in test_unpad_set
         sub_train = [k for k in train_unpad if k != unpad and (unpad in k or k in unpad)]
         sub_test = [k for k in test_unpad if k != unpad and (unpad in k or k in unpad)]
         has_overlap = bool(in_train_exact or in_test_exact or sub_train or sub_test)

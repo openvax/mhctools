@@ -348,7 +348,13 @@ def extract_phagescout_landscape_features(
         arr = np.full(n_bonds, np.nan, dtype=float)
         if feature == "pep_deseq2" and pep_deseq2_scores is not None:
             for bond, val in pep_deseq2_scores.items():
-                if val is not None and 1 <= bond <= n_bonds:
+                if isinstance(bond, bool) or not isinstance(bond, int) or not 1 <= bond <= n_bonds:
+                    raise ValueError(
+                        "pep_deseq2_scores bond index %r is out of range 1..%d for "
+                        "parent_sequence length %d"
+                        % (bond, n_bonds, len(context.parent_sequence))
+                    )
+                if val is not None:
                     arr[bond - 1] = float(val)
         else:
             profile = _FEATURE_TO_PROFILE[feature]

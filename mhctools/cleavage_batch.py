@@ -164,9 +164,14 @@ def normalize_cleavage_input(value):
 def _peptide(value):
     return PeptideInput(
         value["sequence"], n_term=value["n_term"], c_term=value["c_term"],
+        attachments=value.get("attachments", ()),
+        occurrence_id=value.get("occurrence_id"),
         modifications=value.get("modifications", ()),
         unlocalized_modifications=value.get("unlocalized_modifications", ()),
-        source_sequence_name=value["source_id"], source_start=value["source_start"])
+        source_sequence_name=value["source_id"], source_start=value["source_start"],
+        source_gene=value.get("source_gene"),
+        source_species=value.get("source_species"),
+        context=value.get("context"))
 
 
 def _normalize_scenarios(scenarios):
@@ -594,6 +599,20 @@ def predict_cleavage_batch(inputs, scenarios, *, predictors=None, substrate_pred
         selected_enzymes = {catalog[name].enzyme for name in scenario["models"]}
         if set(scenario["enzyme_states"]) - selected_enzymes:
             raise ValueError("Enzyme state supplied without selecting that enzyme")
+        activatable_selected = {
+            catalog[name].enzyme
+            for name in scenario["models"]
+            if (
+                (name not in predictors and cleavage_model_requires_activation(name))
+                or (name in predictors and getattr(predictors[name], "requires_activation", False))
+            )
+        }
+        non_activatable_states = set(scenario["enzyme_states"]) - activatable_selected
+        if non_activatable_states:
+            raise ValueError(
+                "Explicit enzyme_states are only supported for activation-gated models; "
+                "not supported for %s" % ", ".join(sorted(non_activatable_states))
+            )
     groups, tasks, assessments = {}, [], []
     for scenario in scenarios:
         for value in inputs:
@@ -603,11 +622,19 @@ def predict_cleavage_batch(inputs, scenarios, *, predictors=None, substrate_pred
                     fragment["start"], fragment["end"],
                     n_term=fragment["n_term"], c_term=fragment["c_term"])
                 for name in scenario["models"]:
-                    state = (
-                        scenario["enzyme_states"].get(catalog[name].enzyme)
-                        if name in predictors or cleavage_model_requires_activation(name)
-                        else None
-                    )
+                    if name in predictors:
+                        is_reference_panel = isinstance(predictors[name], PeptidaseSubstrateReference)
+                        state = (
+                            None
+                            if is_reference_panel or not getattr(predictors[name], "requires_activation", False)
+                            else scenario["enzyme_states"].get(catalog[name].enzyme)
+                        )
+                    else:
+                        state = (
+                            scenario["enzyme_states"].get(catalog[name].enzyme)
+                            if cleavage_model_requires_activation(name)
+                            else None
+                        )
                     model_input = replace(peptide, source_sequence_name=None, source_start=0)
                     model_key = (name, state)
                     groups.setdefault(model_key, {}).setdefault(model_input, None)

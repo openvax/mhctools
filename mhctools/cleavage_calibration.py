@@ -29,12 +29,16 @@ FORBIDDEN_WHOLE_PEPTIDE_OR_INVIVO_ENDPOINTS = frozenset((
     "antigen_presentation",
 ))
 
-_VALID_CHEMISTRY = {
+LINEAR_CHEMISTRY_TERMINI = {
     "linear_L_free": ("free", "free"),
     "linear_L_amidated": ("free", "amidated"),
+    "linear_L_C_amidated": ("free", "amidated"),
     "linear_L_acetylated": ("acetylated", "free"),
+    "linear_L_N_acetylated": ("acetylated", "free"),
     "linear_L_acetylated_amidated": ("acetylated", "amidated"),
+    "linear_L_N_acetylated_C_amidated": ("acetylated", "amidated"),
 }
+_VALID_CHEMISTRY = LINEAR_CHEMISTRY_TERMINI
 
 
 def _finite_real(value, name):
@@ -115,6 +119,17 @@ class BondAssayDomain:
     def terminal_chemistry(self) -> Tuple[str, str]:
         """Return the ``(n_term, c_term)`` pair corresponding to ``chemistry``."""
         return _VALID_CHEMISTRY[self.chemistry]
+
+    def to_dict(self) -> dict:
+        """Return a JSON-serializable dictionary representation."""
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, value: dict) -> BondAssayDomain:
+        """Restore a :class:`BondAssayDomain` from :meth:`to_dict`."""
+        if not isinstance(value, dict):
+            raise TypeError("Expected a dict for BondAssayDomain")
+        return cls(**value)
 
 
 @dataclass(frozen=True)
@@ -232,6 +247,26 @@ class BondCleavageCalibration:
     held_out_brier_score: float
     held_out_mae: float
     held_out_ece: float
+
+    def to_dict(self) -> dict:
+        """Return a JSON-serializable dictionary representation."""
+        payload = asdict(self)
+        payload["sources"] = list(self.sources)
+        payload["studies"] = list(self.studies)
+        return payload
+
+    @classmethod
+    def from_dict(cls, value: dict) -> BondCleavageCalibration:
+        """Restore a :class:`BondCleavageCalibration` from :meth:`to_dict`."""
+        if not isinstance(value, dict):
+            raise TypeError("Expected a dict for BondCleavageCalibration")
+        data = dict(value)
+        domain = data["domain"]
+        if isinstance(domain, dict):
+            data["domain"] = BondAssayDomain.from_dict(domain)
+        data["sources"] = tuple(data["sources"])
+        data["studies"] = tuple(data["studies"])
+        return cls(**data)
 
     def predict_bond_fraction(
             self,
@@ -369,7 +404,13 @@ class BondCleavageCalibration:
                 "endpoint": self.domain.endpoint,
                 "enzyme": self.domain.enzyme,
                 "bond": None,
+                "domain": asdict(self.domain),
                 "cleaved_fraction": None,
+                "above_detection_limit": None,
+                "scope_note": (
+                    "Assay-matched bond cleavage fraction only; distinct from "
+                    "whole-peptide depletion, serum half-life, and in-vivo epitope presentation."
+                ),
                 "reason": result.unsupported_reason,
             },)
         return tuple(

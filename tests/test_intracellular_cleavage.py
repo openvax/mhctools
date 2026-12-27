@@ -94,7 +94,7 @@ def test_compartments_separate_cytosolic_and_endosomal_enzymes():
     assert {"THOP1", "NLN", "NRDC", "IDE", "LAP3", "BLMH"} <= cytosolic and "LNPEP" not in cytosolic
     endosomal = predict_cleavage("KSLYNTVATL", compartment="endosome")
     assert {r.model.enzyme for r in endosomal} == {
-        "LNPEP", "CTSL", "LGMN", "Cathepsin B", "Cathepsin S", "Cathepsin H",
+        "LNPEP", "CTSL", "LGMN", "CTSB", "CTSS", "CTSH",
     }
     assert len(endosomal) == 17  # IRAP/CTSL/LGMN rules+lookups, nine ITCell profiles, two MEROPS PWMs.
     lnpep_res = next(r for r in endosomal if r.model.name == "lnpep-observed")

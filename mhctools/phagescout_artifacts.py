@@ -54,10 +54,29 @@ def profile_directory(profile_dir=None, data_dir=None):
             managed_directory(data_dir))
 
 
-def verify_file(path, size, expected):
+_VERIFIED_PROFILE_CACHE: dict[tuple[str, int, int, int, int, int], str] = {}
+
+
+def verify_file(path, size, expected, *, use_cache=False):
     """Verify exact source bytes without reading a whole table into memory."""
-    if path.stat().st_size != size:
+    stat = path.stat()
+    if stat.st_size != size:
         raise ValueError("PhageScout file size mismatch: %s" % path)
+    if use_cache:
+        key = (
+            str(path.resolve()),
+            stat.st_dev,
+            stat.st_ino,
+            stat.st_mtime_ns,
+            stat.st_ctime_ns,
+            stat.st_size,
+        )
+        if _VERIFIED_PROFILE_CACHE.get(key) == expected:
+            return
+        if sha256_file(path) != expected:
+            raise ValueError("PhageScout file checksum mismatch: %s" % path)
+        _VERIFIED_PROFILE_CACHE[key] = expected
+        return
     if sha256_file(path) != expected:
         raise ValueError("PhageScout file checksum mismatch: %s" % path)
 
@@ -145,7 +164,7 @@ def selected_profile(enzyme, profile_dir=None):
     path = profile_directory(profile_dir)
     name, size, digest, _ = asset(enzyme)
     try:
-        verify_file(path / name, size, digest)
+        verify_file(path / name, size, digest, use_cache=True)
     except (OSError, ValueError) as error:
         raise RuntimeError("Full PhageScout profile unavailable or invalid: %s. "
                            "Run mhctools fetch phagescout; configure PHAGESCOUT_HOME or "
