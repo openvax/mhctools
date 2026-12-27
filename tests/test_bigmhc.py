@@ -334,3 +334,61 @@ def test_predict_el_and_im_emit_zero_warnings(el_predictor, im_predictor):
         f"{w.category.__name__} ({w.filename}:{w.lineno}): {w.message}"
         for w in captured
     ]
+
+
+def test_forward_model_retries_cpu_without_mkldnn_on_primitive_error():
+    """Regression test for #885: PyTorch 2.16 oneDNN LSTM primitive error on macOS arm64."""
+    import torch
+
+    class _PrimitiveFailingModule(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.weight = torch.nn.Parameter(torch.zeros(1))
+            self.calls = []
+
+        def forward(self, mhc, pep):
+            mkldnn_enabled = torch.backends.mkldnn.enabled
+            self.calls.append(mkldnn_enabled)
+            if mkldnn_enabled:
+                raise RuntimeError("could not create a primitive")
+            return torch.full((mhc.shape[0], 1), 0.25), None
+
+    class _OtherRuntimeErrorModule(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.weight = torch.nn.Parameter(torch.zeros(1))
+
+        def forward(self, mhc, pep):
+            raise RuntimeError("unrelated shape mismatch")
+
+    predictor = object.__new__(BigMHC)
+    predictor._disable_mkldnn = False
+
+    mhc = torch.zeros((2, 4))
+    pep = torch.zeros((2, 8))
+    cpu = torch.device("cpu")
+
+    prev_enabled = torch.backends.mkldnn.enabled
+    torch.backends.mkldnn.enabled = True
+    try:
+        model = _PrimitiveFailingModule()
+        with warnings.catch_warnings(record=True) as captured:
+            warnings.simplefilter("always")
+            first = predictor._forward_model(model, mhc, pep, cpu)
+            second = predictor._forward_model(model, mhc, pep, cpu)
+
+        assert first.shape == (2, 1)
+        assert second.shape == (2, 1)
+        assert model.calls == [True, False, False]
+        assert predictor._disable_mkldnn is True
+        assert torch.backends.mkldnn.enabled is True
+        assert captured == []
+
+        # Unrelated RuntimeErrors are never swallowed.
+        fresh = object.__new__(BigMHC)
+        fresh._disable_mkldnn = False
+        with pytest.raises(RuntimeError, match="unrelated shape mismatch"):
+            fresh._forward_model(_OtherRuntimeErrorModule(), mhc, pep, cpu)
+        assert fresh._disable_mkldnn is False
+    finally:
+        torch.backends.mkldnn.enabled = prev_enabled

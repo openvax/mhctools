@@ -25,9 +25,12 @@ Models are loaded lazily on first prediction and kept in memory for
 subsequent calls.
 """
 
+from contextlib import contextmanager
 import importlib
+import logging
 import os
 import sys
+import threading
 
 import torch
 
@@ -40,6 +43,32 @@ from .pred import (
 )
 from .wrapper_base import NewModelPredictorMixin
 from .allele_normalization import normalize_allele_name
+
+logger = logging.getLogger(__name__)
+_MKLDNN_LOCK = threading.Lock()
+
+
+@contextmanager
+def _without_mkldnn():
+    """Temporarily disable oneDNN/MKL-DNN CPU kernels without touching TF32 state.
+
+    PyTorch 2.16 on macOS arm64 raises ``RuntimeError: could not create a
+    primitive`` inside ``nn.LSTM`` when oneDNN is enabled (#885), while
+    ``torch.backends.mkldnn.flags(enabled=False)`` emits a spurious Intel-GPU
+    TF32 ``UserWarning`` on exit. Toggling ``enabled`` directly under a lock
+    avoids both issues and restores the caller's original setting.
+    """
+    mkldnn = getattr(torch.backends, "mkldnn", None)
+    if mkldnn is None or not getattr(mkldnn, "enabled", False):
+        yield
+        return
+    with _MKLDNN_LOCK:
+        previous = mkldnn.enabled
+        mkldnn.enabled = False
+        try:
+            yield
+        finally:
+            mkldnn.enabled = previous
 
 
 def _import_bigmhc_modules(bigmhc_dir):
@@ -164,6 +193,7 @@ class BigMHC(NewModelPredictorMixin):
         self._models = None
         self._mhcenc = None
         self._modules = None
+        self._disable_mkldnn = False
 
     def __str__(self):
         loaded = "loaded" if self._models is not None else "not loaded"
@@ -229,6 +259,32 @@ class BigMHC(NewModelPredictorMixin):
     # Core prediction (in-process)
     # ------------------------------------------------------------------
 
+    def _forward_model(self, model, mhc, pep, device):
+        """Run one BigMHC ensemble member, retrying without oneDNN on LSTM primitive errors."""
+        if self._disable_mkldnn and device.type == "cpu":
+            with _without_mkldnn():
+                out, _ = model(mhc=mhc, pep=pep)
+            return out
+        try:
+            out, _ = model(mhc=mhc, pep=pep)
+            return out
+        except RuntimeError as exc:
+            mkldnn = getattr(torch.backends, "mkldnn", None)
+            if (
+                device.type != "cpu"
+                or "could not create a primitive" not in str(exc)
+                or not getattr(mkldnn, "enabled", False)
+            ):
+                raise
+            logger.debug(
+                "Retrying BigMHC CPU LSTM inference with oneDNN disabled after: %s",
+                exc,
+            )
+            self._disable_mkldnn = True
+            with _without_mkldnn():
+                out, _ = model(mhc=mhc, pep=pep)
+            return out
+
     def _predict_raw(self, peptides, alleles):
         """Run BigMHC in-process. Returns list of float scores."""
         if not peptides and not alleles:
@@ -255,9 +311,9 @@ class BigMHC(NewModelPredictorMixin):
                 out_stack = []
                 for model in self._models:
                     dev = next(model.parameters()).device
-                    out, _ = model(
-                        mhc=bat.mhc.to(dev),
-                        pep=bat.pep.to(dev))
+                    out = self._forward_model(
+                        model, bat.mhc.to(dev), bat.pep.to(dev), dev
+                    )
                     out_stack.append(torch.sigmoid(out))
                 ensemble_out = torch.mean(torch.stack(out_stack), dim=0)
                 batch_scores = ensemble_out.cpu().reshape(-1).tolist()
