@@ -22,7 +22,9 @@ def validate_output_paths(inputs, outputs):
             if target == other or (target.exists() and other.exists() and target.samefile(other)):
                 raise ValueError(f"{name} must be a different file from {option}")
         if not target.parent.is_dir():
-            raise ValueError(f"Missing output directory for {name}: {target.parent}")
+            raise ValueError(
+                f"Missing output directory for {name}: {target.parent} (target: {target})"
+            )
         if target.exists() and not target.is_file():
             raise ValueError(f"{name} must be a regular file: {target}")
         seen[name] = target
