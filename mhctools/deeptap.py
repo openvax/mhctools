@@ -574,7 +574,7 @@ def parse_deeptap_results(filename, task_type="cla"):
     -------
     dict mapping peptide -> list with a single Prediction
     """
-    df = pd.read_csv(filename)
+    df = pd.read_csv(filename, keep_default_na=False)
     columns = list(df.columns)
     required = ["peptide", "pred_score"]
     if task_type == "reg":

@@ -614,11 +614,20 @@ def split_hitlist_tokens(raw: str | Iterable[str] | None) -> list[str]:
             tokens.append(chunk)
             continue
         subparts = [p.strip() for p in chunk.split(",") if p.strip()]
+        if not subparts:
+            continue
         if ":" in subparts[0] and all(":" not in p and is_hitlist_site_token(p) for p in subparts[1:]):
-            prefix, first_site = subparts[0].split(":", 1)
-            tokens.append(f"{prefix.strip()}:{first_site.strip()}")
-            for extra_site in subparts[1:]:
-                tokens.append(f"{prefix.strip()}:{extra_site}")
+            prefix, first_site = subparts[0].rsplit(":", 1)
+            prefix_s, first_site_s = prefix.strip(), first_site.strip()
+            if (prefix_s
+                    and prefix_s.upper() not in _CV_PREFIXES
+                    and not is_hitlist_site_token(prefix_s)
+                    and is_hitlist_site_token(first_site_s)):
+                tokens.append(f"{prefix_s}:{first_site_s}")
+                for extra_site in subparts[1:]:
+                    tokens.append(f"{prefix_s}:{extra_site}")
+            else:
+                tokens.extend(subparts)
         else:
             tokens.extend(subparts)
     return tokens
@@ -765,6 +774,16 @@ def parse_hitlist_peptidoform(
         left, right = token.split(":", 1)
         left_s, right_s = left.strip(), right.strip()
         if left_s.upper() in _CV_PREFIXES:
+            # Bare CV accession (e.g. "UNIMOD:35") stays an unlocalized mod,
+            # while "UNIMOD:35:M5" carries a localized site after the accession.
+            if ":" in right_s:
+                mod_part, site_part = token.rsplit(":", 1)
+                mod_s, site_s = mod_part.strip(), site_part.strip()
+                if is_hitlist_site_token(site_s):
+                    n_term, c_term = apply_localized_hitlist_mod(
+                        base_seq, site_s, mod_s, n_term, c_term, localized_mods
+                    )
+                    return True
             return False
         left_is_site = is_hitlist_site_token(left_s)
         right_is_site = is_hitlist_site_token(right_s)

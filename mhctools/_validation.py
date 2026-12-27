@@ -2,12 +2,85 @@
 
 from collections.abc import Iterable, Sequence
 from difflib import get_close_matches
-from numbers import Integral
+import math
+from numbers import Integral, Real
+
+
+# Standard text markers exported for missing cells in CSV/TSV tables (R,
+# pandas, spreadsheets). Intentionally case-sensitive for "NaN"/"nan" and
+# omits uppercase "NAN"/"INF" so canonical 3-mer sequences ("NAN", "INF")
+# are never confused with missing numeric sentinels.
+MISSING_CSV_MARKERS = frozenset((
+    "NaN", "nan", "NA", "N/A", "<NA>", "null", "NULL", "None", "#N/A",
+))
+
+
+def is_missing_csv_marker(value: object) -> bool:
+    """Return True if a raw CSV cell string is a recognized missing marker."""
+    return isinstance(value, str) and value.strip() in MISSING_CSV_MARKERS
 
 
 def sequence_list(values: str | Iterable[str]) -> list[str]:
     """Materialize a batch without splitting a single sequence into characters."""
     return [values] if isinstance(values, str) else list(values)
+
+
+def normalize_peptides(
+    peptides: str | Iterable[str],
+    *,
+    name: str = "peptides",
+) -> list[str]:
+    """Materialize and uppercase string peptide inputs without stringifying non-strings.
+
+    Rejects ``None``, floats (including ``NaN``/``Inf``), and structured objects
+    such as :class:`~mhctools.PeptideInput` with ``TypeError`` instead of
+    silently converting them via ``str()``.
+    """
+    items = sequence_list(peptides)
+    require_items(items, str, name)
+    return [item.strip().upper() for item in items]
+
+
+def normalize_flanks(
+    flanks: str | Iterable[str] | None,
+    count: int,
+    *,
+    name: str = "flanks",
+) -> list[str] | None:
+    """Materialize, type-check, length-check, and uppercase optional flank strings."""
+    if flanks is None:
+        return None
+    items = sequence_list(flanks)
+    require_items(items, str, name)
+    if len(items) != count:
+        raise ValueError(
+            f"{name} must have one entry per peptide, got {len(items)} "
+            f"flank(s) for {count} peptide(s)")
+    return [item.strip().upper() for item in items]
+
+
+def validate_flank_length(value: object, *, name: str = "flank_length") -> int:
+    """Validate a nonnegative integer flank length (rejecting ``bool``)."""
+    if isinstance(value, bool) or not isinstance(value, Integral) or value < 0:
+        raise ValueError(f"{name} must be a non-negative integer, got {value!r}")
+    return int(value)
+
+
+def validate_timeout(
+    value: object,
+    *,
+    name: str = "timeout",
+    allow_none: bool = False,
+) -> float | None:
+    """Validate a finite positive timeout in seconds."""
+    if value is None and allow_none:
+        return None
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError(f"{name} must be a finite positive number, got {value!r}")
+    numeric = float(value)
+    if not math.isfinite(numeric) or numeric <= 0.0:
+        raise ValueError(f"{name} must be a finite positive number, got {value!r}")
+    return numeric
 
 
 def scan_lengths(lengths) -> list[int]:

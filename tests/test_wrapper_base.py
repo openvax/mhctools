@@ -76,3 +76,44 @@ def test_bigmhc_fixed_mode_supported_kinds(factory, kind, tmp_path):
 
 def test_bigmhc_legacy_kind_hook_stays_removed():
     assert not hasattr(BigMHC, "_pred_kind")
+
+
+@pytest.mark.parametrize("bad_item", [None, float("nan"), float("inf"), 123])
+def test_normalize_peptides_rejects_non_strings(bad_item):
+    from mhctools import PeptideInput
+
+    norm = NewModelPredictorMixin._normalize_peptides
+    with pytest.raises(TypeError, match="index 1"):
+        norm(["SIINFEKL", bad_item])
+    with pytest.raises(TypeError, match="index 0"):
+        norm([PeptideInput("SIINFEKL")])
+
+
+def test_predict_dataframe_validates_unconsumed_flanks_and_sample_name():
+    p = _FakeAlleleFree()
+    df = p.predict_dataframe(
+        iter(["siinfekl"]), sample_name="s", n_flanks=["AAA"], c_flanks=["CCC"]
+    )
+    assert list(df["peptide"]) == ["SIINFEKL"]
+    assert list(df["sample_name"]) == ["s"]
+
+    with pytest.raises(ValueError, match="n_flanks must have one entry per peptide"):
+        p.predict_dataframe(["SIINFEKL"], n_flanks=[])
+    with pytest.raises(TypeError, match="c_flanks.*index 0"):
+        p.predict_dataframe(["SIINFEKL"], c_flanks=[float("nan")])
+    with pytest.raises(TypeError, match="sample_name must be str"):
+        p.predict_dataframe(["SIINFEKL"], sample_name=["AAA"])
+
+
+def test_tesla_and_fitness_reject_non_string_peptides_and_allele_or_raw_rejects_none():
+    from mhctools import NeoantigenFitness, TESLAClassifier
+    from mhctools.allele_normalization import normalize_allele_name_or_raw
+
+    with pytest.raises(TypeError):
+        NeoantigenFitness().predict([float("nan")], reference_peptides=["SIINFEKL"])
+    with pytest.raises(TypeError):
+        TESLAClassifier().predict(
+            ["SIINFEKL"], reference_peptides=[float("inf")], abundances=[50.0]
+        )
+    with pytest.raises(TypeError):
+        normalize_allele_name_or_raw(None)

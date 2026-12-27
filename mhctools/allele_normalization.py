@@ -176,7 +176,9 @@ def normalize_allele_name_or_raw(name):
     validate these against the native tool's catalog before prediction.
     Parsed groups, genes and invalid pairs always raise AlleleIdentityError.
     """
-    stripped = str(name).strip()
+    if not isinstance(name, str):
+        raise TypeError("Expected allele name string but got %s" % (type(name),))
+    stripped = name.strip()
     try:
         parsed = parse_allele(stripped)
     except ParseError:

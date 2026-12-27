@@ -28,6 +28,22 @@ forms used by NetTCR are exposed as properties.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, fields
+import math
+from numbers import Real
+
+
+def _coerce_tcr_string(field_name: str, value: object) -> str:
+    """Coerce missing/NA values to empty string and require string fields."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if type(value).__name__ in ("NAType", "NaTType"):
+        return ""
+    if isinstance(value, Real) and not isinstance(value, bool) and math.isnan(float(value)):
+        return ""
+    raise TypeError(
+        f"TCR.{field_name} must be str or missing, got {type(value).__name__}")
 
 
 _SHORT_CDR_ALIASES = {
@@ -84,6 +100,13 @@ class TCR:
     traj: str = ""
     trbv: str = ""
     trbj: str = ""
+
+    def __post_init__(self) -> None:
+        for field in fields(self):
+            raw = getattr(self, field.name)
+            cleaned = _coerce_tcr_string(field.name, raw)
+            if cleaned is not raw:
+                object.__setattr__(self, field.name, cleaned)
 
     # NetTCR-style short aliases -------------------------------------------
     @property
@@ -168,7 +191,7 @@ class TCR:
             if canonical is None:
                 continue
             if canonical not in values or lower in valid:
-                values[canonical] = value
+                values[canonical] = _coerce_tcr_string(canonical, value)
         return cls(**values)
 
     @classmethod

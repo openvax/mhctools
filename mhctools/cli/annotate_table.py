@@ -189,9 +189,24 @@ def main(args_list=None):
             raw_specs.extend([token] * len(expanded))
 
         inputs = df.copy(deep=False)
-        prediction_inputs = {args.peptide_column, args.alleles_column} & set(df.columns)
+        from .._validation import is_missing_csv_marker
+
+        consumed_columns = {
+            args.peptide_column,
+            args.alleles_column,
+            "n_flank",
+            "c_flank",
+            "reference_peptide",
+            "variant_position",
+            "abundance",
+            "alt_tpm",
+            "tcr",
+        }
+        prediction_inputs = {col for col in consumed_columns if col and col in df.columns}
         for column in prediction_inputs:
-            inputs[column] = df[column].replace(["NaN", "nan", "NA", "N/A", "<NA>", "null"], None)
+            inputs[column] = df[column].map(
+                lambda value: None if is_missing_csv_marker(value) else value
+            )
         annotated = annotate_table(
             inputs,
             specs,

@@ -15,6 +15,7 @@ from dataclasses import dataclass, fields, replace
 import hashlib
 import json
 import math
+from numbers import Real
 
 from .proforma import (
     CANONICAL_AMINO_ACIDS,
@@ -80,20 +81,29 @@ class PeptideContext:
             _optional_text(name, getattr(self, name))
         if ((self.timepoint is None) != (self.time_unit is None)):
             raise ValueError("timepoint and time_unit must be provided together")
-        if (self.timepoint is not None and
-                (isinstance(self.timepoint, bool) or
-                 not isinstance(self.timepoint, (int, float)) or
-                 not math.isfinite(self.timepoint))):
-            raise ValueError("timepoint must be a finite number or None")
-        conditions = (
+        if self.timepoint is not None:
+            if (isinstance(self.timepoint, bool) or
+                    not isinstance(self.timepoint, Real) or
+                    not math.isfinite(float(self.timepoint))):
+                raise ValueError("timepoint must be a finite number or None")
+            normalized_timepoint = float(self.timepoint)
+            if normalized_timepoint == 0.0:
+                normalized_timepoint = 0.0
+            object.__setattr__(self, "timepoint", normalized_timepoint)
+        if isinstance(self.conditions, (str, bytes)):
+            raise ValueError("conditions must be nonempty string key/value pairs")
+        raw_conditions = (
             self.conditions.items()
             if isinstance(self.conditions, Mapping) else self.conditions)
-        conditions = tuple(sorted(tuple(pair) for pair in conditions))
-        if any(
-                len(pair) != 2 or
-                not all(isinstance(value, str) and value for value in pair)
-                for pair in conditions):
-            raise ValueError("conditions must be nonempty string key/value pairs")
+        parsed_conditions: list[tuple[str, str]] = []
+        for entry in raw_conditions:
+            if isinstance(entry, (str, bytes)):
+                raise ValueError("conditions must be nonempty string key/value pairs")
+            pair = tuple(entry)
+            if len(pair) != 2 or not all(isinstance(value, str) and value for value in pair):
+                raise ValueError("conditions must be nonempty string key/value pairs")
+            parsed_conditions.append((pair[0], pair[1]))
+        conditions = tuple(sorted(parsed_conditions))
         if len(dict(conditions)) != len(conditions):
             raise ValueError("conditions keys must be unique")
         object.__setattr__(self, "conditions", conditions)
@@ -186,16 +196,23 @@ class PeptideInput:
             raise ValueError(
                 f"c_term must be one of {sorted(C_TERM_VALUES)}, got "
                 f"{self.c_term!r}")
-        attachments = (
-            self.attachments.items()
-            if isinstance(self.attachments, Mapping) else self.attachments)
-        attachments = tuple(tuple(pair) for pair in attachments)
-        if any(
-                len(pair) != 2 or
-                not all(isinstance(value, str) and value for value in pair)
-                for pair in attachments):
+        if isinstance(self.attachments, (str, bytes)):
             raise ValueError(
                 "attachments must be nonempty (site, identity) string pairs")
+        raw_attachments = (
+            self.attachments.items()
+            if isinstance(self.attachments, Mapping) else self.attachments)
+        parsed_attachments: list[tuple[str, str]] = []
+        for entry in raw_attachments:
+            if isinstance(entry, (str, bytes)):
+                raise ValueError(
+                    "attachments must be nonempty (site, identity) string pairs")
+            pair = tuple(entry)
+            if len(pair) != 2 or not all(isinstance(value, str) and value for value in pair):
+                raise ValueError(
+                    "attachments must be nonempty (site, identity) string pairs")
+            parsed_attachments.append((pair[0], pair[1]))
+        attachments = tuple(parsed_attachments)
         if len(set(attachments)) != len(attachments):
             raise ValueError("attachments must be unique")
         object.__setattr__(self, "attachments", tuple(sorted(attachments)))

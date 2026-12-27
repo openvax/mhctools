@@ -472,8 +472,10 @@ class TESLAClassifier(NewModelPredictorMixin):
                     else list(abundances)
                 )
 
-        muts = [str(p).strip().upper() for p in muts]
-        refs = [str(p).strip().upper() for p in refs]
+        from ._validation import normalize_peptides
+
+        muts = normalize_peptides(muts, name="peptides")
+        refs = normalize_peptides(refs, name="reference_peptides")
         ab_list: list[float] = []
         for idx, raw_ab in enumerate(ab_raw):
             validated = _validate_nonneg_float(raw_ab, f"abundances[{idx}]")

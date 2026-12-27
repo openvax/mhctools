@@ -129,3 +129,22 @@ def test_from_series_accepts_aliases():
     assert t.cdr3a == "CAVR"
     assert t.cdr3b == "CASS"
     assert t.identifier == "clone1"
+
+
+def test_tcr_from_series_and_dict_coerce_missing_values_to_empty_string():
+    row1 = pd.Series({"A3": float("nan"), "B3": "CASS", "name": None, "TRAV": pd.NA})
+    row2 = pd.Series({"A3": None, "B3": "CASS", "name": float("nan"), "TRAV": ""})
+    t1 = TCR.from_series(row1)
+    t2 = TCR.from_series(row2)
+    assert t1 == t2
+    assert len({t1, t2}) == 1
+    assert t1.cdr3a == ""
+    assert t1.name == ""
+    assert t1.trav == ""
+    assert isinstance(t1.identifier, str)
+    assert t1.identifier == "/CASS"
+
+    t3 = TCR.from_dict({"cdr3a": float("nan"), "cdr3b": "CASS", "name": float("nan")})
+    assert t3 == t1
+    with pytest.raises(TypeError):
+        TCR.from_dict({"cdr3b": 123})
