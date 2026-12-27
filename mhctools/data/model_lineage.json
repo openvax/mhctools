@@ -186,6 +186,31 @@
         "Validation on long constructs, primary human DCs, cytosolic delivery and antigen presentation",
         "Separate raw-dataset redistribution grant; no raw CPP dataset bundled"
       ]
+    },
+    {
+      "model": "CleaveNet",
+      "source": "https://doi.org/10.1038/s41467-025-67226-1",
+      "provenance": "partial",
+      "datasets": [
+        "microsoft/cleavenet@4dac67defc99ca35d967ddc76eca0fe8b74afdad splits/kukreja/X_train.csv (14,866 10-mers)",
+        "splits/kukreja/X_test.csv (3,717 internal test 10-mers)",
+        "splits/bhatia (71 FRET substrates x 7 MMPs; 70 zero-overlap, 1 substring overlap GGLVPRGSG)",
+        "data/Raw_in_vitro_cleavage_fold_changes.xlsx (95 FRET substrates x 12 MMPs; 11 X_train, 4 X_test, 64 model-selected, 16 baseline)"
+      ],
+      "endpoints": [
+        "whole-substrate relative cleavage Z-score (18 MMPs)"
+      ],
+      "known_relationships": [
+        "Five shipped transformer_0..4/model.h5 checkpoints trained on 80/20 splits of Kukreja X_train (14,866 sequences) selected on Kukreja validation loss only",
+        "Bhatia bhatia_23 (GGLVPRGSG) is a 9-mer substring of Kukreja training sequence GGLVPRGSGG and is segregated from the 70-substrate zero-overlap external stratum",
+        "15 of 95 CleaveNet in vitro FRET substrates overlap Kukreja (11 X_train, 4 X_test); 64 of the 80 zero-overlap substrates were selected using CleaveNet's own predictor/generator"
+      ],
+      "unresolved": [
+        "Unmodified linear free-terminal peptides (without 5-FAM/CPQ2 FRET handles) in purified MMP buffer",
+        "Activated human plasma, serum, or tumor interstitial fluid with endogenous pro-MMP activation and TIMP inhibition",
+        "Long synthetic peptide or vaccine construct (20-35 aa) window-level intact-peptide cleavage validation",
+        "Per-bond scissile site identification (model scores whole 1-10-mer windows only)"
+      ]
     }
   ]
 }

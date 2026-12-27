@@ -285,6 +285,8 @@ and [batch assessment](https://github.com/openvax/mhctools/blob/master/mhctools/
 
 ::: mhctools.predict_cleavage_batch
 
+::: mhctools.substrate_cleavage_overlays
+
 ::: mhctools.motif_rule
 
 ::: mhctools.MEROPSCleavage
@@ -298,6 +300,14 @@ and [batch assessment](https://github.com/openvax/mhctools/blob/master/mhctools/
 ::: mhctools.cleavenet.CleaveNetResult
 
 ::: mhctools.cleavenet.CleaveNetScore
+
+::: mhctools.load_cleavenet_validation_reference
+
+::: mhctools.cleavenet_validation_sequences
+
+::: mhctools.audit_cleavenet_overlap
+
+::: mhctools.evaluate_cleavenet_validation
 
 ## Vaccine trajectories
 
