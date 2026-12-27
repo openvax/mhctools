@@ -3,18 +3,21 @@
 
 """Native whole-substrate MMP evidence, deliberately separate from bond tracks."""
 
+from dataclasses import replace
 import json
-from pathlib import Path
 
-from .errors import CLI_ERROR_TYPES, cli_error_message
+from .errors import run_cli_boundary
 from .help import HelpArgumentParser as ArgumentParser
+from .outputs import staged_outputs, validate_output_paths
 
 
 def make_parser():
     """Build the command parser without running predictions or probing assets."""
     parser = ArgumentParser(prog="mhctools cleavenet", description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--peptides", nargs="+", help="Canonical peptide sequence(s) to score")
+    mode.add_argument(
+        "--peptides", action="extend", nargs="+",
+        help="Canonical peptide sequence(s) to score (repeatable)")
     mode.add_argument(
         "--validate",
         action="store_true",
@@ -47,7 +50,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     from ..cleavenet import CleaveNet
-    from ..peptide_input import PeptideInput
+    from ..peptide_input import PeptideInput, sequence_only_chemistry_error
 
     if args.validate:
         if args.windows or args.source_name is not None or args.source_start != 0:
@@ -55,7 +58,9 @@ def main(argv=None):
     elif args.cohort or args.exclude_overlapping:
         parser.error("--cohort and --exclude-overlapping require --validate")
 
-    try:
+    def _run():
+        if args.out is not None:
+            validate_output_paths({}, {"--out": args.out})
         model = CleaveNet(cleavenet_home=args.cleavenet_home,
                           cleavenet_python=args.cleavenet_python)
         if args.validate:
@@ -77,15 +82,31 @@ def main(argv=None):
         else:
             inputs = [PeptideInput(sequence, source_sequence_name=args.source_name,
                                    source_start=args.source_start) for sequence in args.peptides]
-            results = ([result for item in inputs for result in model.predict_windows(item)]
-                       if args.windows else model.predict(inputs))
+            if args.windows:
+                # Batch all 10-mer windows across every input into one sidecar invocation.
+                windows = []
+                for item in inputs:
+                    error = sequence_only_chemistry_error(item)
+                    if error:
+                        raise ValueError(error)
+                    if len(item.sequence) < 10:
+                        raise ValueError("Window scanning requires at least 10 residues")
+                    windows.extend(
+                        replace(item, sequence=item.sequence[start:start + 10],
+                                source_start=item.source_start + start)
+                        for start in range(len(item.sequence) - 9)
+                    )
+                results = model.predict(windows)
+            else:
+                results = model.predict(inputs)
             payload = {"results": [result.to_dict() for result in results]}
-    except CLI_ERROR_TYPES as error:
-        parser.error(cli_error_message(error))
 
-    rendered = json.dumps(payload, indent=2, allow_nan=False)
-    if args.out:
-        Path(args.out).write_text(rendered + "\n", encoding="utf-8")
-    else:
-        print(rendered)
-    return 0
+        rendered = json.dumps(payload, indent=2, allow_nan=False)
+        if args.out is not None:
+            with staged_outputs(args.out) as staged:
+                staged[args.out].write_text(rendered + "\n", encoding="utf-8")
+        else:
+            print(rendered)
+        return 0
+
+    return run_cli_boundary(parser, _run)

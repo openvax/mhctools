@@ -1,10 +1,11 @@
 """JSON interface to explicitly parameterized SLP/mRNA pMHC scenarios."""
 
-from .help import HelpArgumentParser as ArgumentParser
 import json
 from pathlib import Path
 
-from .errors import CLI_ERROR_TYPES
+from .errors import read_json_object, run_cli_boundary
+from .help import HelpArgumentParser as ArgumentParser
+from .outputs import staged_outputs, validate_output_paths
 
 
 def make_parser():
@@ -27,30 +28,37 @@ def main(argv=None):
     )
     from ..vaccine_windows import fragment_cleavage_table
     from ..vaccine_trajectory_report import format_vaccine_trajectory_report
-    try:
-        paths = [Path(args.output)] + ([Path(args.report)] if args.report else [])
-        if len({path.resolve() for path in paths}) != len(paths):
-            raise ValueError("JSON and report paths must differ")
+
+    def _run():
+        validate_output_paths(
+            {"--input": args.input},
+            {"--output": args.output, "--report": args.report},
+        )
+        paths = [Path(args.output)] + ([Path(args.report)] if args.report is not None else [])
         for path in paths:
             if path.exists():
                 raise FileExistsError("Output already exists: %s" % path)
-        value = json.loads(Path(args.input).read_text())
+        value = read_json_object(args.input, label="Trajectory input")
         model = VaccineTrajectoryInput.from_dict(value)
         sequence = model.validate().sequence
         output = simulate_vaccine_trajectory(
             model, value["times_hours"], fragment_cleavage_table(sequence, value.get("cleavage_assessments", [])))
-        # A path's parent must exist; do not silently overwrite a prior analysis.
-        with Path(args.output).open("x") as stream:
-            json.dump(output, stream, indent=2, allow_nan=False)
-            stream.write("\n")
-        if args.report:
-            with Path(args.report).open("x") as stream:
-                stream.write(format_vaccine_trajectory_report(output))
-    except CLI_ERROR_TYPES as error:
-        parser.error(str(error))
-    print(args.output)
-    if args.report:
-        print(args.report)
+        rendered_report = (
+            format_vaccine_trajectory_report(output)
+            if args.report is not None else None
+        )
+        with staged_outputs(args.output, args.report) as staged:
+            with staged[args.output].open("w", encoding="utf-8") as stream:
+                json.dump(output, stream, indent=2, allow_nan=False)
+                stream.write("\n")
+            if args.report is not None and rendered_report is not None:
+                staged[args.report].write_text(rendered_report, encoding="utf-8")
+        print(args.output)
+        if args.report is not None:
+            print(args.report)
+        return 0
+
+    return run_cli_boundary(parser, _run)
 
 
 if __name__ == "__main__":

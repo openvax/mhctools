@@ -1,12 +1,13 @@
 """Assess each candidate vaccine window and every supplied scored core."""
 
-from .help import HelpArgumentParser as ArgumentParser
 import csv
 import hashlib
 import json
 from pathlib import Path
 
-from .errors import CLI_ERROR_TYPES
+from .errors import run_cli_boundary
+from .help import HelpArgumentParser as ArgumentParser
+from .outputs import staged_outputs, validate_output_paths
 
 
 def make_parser():
@@ -24,31 +25,38 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     from ..vaccine_windows import assess_vaccine_windows, format_vaccine_window_report, vaccine_window_rows
-    try:
+
+    def _run():
+        validate_output_paths(
+            {"--input": args.input},
+            {"--output": args.output, "--table": args.table, "--report": args.report},
+        )
         paths = [Path(args.output), Path(args.table), Path(args.report)]
-        if len({p.resolve() for p in paths}) != len(paths):
-            raise ValueError("Output paths must differ")
         for path in paths:
             if path.exists():
                 raise FileExistsError("Output already exists: %s" % path)
-            if not path.parent.is_dir():
-                raise FileNotFoundError("Output parent directory does not exist: %s" % path.parent)
         data = Path(args.input).read_bytes()
-        result = assess_vaccine_windows(json.loads(data))
+        parsed = json.loads(data)
+        if not isinstance(parsed, dict):
+            raise ValueError(
+                f"Window input must be a JSON object, got {type(parsed).__name__}")
+        result = assess_vaccine_windows(parsed)
         result["input_file"] = {"path": args.input, "sha256": hashlib.sha256(data).hexdigest()}
         rows = vaccine_window_rows(result)
-        with paths[0].open("x") as stream:
-            json.dump(result, stream, indent=2, allow_nan=False)
-            stream.write("\n")
-        with paths[1].open("x", newline="") as stream:
-            writer = csv.DictWriter(stream, fieldnames=list(rows[0]) if rows else ["candidate_id", "status"])
-            writer.writeheader()
-            writer.writerows(rows)
-        with paths[2].open("x") as stream:
-            stream.write(format_vaccine_window_report(result))
-    except CLI_ERROR_TYPES as error:
-        parser.error(str(error))
-    print(args.report)
+        rendered_report = format_vaccine_window_report(result)
+        with staged_outputs(args.output, args.table, args.report) as staged:
+            with staged[args.output].open("w", encoding="utf-8") as stream:
+                json.dump(result, stream, indent=2, allow_nan=False)
+                stream.write("\n")
+            with staged[args.table].open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=list(rows[0]) if rows else ["candidate_id", "status"])
+                writer.writeheader()
+                writer.writerows(rows)
+            staged[args.report].write_text(rendered_report, encoding="utf-8")
+        print(args.report)
+        return 0
+
+    return run_cli_boundary(parser, _run)
 
 
 if __name__ == "__main__":

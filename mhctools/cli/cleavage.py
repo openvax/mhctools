@@ -1,12 +1,12 @@
 """JSON reporting for per-bond cleavage evidence."""
 
 import json
-from pathlib import Path
 import sys
 
-from .errors import CLI_ERROR_TYPES, cli_error_message
+from .errors import read_json_object, run_cli_boundary
 from .formatting import format_table
 from .help import HelpArgumentParser as ArgumentParser
+from .outputs import staged_outputs, validate_output_paths
 
 # Lightweight static compartment choices for tab-completion and --help without
 # eagerly loading the cleavage catalog; verified against cleavage_compartments()
@@ -164,138 +164,142 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     from mhctools.peptide_input import PeptideInput
-    from mhctools.peptidases import cleavage_models, predict_cleavage
-    if args.input:
-        if (args.sequence or args.proforma or args.model or args.enzyme or args.compartment or
-                args.list_models or args.list_compartments or args.json or
-                args.n_term is not None or args.c_term is not None or args.source_id is not None or
-                args.source_start is not None or args.enzyme_state):
-            parser.error("--input defines all batch inputs/scenarios and cannot be combined with scalar options")
-        if args.html and not args.out:
-            parser.error("--html requires --out to retain the machine-readable evidence")
-        try:
+    from mhctools.peptidases import cleavage_models, predict_cleavage_many
+
+    def _run():
+        if args.input is not None:
+            if (args.sequence or args.proforma or args.model or args.enzyme or args.compartment or
+                    args.list_models or args.list_compartments or args.json or
+                    args.n_term is not None or args.c_term is not None or args.source_id is not None or
+                    args.source_start is not None or args.enzyme_state):
+                parser.error("--input defines all batch inputs/scenarios and cannot be combined with scalar options")
+            if args.html is not None and args.out is None:
+                parser.error("--html requires --out to retain the machine-readable evidence")
+            validate_output_paths(
+                {"--input": args.input},
+                {"--out": args.out, "--html": args.html},
+            )
             from mhctools.cleavage_batch import predict_cleavage_batch, write_cleavage_batch
-            request = json.loads(Path(args.input).read_text(encoding="utf-8"))
+
+            request = read_json_object(args.input, label="Batch input")
             if request.get("schema_version") != 1:
                 raise ValueError("Batch input requires schema_version 1")
             result = predict_cleavage_batch(
                 request["inputs"], request["scenarios"],
                 reference_panels=request.get("reference_panels", ()))
-            if args.out:
-                write_cleavage_batch(result, args.out, html_path=args.html)
+            if args.out is not None:
+                with staged_outputs(args.out, args.html) as staged:
+                    write_cleavage_batch(
+                        result,
+                        staged[args.out],
+                        html_path=staged.get(args.html) if args.html is not None else None,
+                    )
             else:
                 print(json.dumps(result, indent=2, allow_nan=False))
-        except (OSError, ValueError, TypeError, KeyError) as error:
-            parser.error(str(error))
-        return
-    if args.html:
-        parser.error("--html requires --input batch mode")
-    if args.list_models and args.list_compartments:
-        parser.error("--list-models and --list-compartments cannot be combined")
-    if args.list_compartments:
-        if (args.sequence or args.proforma or args.model or args.enzyme or args.compartment or
-                args.n_term is not None or args.c_term is not None or
-                args.source_id is not None or args.source_start is not None or
-                args.enzyme_state):
-            parser.error("--list-compartments cannot be combined with prediction or filter options")
-        records = _compartment_records(
-            cleavage_models(include_optional=True),
-            cleavage_models(include_optional=False),
-        )
-        if not args.json and not args.out:
-            print(_format_compartments(records, stream=sys.stdout))
-            return
-        result = {
-            "compartments": records,
-            "schema_version": 2,
-        }
-    elif args.list_models:
-        if (args.sequence or args.proforma or args.model or
-                args.n_term is not None or args.c_term is not None or
-                args.source_id is not None or args.source_start is not None or
-                args.enzyme_state):
-            parser.error("--list-models cannot be combined with prediction options")
-        try:
+            return 0
+        if args.html is not None:
+            parser.error("--html requires --input batch mode")
+        if args.list_models and args.list_compartments:
+            parser.error("--list-models and --list-compartments cannot be combined")
+        if args.out is not None:
+            validate_output_paths({}, {"--out": args.out})
+        if args.list_compartments:
+            if (args.sequence or args.proforma or args.model or args.enzyme or args.compartment or
+                    args.n_term is not None or args.c_term is not None or
+                    args.source_id is not None or args.source_start is not None or
+                    args.enzyme_state):
+                parser.error("--list-compartments cannot be combined with prediction or filter options")
+            records = _compartment_records(
+                cleavage_models(include_optional=True),
+                cleavage_models(include_optional=False),
+            )
+            if not args.json and args.out is None:
+                print(_format_compartments(records, stream=sys.stdout))
+                return 0
+            result = {
+                "compartments": records,
+                "schema_version": 2,
+            }
+        elif args.list_models:
+            if (args.sequence or args.proforma or args.model or
+                    args.n_term is not None or args.c_term is not None or
+                    args.source_id is not None or args.source_start is not None or
+                    args.enzyme_state):
+                parser.error("--list-models cannot be combined with prediction options")
             models = cleavage_models(
                 include_optional=True,
                 enzyme=args.enzyme,
                 compartment=args.compartment,
             )
-        except CLI_ERROR_TYPES as error:
-            parser.error(cli_error_message(error))
-        if not args.json and not args.out:
-            print(_format_models(models, stream=sys.stdout))
-            return
-        # Preserve the original machine-readable catalog shape. ``--out``
-        # implies JSON, matching its longstanding "Write JSON" contract.
-        result = {
-            "models": [model.to_dict() for model in models],
-            "schema_version": 2,
-        }
-    else:
-        if not args.sequence and not args.proforma:
-            parser.error("Provide --sequence, --proforma, --list-models, or --list-compartments")
-        if args.proforma and args.sequence:
-            parser.error("--proforma cannot be combined with --sequence")
-        if args.proforma and (args.n_term is not None or args.c_term is not None):
-            parser.error(
-                "--proforma already encodes terminal chemistry and cannot be "
-                "combined with --n-term or --c-term")
-        try:
-            source_start = (
-                args.source_start if args.source_start is not None else 0)
-            states = {}
-            for value in args.enzyme_state:
-                enzyme, state = value.split("=", 1)
-                if enzyme in states:
-                    raise ValueError("Duplicate enzyme state for %s" % enzyme)
-                states[enzyme] = state
-            if args.proforma:
-                inputs = [
-                    PeptideInput.from_proforma(
-                        text,
-                        source_sequence_name=args.source_id,
-                        source_start=source_start,
-                    )
-                    for text in args.proforma
-                ]
-            else:
-                n_term = args.n_term if args.n_term is not None else "free"
-                c_term = args.c_term if args.c_term is not None else "free"
-                inputs = [
-                    PeptideInput(
-                        seq, n_term, c_term,
-                        source_sequence_name=args.source_id,
-                        source_start=source_start,
-                    )
-                    for seq in args.sequence
-                ]
-            predictions = [
-                prediction
-                for peptide_input in inputs
-                for prediction in predict_cleavage(
-                    peptide_input,
+            if not args.json and args.out is None:
+                print(_format_models(models, stream=sys.stdout))
+                return 0
+            # Preserve the original machine-readable catalog shape. ``--out``
+            # implies JSON, matching its longstanding "Write JSON" contract.
+            result = {
+                "models": [model.to_dict() for model in models],
+                "schema_version": 2,
+            }
+        else:
+            if not args.sequence and not args.proforma:
+                parser.error("Provide --sequence, --proforma, --list-models, or --list-compartments")
+            if args.proforma and args.sequence:
+                parser.error("--proforma cannot be combined with --sequence")
+            if args.proforma and (args.n_term is not None or args.c_term is not None):
+                parser.error(
+                    "--proforma already encodes terminal chemistry and cannot be "
+                    "combined with --n-term or --c-term")
+            try:
+                source_start = (
+                    args.source_start if args.source_start is not None else 0)
+                states = {}
+                for value in args.enzyme_state:
+                    enzyme, state = value.split("=", 1)
+                    if enzyme in states:
+                        raise ValueError("Duplicate enzyme state for %s" % enzyme)
+                    states[enzyme] = state
+                if args.proforma:
+                    inputs = [
+                        PeptideInput.from_proforma(
+                            text,
+                            source_sequence_name=args.source_id,
+                            source_start=source_start,
+                        )
+                        for text in args.proforma
+                    ]
+                else:
+                    n_term = args.n_term if args.n_term is not None else "free"
+                    c_term = args.c_term if args.c_term is not None else "free"
+                    inputs = [
+                        PeptideInput(
+                            seq, n_term, c_term,
+                            source_sequence_name=args.source_id,
+                            source_start=source_start,
+                        )
+                        for seq in args.sequence
+                    ]
+                predictions = predict_cleavage_many(
+                    inputs,
                     models=args.model,
                     compartment=args.compartment,
                     enzyme=args.enzyme,
                     enzyme_states=states,
                 )
-            ]
-            result = _compact_report(predictions)
-        except Exception as error:
-            # Deliberately broad: this is the CLI's user-facing error
-            # boundary. Resolving or running a named model can load an
-            # external asset (e.g. eramer-step's PWM workbook), and any
-            # failure there should exit cleanly with parser.error() rather
-            # than a raw traceback, regardless of the exception type raised
-            # by that asset's own loader.
-            parser.error(str(error))
-    try:
+                result = _compact_report(predictions)
+            except BrokenPipeError:
+                raise
+            except Exception as error:
+                # Deliberately broad: external asset loaders (e.g. openpyxl)
+                # may raise package-specific exceptions that should exit cleanly.
+                parser.error(str(error))
+
         output = json.dumps(
             _round_floats(result), indent=2, allow_nan=False) + "\n"
-        if args.out:
-            Path(args.out).write_text(output, encoding="utf-8")
+        if args.out is not None:
+            with staged_outputs(args.out) as staged:
+                staged[args.out].write_text(output, encoding="utf-8")
         else:
             print(output, end="")
-    except CLI_ERROR_TYPES as error:
-        parser.error(cli_error_message(error))
+        return 0
+
+    return run_cli_boundary(parser, _run)

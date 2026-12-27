@@ -263,6 +263,9 @@ class VaccineReportInput:
 
     @classmethod
     def from_dict(cls, value):
+        if not isinstance(value, dict):
+            raise ValueError(
+                f"vaccine report input must be a JSON object, got {type(value).__name__}")
         if value.get("schema_version") != 1:
             raise ValueError("vaccine report schema_version must be 1")
         constructs = tuple(
@@ -279,8 +282,17 @@ class VaccineReportInput:
     def from_json(cls, path):
         path = Path(path)
         value = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(value, dict):
+            raise ValueError(
+                f"vaccine report input must be a JSON object, got {type(value).__name__}")
         for construct in value.get("constructs", ()):
+            if not isinstance(construct, dict):
+                raise ValueError(
+                    f"vaccine construct entry must be a JSON object, got {type(construct).__name__}")
             for index, track in enumerate(construct.get("cleavage_tracks", ())):
+                if not isinstance(track, dict):
+                    raise ValueError(
+                        f"cleavage track entry must be a JSON object, got {type(track).__name__}")
                 if "cleavage_json" not in track:
                     continue
                 extra = set(track) - {"cleavage_json", "context", "model", "name", "threshold"}

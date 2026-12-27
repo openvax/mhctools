@@ -21,6 +21,7 @@ from argparse import Action, ArgumentError
 from .help import HelpArgumentParser as ArgumentParser
 import inspect
 import logging
+import re
 
 
 from .parsing_helpers import parse_int_list
@@ -181,6 +182,19 @@ def __dir__():
 def _predictor_names():
     # Honor caller changes to the public registry after it has been requested.
     return globals().get("mhc_predictors", _PREDICTORS).keys()
+
+
+def resolve_predictor(name):
+    """Resolve one CLI predictor by name without eagerly importing all predictors.
+
+    Honors overrides in ``mhc_predictors`` when the full public registry has
+    already been materialized (for example via tests or downstream plugins).
+    """
+    registry = globals().get("mhc_predictors")
+    if registry is not None:
+        return registry[name]
+    factory = _PREDICTORS[name]
+    return factory if name in _HEAVY_PREDICTORS else factory._resolve()
 
 
 def _cls_accepts(cls, param_name):
@@ -344,10 +358,9 @@ def mhc_alleles_from_args(args):
     # mhcgnomes can't parse (e.g. BoLA-amani.1, H-2-Qa1) instead of raising,
     # matching the commandline predictors' keep-unparseable behavior (#220).
     alleles = [
-        normalize_allele_name_or_raw(allele.strip())
-        for comma_group in args.mhc_alleles.split(",")
-        for allele in comma_group.split(" ")
-        if allele.strip()
+        normalize_allele_name_or_raw(allele)
+        for allele in re.split(r"[\s,]+", args.mhc_alleles.strip())
+        if allele
     ]
     if args.mhc_alleles_file:
         with open(args.mhc_alleles_file) as f:
@@ -407,14 +420,14 @@ def predictors_from_args(args):
     if getattr(args, "mixmhcpred_python", None) and not set(names) & {"mixmhcpred", "prime"}:
         raise ValueError("--mixmhcpred-python requires MixMHCpred or PRIME selection")
 
-    mhc_predictors = _predictor_registry()
+    resolved = {name: resolve_predictor(name) for name in dict.fromkeys(names)}
 
     for attr, parameters in PATH_PARAMETERS.items():
         path = getattr(args, attr, None)
         if path is None:
             continue
         option = "--" + attr.removeprefix("mhc_").replace("_", "-")
-        if not path or not any(_cls_accepts(mhc_predictors[n], param)
+        if not path or not any(_cls_accepts(resolved[n], param)
                                for n in names for param in parameters):
             hint = ""
             if attr == "mhc_predictor_path" and {"mhcflurry", "mhcflurry-affinity"}.intersection(names):
@@ -424,7 +437,7 @@ def predictors_from_args(args):
                 f"(selected {', '.join(names)}).{hint}")
 
     # Fetch alleles only if at least one predictor needs them
-    needs_alleles = any(_cls_accepts(mhc_predictors[n], "alleles") for n in names)
+    needs_alleles = any(_cls_accepts(resolved[n], "alleles") for n in names)
     alleles = None
     if needs_alleles:
         alleles = mhc_alleles_from_args(args)
@@ -434,7 +447,7 @@ def predictors_from_args(args):
         peptide_lengths = getattr(args, "mhc_epitope_lengths", None)
 
     return [
-        _build_predictor(mhc_predictors[name], name, alleles, peptide_lengths, args)
+        _build_predictor(resolved[name], name, alleles, peptide_lengths, args)
         for name in names
     ]
 
