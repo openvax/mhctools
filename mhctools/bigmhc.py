@@ -25,7 +25,7 @@ Models are loaded lazily on first prediction and kept in memory for
 subsequent calls.
 """
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import importlib
 import logging
 import os
@@ -34,6 +34,7 @@ import threading
 
 import torch
 
+from ._validation import require_items
 from .artifacts import resolve_artifact_path
 from .pred import (
     Kind,
@@ -46,6 +47,7 @@ from .allele_normalization import normalize_allele_name
 
 logger = logging.getLogger(__name__)
 _MKLDNN_LOCK = threading.Lock()
+_IMPORT_LOCK = threading.Lock()
 
 
 @contextmanager
@@ -59,11 +61,14 @@ def _without_mkldnn():
     avoids both issues and restores the caller's original setting.
     """
     mkldnn = getattr(torch.backends, "mkldnn", None)
-    if mkldnn is None or not getattr(mkldnn, "enabled", False):
+    if mkldnn is None:
         yield
         return
     with _MKLDNN_LOCK:
-        previous = mkldnn.enabled
+        previous = getattr(mkldnn, "enabled", False)
+        if not previous:
+            yield
+            return
         mkldnn.enabled = False
         try:
             yield
@@ -74,18 +79,20 @@ def _without_mkldnn():
 def _import_bigmhc_modules(bigmhc_dir):
     """Import BigMHC's internal modules by temporarily adding src/ to sys.path."""
     src_dir = os.path.join(bigmhc_dir, "src")
-    added = src_dir not in sys.path
-    if added:
-        sys.path.insert(0, src_dir)
-    try:
-        # BigMHC modules use bare imports (e.g. "from bigmhc import BigMHC")
-        bigmhc_mod = importlib.import_module("bigmhc")
-        mhcenc_mod = importlib.import_module("mhcenc")
-        encseq_mod = importlib.import_module("encseq")
-        return bigmhc_mod, mhcenc_mod, encseq_mod
-    finally:
+    with _IMPORT_LOCK:
+        added = src_dir not in sys.path
         if added:
-            sys.path.remove(src_dir)
+            sys.path.insert(0, src_dir)
+        try:
+            # BigMHC modules use bare imports (e.g. "from bigmhc import BigMHC")
+            bigmhc_mod = importlib.import_module("bigmhc")
+            mhcenc_mod = importlib.import_module("mhcenc")
+            encseq_mod = importlib.import_module("encseq")
+            return bigmhc_mod, mhcenc_mod, encseq_mod
+        finally:
+            if added:
+                with suppress(ValueError):
+                    sys.path.remove(src_dir)
 
 
 class _BigMHCBatch:
@@ -181,10 +188,17 @@ class BigMHC(NewModelPredictorMixin):
                  max_batch_size=4096):
         if isinstance(alleles, str):
             alleles = [alleles]
+        else:
+            alleles = list(alleles)
+        require_items(alleles, str, "MHC alleles")
         if mode not in self.VALID_MODES:
             raise ValueError(
                 "mode must be one of %s, got %r" % (self.VALID_MODES, mode))
-        self.alleles = [normalize_allele_name(a) for a in alleles]
+        try:
+            self._torch_device = torch.device(device)
+        except (RuntimeError, TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid PyTorch device {device!r}: {exc}") from exc
+        self.alleles = list(dict.fromkeys(normalize_allele_name(a) for a in alleles))
         self.mode = mode
         self.bigmhc_dir = str(resolve_artifact_path("bigmhc", bigmhc_path))
         self.device = device
@@ -248,12 +262,13 @@ class BigMHC(NewModelPredictorMixin):
         else:
             model_dirs = el_dirs
 
-        # Load ensemble
+        # Load ensemble onto the requested device
+        target_device = getattr(self, "_torch_device", torch.device(self.device))
         self._models = []
         for d in model_dirs:
             model = bigmhc_mod.BigMHC.load(d)
             model.eval()
-            model = bigmhc_mod.BigMHC.accelerate(model, devices=[])
+            model = model.to(target_device)
             self._models.append(model)
 
     # ------------------------------------------------------------------
@@ -367,7 +382,8 @@ class BigMHC(NewModelPredictorMixin):
                     "peptides length %d != alleles length %d"
                     % (len(peptide_list), len(allele_list)))
 
-        allele_list = [str(allele).strip() for allele in allele_list]
+        require_items(allele_list, str, "alleles")
+        allele_list = [normalize_allele_name(allele) for allele in allele_list]
         if not peptide_list:
             return []
 
@@ -408,6 +424,10 @@ class BigMHC(NewModelPredictorMixin):
             One entry per peptide; each contains one Prediction per allele.
         """
         peptides = self._normalize_peptides(peptides)
+        if not self.alleles:
+            raise ValueError("BigMHC requires at least one allele")
+        if not peptides:
+            return []
 
         pairs = []
         for pep in peptides:

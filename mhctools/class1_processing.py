@@ -43,6 +43,7 @@ from numbers import Real
 from typing import Any
 
 from ._resources import load_json_resource
+from ._validation import validate_flank_length
 from .base_predictor import (
     DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
     _check_flank_inputs,
@@ -387,7 +388,7 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
         self.eramer_overhangs = normalize_precursor_overhangs(
             eramer_overhangs, min_overhang=1)
         self.eramer_aggregation = eramer_aggregation
-        self.flank_length = int(flank_length)
+        self.flank_length = validate_flank_length(flank_length)
         self._calibration = calibration
 
         self._resolved_mhcflurry: Any = None
@@ -733,7 +734,10 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
         """Predict combined and per-component processing across protein sequences."""
         sequence_dict = _normalize_sequence_dict(sequence_dict)
         lengths = self.default_peptide_lengths if peptide_lengths is None else peptide_lengths
-        record_flank = self.flank_length if flank_length is None else int(flank_length)
+        record_flank = (
+            self.flank_length
+            if flank_length is None else validate_flank_length(flank_length)
+        )
         need_n, need_c = self.protein_input_flank_lengths()
         n_flank_len = max(record_flank, need_n)
         c_flank_len = max(record_flank, need_c)

@@ -32,7 +32,7 @@ from .allele_normalization import (
     AlleleIdentityError, allele_identity_provenance, parse_allele,
 )
 
-from ._validation import require_items, sequence_list
+from ._validation import require_items, sequence_list, validate_flank_length
 from .base_predictor import (
     BasePredictor,
     DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
@@ -1160,7 +1160,7 @@ class MHCflurry_Processing(AlleleFreePredictor):
             DEFAULT_CLASS_I_PEPTIDE_LENGTHS
             if peptide_lengths is None else peptide_lengths
         )
-        record_flank = int(flank_length)
+        record_flank = validate_flank_length(flank_length)
         model_n, model_c = self.protein_input_flank_lengths()
         contexts = _peptide_contexts(
             sequence_dict,

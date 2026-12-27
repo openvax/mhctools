@@ -50,6 +50,7 @@ from collections import defaultdict
 
 import pandas as pd
 
+from ._validation import validate_flank_length
 from .process_helpers import resolve_sidecar_python
 from .artifacts import resolve_artifact_path
 from .base_predictor import (
@@ -153,6 +154,7 @@ class NetCleave:
             model_path = os.path.join(
                 self.netcleave_dir, "data", "models",
                 "%s_mass-spectrometry_%s" % (mhc_class, mhc_allele))
+        model_path = os.path.normpath(model_path)
         self.model_path = model_path
         weights = os.path.join(
             model_path, "%s_model.h5" % os.path.basename(model_path))
@@ -427,6 +429,7 @@ class NetCleave:
         dict mapping sequence_name -> list of PeptideResult
         """
         sequence_dict = _normalize_sequence_dict(sequence_dict)
+        flank_length = validate_flank_length(flank_length)
         if peptide_lengths is None:
             peptide_lengths = self.default_peptide_lengths
         elif isinstance(peptide_lengths, int):
@@ -463,9 +466,11 @@ class NetCleave:
         results = defaultdict(list)
         for context, req_idx in meta:
             score = None if req_idx is None else scores[req_idx]
+            recorded_n = context.n_flank[-flank_length:] if flank_length else ""
+            recorded_c = context.c_flank[:flank_length] if flank_length else ""
             results[context.source_sequence_name].append(self._make_result(
                 context.peptide, score,
-                n_flank=context.n_flank, c_flank=context.c_flank,
+                n_flank=recorded_n, c_flank=recorded_c,
                 source_sequence_name=context.source_sequence_name,
                 offset=context.offset))
         return dict(results)
@@ -485,11 +490,15 @@ class NetCleave:
             predictor_name=self._predictor_name(),
         ),))
 
-    def predict_dataframe(self, peptides, n_flanks=None, c_flanks=None,
-                          sample_name=""):
+    def predict_dataframe(self, peptides, sample_name="", *, n_flanks=None,
+                          c_flanks=None):
         """``predict()`` flattened to a DataFrame."""
+        if not isinstance(sample_name, str):
+            raise TypeError(
+                f"sample_name must be str, got {type(sample_name).__name__}")
         return peptide_results_dataframe(
-            self.predict(peptides, n_flanks, c_flanks), sample_name)
+            self.predict(peptides, n_flanks=n_flanks, c_flanks=c_flanks),
+            sample_name)
 
     def predict_proteins_dataframe(self, sequence_dict, peptide_lengths=None,
                                    flank_length=3, sample_name=""):

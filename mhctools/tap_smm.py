@@ -552,8 +552,10 @@ class TAPSMM(AlleleFreePredictor):
             DEFAULT_CLASS_I_PEPTIDE_LENGTHS
             if peptide_lengths is None else peptide_lengths
         )
+        from ._validation import validate_flank_length
+
         max_k = max(self.precursor_overhangs)
-        record_flank = max_k if flank_length is None else int(flank_length)
+        record_flank = max_k if flank_length is None else validate_flank_length(flank_length)
         n_flank_len = max(record_flank, max_k)
         contexts = _peptide_contexts(
             sequence_dict,

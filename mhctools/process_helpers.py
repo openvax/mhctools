@@ -401,16 +401,9 @@ def run_multiple_commands_redirect_stdout(
             # Register before startup/logging so either failure cleans up all
             # children, including the command that has just started.
             active.append(p)
+            if print_commands:
+                logger.debug("Running command: %s", " ".join(p.args))
             p.start()
-            if print_commands and p.redirect_stdout_file is not None:
-                handler = logging.FileHandler(p.redirect_stdout_file.name)
-                handler.setLevel(logging.DEBUG)
-                logger.addHandler(handler)
-                try:
-                    logger.debug(" ".join(p.args))
-                finally:
-                    logger.removeHandler(handler)
-                    handler.close()
 
         # Observe failures in any position without blocking on an earlier job.
         while active:

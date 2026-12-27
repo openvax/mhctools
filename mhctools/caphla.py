@@ -113,10 +113,13 @@ class CapHLA(NewModelPredictorMixin):
         self.batch_size = batch_size
         self._hla_library = self._load_hla_library()
 
-        normalized = [normalize_caphla_allele(allele) for allele in alleles]
-        self.alleles = [item[0] for item in normalized]
-        self._allele_keys = [item[1] for item in normalized]
-        self._mhc_classes = {item[2] for item in normalized}
+        deduped = {}
+        for allele in alleles:
+            canonical, key, mhc_class = normalize_caphla_allele(allele)
+            deduped.setdefault(canonical, (key, mhc_class))
+        self.alleles = list(deduped)
+        self._allele_keys = [item[0] for item in deduped.values()]
+        self._mhc_classes = {item[1] for item in deduped.values()}
         self._validate_allele_keys(self._allele_keys)
 
         self._torch = None

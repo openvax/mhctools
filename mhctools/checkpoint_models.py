@@ -93,7 +93,7 @@ class CheckpointPredictor(NewModelPredictorMixin):
         alleles = [alleles] if isinstance(alleles, str) else list(alleles)
         if not alleles:
             raise ValueError(f"{self.name} requires at least one allele")
-        self.alleles = [self.allele(allele)[0] for allele in alleles]
+        self.alleles = list(dict.fromkeys(self.allele(allele)[0] for allele in alleles))
 
     @classmethod
     def fetch(cls, data_dir=None):

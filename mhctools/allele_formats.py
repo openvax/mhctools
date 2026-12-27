@@ -233,14 +233,24 @@ def deepimmuno_allele_name(parsed):
     """
     DeepImmuno paratope-table spelling: ``HLA-A*0201``.
 
-    Class I only, no expression suffixes (the table has none).
+    Human classical HLA-A/B/C only, two-field protein resolution (3/4-field
+    synonymous typings project to 2 fields), and no expression suffixes.
     """
     validate_allele_identity(parsed)
-    if not isinstance(parsed, Allele) or not parsed.is_class1:
-        raise ParseError("DeepImmuno is class I only, got %s" % (parsed,))
+    if (not isinstance(parsed, Allele)
+            or not parsed.is_class1
+            or _species(parsed) != "HLA"
+            or _gene(parsed) not in ("A", "B", "C")):
+        raise ParseError(
+            "DeepImmuno supports classical human HLA-A/B/C alleles only, got %s"
+            % (parsed,))
+    if parsed.annotations:
+        raise ParseError(
+            "DeepImmuno does not support expression suffixes, got %s" % (parsed,))
+    fields = _fields(parsed)[:2]
     return _with_species(
         parsed,
-        _body(parsed, _fields(parsed), sep="", annotations=False))
+        _body(parsed, fields, sep="", annotations=False))
 
 
 #: CapHLA keeps the historical names for two non-classical mouse genes that

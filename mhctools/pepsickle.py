@@ -27,6 +27,12 @@ from .cleavage import CleavageModel, CleavageResult, CleavageSite, coerce_peptid
 from .processing_predictor import score_internal_survival
 from .proteasome_predictor import ProteasomePredictor
 from .pepsickle_runtime import load_pepsickle_model, runtime_identity
+from .unsupported_residue import UnsupportedResidueError
+
+# Upstream pepsickle supports the 25 uppercase residue codes in its feature table
+# (all ASCII letters except O). Normalize lowercase inputs and reject anything else
+# cleanly with UnsupportedResidueError instead of leaking an upstream AssertionError.
+_PEPSICKLE_VALID_RESIDUES = frozenset("ABCDEFGHIJKLMNPQRSTUVWXYZ")
 
 # Models are cached by family/population; C/I is an inference input.
 _model_cache = {}
@@ -456,25 +462,85 @@ class Pepsickle(ProteasomePredictor):
     def cleavage_probs_many(self, sequences):
         return self.cleavage_batch(sequences)[0]
 
+    def _needs_cleavage(self, peptide, n_flank, c_flank):
+        """Skip NN inference for peptides lacking 3 downstream residues unless scoring internal survival."""
+        return len(c_flank) >= 3 or self.scoring is score_internal_survival
+
+    def _batch_metadata(self):
+        if (type(self).cleavage_batch is not Pepsickle.cleavage_batch
+                or "cleavage_batch" in self.__dict__):
+            return {}
+        identity = self._identity()
+        model = self._cleavage_model_from_identity(
+            self.human_only, identity, self.model_type, self.proteasome_type)
+        return dict(predictor_version=model.version, **model.model_identity().identity_fields())
+
+    def _check_pepsickle_sequence(self, seq, *, field="peptide", index=None):
+        invalid = set(seq) - _PEPSICKLE_VALID_RESIDUES
+        if invalid:
+            raise UnsupportedResidueError(
+                "Pepsickle does not support residue(s) %s in %s %r"
+                % ("".join(sorted(invalid)), field, seq),
+                peptides=(seq,),
+                residues=invalid,
+                input_indices=() if index is None else (index,),
+                field=field,
+                predictor_name=self.__class__.__name__,
+            )
+
+    def _prepare_predict_inputs(self, peptide_list, n_flank_list, c_flank_list):
+        norm_peps = []
+        for index, peptide in enumerate(peptide_list):
+            cleaned = peptide.strip().upper()
+            if not cleaned:
+                raise ValueError(f"Empty peptide is not allowed (index {index})")
+            self._check_pepsickle_sequence(cleaned, field="peptide", index=index)
+            norm_peps.append(cleaned)
+        norm_n = None
+        if n_flank_list is not None:
+            norm_n = []
+            for index, flank in enumerate(n_flank_list):
+                cleaned = flank.strip().upper()
+                self._check_pepsickle_sequence(cleaned, field="n_flank", index=index)
+                norm_n.append(cleaned)
+        norm_c = None
+        if c_flank_list is not None:
+            norm_c = []
+            for index, flank in enumerate(c_flank_list):
+                cleaned = flank.strip().upper()
+                self._check_pepsickle_sequence(cleaned, field="c_flank", index=index)
+                norm_c.append(cleaned)
+        return norm_peps, norm_n, norm_c
+
     def cleavage_batch(self, sequences):
         """Score unique sequences and report the identity checked for this batch."""
-        unique_sequences = list(dict.fromkeys(sequences))
-        if not unique_sequences:
+        raw_unique = list(dict.fromkeys(sequences))
+        if not raw_unique:
             return {}, {}
+        normalized_by_raw = {}
+        for index, seq in enumerate(raw_unique):
+            cleaned = seq.strip().upper()
+            if not cleaned:
+                raise ValueError("Empty sequence is not allowed")
+            self._check_pepsickle_sequence(cleaned, field="sequence", index=index)
+            normalized_by_raw[seq] = cleaned
+        unique_sequences = list(dict.fromkeys(normalized_by_raw.values()))
         identity = self._identity()
         model = self._cleavage_model_from_identity(
             self.human_only, identity, self.model_type, self.proteasome_type)
         metadata = dict(predictor_version=model.version, **model.model_identity().identity_fields())
         if self.isolate_subprocess:
-            return self._cleavage_probs_many_subprocess(unique_sequences, identity), metadata
-        try:
-            return {
-                sequence: self._cleavage_probs_in_process(sequence)
-                for sequence in unique_sequences
-            }, metadata
-        except (ImportError, OSError) as error:
-            raise RuntimeError("Pepsickle runtime unavailable: %s. %s" % (
-                error, PEPSICKLE_SETUP)) from error
+            scores = self._cleavage_probs_many_subprocess(unique_sequences, identity)
+        else:
+            try:
+                scores = {
+                    sequence: self._cleavage_probs_in_process(sequence)
+                    for sequence in unique_sequences
+                }
+            except (ImportError, OSError) as error:
+                raise RuntimeError("Pepsickle runtime unavailable: %s. %s" % (
+                    error, PEPSICKLE_SETUP)) from error
+        return {raw: scores[cleaned] for raw, cleaned in normalized_by_raw.items()}, metadata
 
     def _cleavage_probs_in_process(self, sequence):
         model, predict = self._load_model()
