@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.43.0 · 2026-12-24**
+**MHCTools 4.52.0 · 2026-12-27**
 
 ## Composition and occurrence identity
 
@@ -466,6 +466,40 @@ They cannot establish specificity against true MS negatives, calibration,
 or independence from all studies, donors, source proteins and sampled training
 negatives. The 299-pair IC50 checks use the authors' test data.
 The MLH1 measurement series provides a separate comparison at 1,000 nM only.
+
+### Live IEDB class II quantitative IC50 census (2026-12-27)
+
+To check whether any post-export human HLA class II quantitative IC50 study
+provides two-sided coverage at both 500 nM and 1,000 nM with full protein and
+study independence ([openvax/mhctools#797](https://github.com/openvax/mhctools/issues/797)),
+we queried all 1,670 human HLA class II `nM` rows in the IEDB query API with
+`reference_id >= 1043000` (spanning 8 references curated 2023–2026) and
+screened them against all 17 pinned PREpiBind tables (63,146 unique peptides,
+268,697 nine-residue windows):
+
+- **IEDB `1044682`** (2024 direct submission, Mtb, 1,464 15-mer rows): 1,464 /
+  1,464 rows matched PREpiBind exactly (0 unseen pairs).
+- **IEDB `1046975`** ([PMID 23553629](https://pubmed.ncbi.nlm.nih.gov/23553629/),
+  human midkine `P21741`, published 2013, curated into IEDB after ref `1046880`
+  in 2025/2026): 92 quantitative `KD (~IC50)` competitive-fluorescence rows
+  (plus 108 qualitative `Negative` rows lacking numeric censoring bounds).
+  After excluding 12 rows on unsupported `HLA-DPB1*04:01`/`04:02` (missing alpha
+  chain) and 12 rows matching a PREpiBind nine-residue window, **68 clean
+  15-mer pairs** remain across 10 HLA-DR alleles (`DRB1*01:01`, `03:01`,
+  `04:01`, `07:01`, `11:01`, `13:01`, `15:01`, `DRB3*01:01`, `DRB4*01:01`,
+  `DRB5*01:01`) with exact numeric nM values on both sides of **500 nM**
+  (25 positive / 43 negative) and **1,000 nM** (33 positive / 35 negative).
+  However, because `P21741` itself shares a nine-residue window with PREpiBind
+  and the primary publication dates from 2013, it does not satisfy
+  whole-protein or post-export study independence.
+- **Six remaining references** (`1046988`, `1046880`, `1046350`, `1044953`,
+  `1043763`, `1043389`): non-15-mer peptides (12–32 aa) or a single negative
+  unmodified 15-mer.
+
+`screen_external_class2_ic50_cohort()`, `parse_ic50_measurement()`, and
+`classify_ic50_threshold()` encode these exact censoring-bound, peptide/protein
+9-mer, and study/donor provenance checks so future post-export human class II
+IC50 cohorts can be audited reproducibly before any model scoring.
 
 ## Reproducing the split counts
 

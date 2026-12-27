@@ -173,3 +173,100 @@ def test_requested_domains_report_absent_evidence_without_threshold_invention():
     assert [r["measurement_count"] for r in report["requested_domains"]] == [1,0,0]
     assert report["requested_domains"][1]["evidence"] == "no_evidence_in_supplied_data"
     assert report["requested_domains"][1]["requested"]["min_length"] == 25
+
+
+def test_substring_and_kmer_overlap_are_flagged_separately_from_exact_identity():
+    from mhctools import sequence_substring_overlap
+
+    # Bhatia bhatia_23 (9-mer GGLVPRGSG) nested inside Kukreja X_train 10-mer GGLVPRGSGG.
+    assert sequence_substring_overlap("GGLVPRGSG", ("GGLVPRGSGG",)) is True
+    # Shared 8-mer cleavage octamer across distinct peptides.
+    assert sequence_substring_overlap("AALTPRGVRLAA", ("XXLTPRGVRLYY",)) is True
+    # Exact match alone is tracked under "sequence", not "sequence_substring".
+    assert sequence_substring_overlap("GGLVPRGSG", ("GGLVPRGSG",)) is False
+    # Short 5-mer fixtures do not false-positive on containment.
+    assert sequence_substring_overlap("HAEGT", ("XXHAEGTYY",)) is False
+
+    lineage = ModelLineage(
+        "model",
+        "https://example.org/training",
+        "complete",
+        studies=("training-study",),
+        sequences=("GGLVPRGSGG",),
+        families=("training-family",),
+    )
+    row = measurement(sequence="GGLVPRGSG", family="external-family")
+    report = evaluate_benchmark([row], [prediction()], [lineage])
+    assert report["records"][0]["training_overlap"] == ["sequence_substring"]
+    assert report["records"][0]["independence_established"] is False
+    assert report["groups"][0]["claim"] == "unverified_external"
+
+    # Train/test split substring overlap is also flagged in partition_overlap.
+    train_row = measurement("train-1", sequence="GGLVPRGSGG", split="train", family="f1")
+    test_row = measurement("test-1", sequence="GGLVPRGSG", split="test", family="f2")
+    split_report = evaluate_benchmark([train_row, test_row], [prediction("test-1")])
+    assert "sequence_substring" in split_report["records"][0]["partition_overlap"]
+
+
+def test_native_cleavage_scores_get_threshold_free_ranking_metrics_without_probability_calibration():
+    from mhctools import binary_rank_metrics
+    from mhctools.checkpoint_benchmark import rank_metrics
+
+    # Exact tie-aware AUROC & AP verification:
+    # Positives (2.0, 1.0) vs negatives (2.0, 0.0) -> (0.5 + 1.0 + 0.0 + 1.0) / 4 = 0.625.
+    tied = binary_rank_metrics([1, 0, 1, 0], [2.0, 2.0, 1.0, 0.0])
+    assert tied["auroc"] == pytest.approx(0.625)
+    assert tied["average_precision"] == pytest.approx((0.5 + 2.0 / 3.0) / 2.0)
+    checkpoint_ref = rank_metrics(["positive", "negative", "positive", "negative"], [2.0, 2.0, 1.0, 0.0])
+    assert tied["auroc"] == pytest.approx(checkpoint_ref["auroc"])
+    assert tied["average_precision"] == pytest.approx(checkpoint_ref["average_precision"])
+    assert tied["positive_count"] == 2
+    assert tied["negative_count"] == 2
+    assert binary_rank_metrics([1, 1], [2.0, 1.0]) is None
+
+    # Real Gallwitz 2012 human alpha-thrombin 2xTrx cooperative positives & 0% negatives
+    # evaluated by bundled continuous PWMs (kretz-f2-pwm and merops-f2-pwm).
+    rows = [
+        measurement("pos1", sequence="LTPRGVRL", endpoint="site_cleavage", units="binary",
+                    enzyme="F2", bond=4, value=1, conditions={"enzyme_state": "active"}),
+        measurement("pos2", sequence="LTPRGWRL", endpoint="site_cleavage", units="binary",
+                    enzyme="F2", bond=4, value=1, conditions={"enzyme_state": "active"}),
+        measurement("neg1", sequence="LTPRWVRL", endpoint="site_cleavage", units="binary",
+                    enzyme="F2", bond=4, value=0, conditions={"enzyme_state": "active"}),
+        measurement("neg2", sequence="LTPRDVRL", endpoint="site_cleavage", units="binary",
+                    enzyme="F2", bond=4, value=0, conditions={"enzyme_state": "active"}),
+        measurement("neg3", sequence="LTDRGVRL", endpoint="site_cleavage", units="binary",
+                    enzyme="F2", bond=4, value=0, conditions={"enzyme_state": "active"}),
+    ]
+    preds = predict_cleavage_measurements(rows, ["kretz-f2-pwm", "merops-f2-pwm"])
+    report = evaluate_benchmark(rows, preds, evaluation="reproduction")
+    by_model = {g["model"]: g for g in report["groups"]}
+    for name in ("kretz-f2-pwm", "merops-f2-pwm"):
+        group = by_model[name]
+        # Native PWM scores NEVER acquire calibrated probability/decision metrics.
+        assert group["descriptive_metrics"] is None
+        ranking = group["ranking_metrics"]
+        assert ranking is not None
+        assert ranking["positive_count"] == 2
+        assert ranking["negative_count"] == 3
+        assert ranking["auroc"] == pytest.approx(1.0)
+        assert ranking["average_precision"] == pytest.approx(1.0)
+        assert "not calibrated cleavage probabilities" in ranking["note"]
+
+
+def test_reference_panels_include_continuous_pwms_and_lineage_inventory(capsys):
+    for panel, expected_pwms in (
+        ("coagulation", {"kretz-f2-pwm", "merops-f2-pwm", "merops-plg-pwm"}),
+        ("inflammatory", {"mspms-klkb1-pwm"}),
+        ("intracellular", {"merops-ctsl-pwm", "merops-lgmn-pwm"}),
+    ):
+        main(["benchmark", "--reference-cleavage", panel])
+        report = json.loads(capsys.readouterr().out)
+        models = {g["model"] for g in report["groups"]}
+        assert expected_pwms <= models
+
+    inventory = model_lineage_inventory()
+    names = {m["model"] for m in inventory["models"]}
+    assert any("merops-ctsl-pwm" in n for n in names)
+    assert any("kretz-f2-pwm" in n for n in names)
+    assert "PhageScout" in names

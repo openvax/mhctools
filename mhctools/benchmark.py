@@ -161,6 +161,105 @@ class ModelLineage:
         object.__setattr__(self, "chemical_forms", tuple(tuple(x) for x in self.chemical_forms))
 
 
+def sequence_substring_overlap(
+    sequence,
+    reference_sequences,
+    *,
+    min_substring_length=7,
+    window_size=8,
+):
+    """Return True if ``sequence`` shares substring or k-mer context with any distinct reference.
+
+    Exact sequence identity is tracked separately under ``"sequence"`` overlap.
+    This check catches partial containment (for example a 9-mer FRET substrate
+    nested inside a 10-mer training sequence or a peptide nested inside a
+    training protein, requiring the shorter sequence to have at least
+    ``min_substring_length`` residues) and shared contiguous ``window_size``
+    windows (matching P4-P4' cleavage octamers).
+
+    Parameters
+    ----------
+    sequence : str
+        Candidate peptide sequence.
+    reference_sequences : Iterable of str
+        Training or partition sequences to screen against.
+    min_substring_length : int, optional
+        Minimum length of the shorter sequence to trigger substring containment
+        overlap (default ``7``).
+    window_size : int, optional
+        Contiguous k-mer length for shared window overlap (default ``8``).
+
+    Returns
+    -------
+    bool
+        ``True`` if any distinct reference sequence overlaps by containment or
+        a shared ``window_size``-mer window.
+    """
+    if not sequence:
+        return False
+    seq_windows = (
+        {sequence[i:i + window_size] for i in range(len(sequence) - window_size + 1)}
+        if len(sequence) >= window_size
+        else set()
+    )
+    for ref in reference_sequences:
+        if not ref or ref == sequence:
+            continue
+        shorter = min(len(sequence), len(ref))
+        if shorter >= min_substring_length and (sequence in ref or ref in sequence):
+            return True
+        if seq_windows and len(ref) >= window_size:
+            for i in range(len(ref) - window_size + 1):
+                if ref[i:i + window_size] in seq_windows:
+                    return True
+    return False
+
+
+def binary_rank_metrics(truth, scores):
+    """Compute tie-aware AUROC and non-interpolated average precision for binary labels.
+
+    Parameters
+    ----------
+    truth : Iterable of int
+        Binary ground-truth labels (``0`` or ``1``).
+    scores : Iterable of float
+        Finite native scores where higher values rank first.
+
+    Returns
+    -------
+    dict or None
+        Dictionary with ``auroc``, ``average_precision``, ``positive_count``,
+        ``negative_count``, and ``scored_count``, or ``None`` if fewer than one
+        positive or one negative observation is present.
+    """
+    groups = defaultdict(Counter)
+    total = 0
+    for label, score in zip(truth, scores, strict=True):
+        if label not in (0, 1) or not _finite(score):
+            raise ValueError("Ranking metrics require binary 0/1 labels and finite scores")
+        groups[float(score)][bool(label)] += 1
+        total += 1
+    positives = sum(group[True] for group in groups.values())
+    negatives = sum(group[False] for group in groups.values())
+    if not positives or not negatives:
+        return None
+    tp = fp = 0
+    wins = precision_sum = 0.0
+    for score in sorted(groups, reverse=True):
+        pos, neg = groups[score][True], groups[score][False]
+        wins += neg * (tp + 0.5 * pos)
+        tp += pos
+        fp += neg
+        precision_sum += pos * tp / (tp + fp)
+    return {
+        "auroc": wins / (positives * negatives),
+        "average_precision": precision_sum / positives,
+        "positive_count": positives,
+        "negative_count": negatives,
+        "scored_count": total,
+    }
+
+
 def _overlaps(row, lineage):
     flags = []
     for attr, values in (("dataset", lineage.datasets), ("study", lineage.studies),
@@ -168,6 +267,8 @@ def _overlaps(row, lineage):
                          ("family", lineage.families), ("cell_type", lineage.cell_types)):
         if getattr(row, attr) is not None and getattr(row, attr) in values:
             flags.append(attr)
+    if lineage.sequences and sequence_substring_overlap(row.sequence, lineage.sequences):
+        flags.append("sequence_substring")
     if (row.sequence, row.chemistry) in lineage.chemical_forms:
         flags.append("chemical_form")
     return flags
@@ -348,6 +449,38 @@ def _evaluate_record(measurement, model, prediction, lineage, partition, evaluat
     return row, key
 
 
+def _native_ranking_metrics(values, evaluation):
+    """Compute threshold-free rank metrics for native scores on binary labels."""
+    pairs = [
+        (m, p)
+        for m, p, _ in values
+        if (
+            p is not None
+            and p.status == "scored"
+            and p.scale == "native"
+            and p.endpoint == m.endpoint
+            and m.units == "binary"
+            and m.value in (0, 1)
+            and m.censoring == "none"
+            and (evaluation == "reproduction" or m.split == "test")
+        )
+    ]
+    if not pairs:
+        return None
+    metrics = binary_rank_metrics(
+        [m.value for m, _ in pairs],
+        [p.value for _, p in pairs],
+    )
+    if metrics is None:
+        return None
+    units = sorted({p.units for _, p in pairs})
+    return {
+        **metrics,
+        "score_units": units[0] if len(units) == 1 else units,
+        "note": "Threshold-free rank discrimination of native scores; not calibrated cleavage probabilities.",
+    }
+
+
 def _summarize_group(key, values, evaluation):
     comparable = [(m, p) for m, p, r in values if r["exclusion"] is None]
     independent_count = sum(r["independence_established"] for m, p, r in values)
@@ -382,6 +515,7 @@ def _summarize_group(key, values, evaluation):
         "independent_measurement_count": independent_count,
         "claim": claim,
         "descriptive_metrics": _metrics(comparable, key[9]),
+        "ranking_metrics": _native_ranking_metrics(values, evaluation),
         "prediction_interval_coverage": [
             {"nominal_level": level, "n": len(hits), "coverage": sum(hits) / len(hits)}
             for level, hits in sorted(intervals.items())

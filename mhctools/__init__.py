@@ -445,9 +445,16 @@ if TYPE_CHECKING:
         BigMHC_EL as BigMHC_EL,
         BigMHC_IM as BigMHC_IM,
     )
+    from .benchmark import (
+        binary_rank_metrics as binary_rank_metrics,
+        sequence_substring_overlap as sequence_substring_overlap,
+    )
     from .checkpoint_audit import (
         audit_checkpoint_benchmark as audit_checkpoint_benchmark,
         checkpoint_benchmark_path as checkpoint_benchmark_path,
+        classify_ic50_threshold as classify_ic50_threshold,
+        parse_ic50_measurement as parse_ic50_measurement,
+        screen_external_class2_ic50_cohort as screen_external_class2_ic50_cohort,
     )
     from .checkpoint_benchmark import (
         evaluate_checkpoint_benchmark as evaluate_checkpoint_benchmark,
@@ -771,8 +778,13 @@ _LAZY_IMPORTS = {
     "BigMHC": (".bigmhc", "BigMHC"),
     "BigMHC_EL": (".bigmhc", "BigMHC_EL"),
     "BigMHC_IM": (".bigmhc", "BigMHC_IM"),
+    "binary_rank_metrics": (".benchmark", "binary_rank_metrics"),
+    "sequence_substring_overlap": (".benchmark", "sequence_substring_overlap"),
     "audit_checkpoint_benchmark": (".checkpoint_audit", "audit_checkpoint_benchmark"),
     "checkpoint_benchmark_path": (".checkpoint_audit", "checkpoint_benchmark_path"),
+    "classify_ic50_threshold": (".checkpoint_audit", "classify_ic50_threshold"),
+    "parse_ic50_measurement": (".checkpoint_audit", "parse_ic50_measurement"),
+    "screen_external_class2_ic50_cohort": (".checkpoint_audit", "screen_external_class2_ic50_cohort"),
     "evaluate_checkpoint_benchmark": (".checkpoint_benchmark", "evaluate_checkpoint_benchmark"),
     "MHCPrime": (".checkpoint_models", "MHCPrime"),
     "HLAIIPred": (".checkpoint_models", "HLAIIPred"),
@@ -825,7 +837,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.51.0"
+__version__ = "4.52.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

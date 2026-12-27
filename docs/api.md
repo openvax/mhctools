@@ -311,6 +311,24 @@ and [batch assessment](https://github.com/openvax/mhctools/blob/master/mhctools/
 
 ::: mhctools.evaluate_cleavenet_validation
 
+## Leakage-audited benchmarks
+
+::: mhctools.binary_rank_metrics
+
+::: mhctools.sequence_substring_overlap
+
+::: mhctools.checkpoint_benchmark_path
+
+::: mhctools.audit_checkpoint_benchmark
+
+::: mhctools.evaluate_checkpoint_benchmark
+
+::: mhctools.parse_ic50_measurement
+
+::: mhctools.classify_ic50_threshold
+
+::: mhctools.screen_external_class2_ic50_cohort
+
 ## Vaccine trajectories
 
 Supply explicit rates and current-fragment cleavage assessments, then summarize

@@ -106,16 +106,30 @@ for the evidence available for each comparison.
   The [MLH1 study](technical-report.md#measured-mlh1-binding-at-1000-nm)
   adds 13 measured IC50 values for one allele. None of the full protein's
   748 nine-residue windows occurs in the 17 public PREpiBind tables.
-  Additional studies need measurements on both sides of each threshold,
-  especially 500 nM. The 299 published test pairs cannot fill that gap.
-  Study, donor and source-protein overlap still need review across
-  predictors. HLAIIPred's sampled training backgrounds remain unavailable.
+  A 2026-12 live IEDB census of all 1,670 recent (`reference_id >= 1043000`)
+  human HLA class II quantitative nM binding records screened against all 17
+  PREpiBind tables confirmed that direct submission `1044682` (1,464 Mtb
+  15-mers) is 100% present in PREpiBind, while `1046975` (`PMID 23553629`,
+  curated post-export; human midkine `P21741`) yields 68 peptide-level
+  9-mer-screened 15-mer pairs across 10 HLA-DR alleles on both sides of
+  500 nM (25/43) and 1,000 nM (33/35), but fails whole-protein independence
+  (12 rows overlap a 9-mer in PREpiBind) and predates export by publication
+  date (2013). `screen_external_class2_ic50_cohort()` now automates strict
+  censoring-bound, peptide/protein 9-mer, and study/donor provenance audits
+  for future post-export human class II quantitative IC50 studies.
+  HLAIIPred's sampled training backgrounds remain unavailable.
   [#797](https://github.com/openvax/mhctools/issues/797)
 - **Held-out, assay-specific benchmarking of the shipped cleavage models**,
   including observed non-cleavages, terminal modifications, homologous-sequence
-  leakage checks and abstention. Purified-enzyme turnover and disappearance of
-  intact peptide in serum are separate endpoints. Reconstructing the [Pepsickle](predictors/processing.md#pepsickle)
-  paper's processed validation partition belongs here too.
+  leakage checks and abstention. `evaluate_benchmark()` now reports
+  threshold-free tie-aware `ranking_metrics` (`auroc`, `average_precision`)
+  for native continuous cleavage scores (`MEROPSCleavage`, `ProteaseAssayPWM`,
+  `ITCellCleavage`, `PhageScout`) without fabricating calibrated probabilities,
+  and flags substring/8-mer window leakage (`sequence_substring`).
+  Purified-enzyme turnover and disappearance of intact peptide in serum remain
+  separate endpoints. Reconstructing the [Pepsickle](predictors/processing.md#pepsickle)
+  paper's processed validation partition and acquiring open-licensed
+  long-peptide human-serum digestion/survival cohorts remain open.
   [#291](https://github.com/openvax/mhctools/issues/291)
 - **Half-life endpoints.** Audit pepADMET endpoints, overlap with the Tan
   model and missing local inference artifacts.

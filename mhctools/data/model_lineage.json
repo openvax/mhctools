@@ -211,6 +211,69 @@
         "Long synthetic peptide or vaccine construct (20-35 aa) window-level intact-peptide cleavage validation",
         "Per-bond scissile site identification (model scores whole 1-10-mer windows only)"
       ]
+    },
+    {
+      "model": "MEROPSCleavage (merops-ctsl-pwm, merops-lgmn-pwm, merops-f2-pwm, merops-plg-pwm)",
+      "source": "https://doi.org/10.1093/nar/gkx1134",
+      "provenance": "partial",
+      "datasets": [
+        "EMBL-EBI MEROPS Substrate_search.txt (2023-02-22, GNU LGPL-2.1)",
+        "C01.032 human CTSL (2,928 deduplicated experimental sites)",
+        "C13.004 human LGMN (2,261 deduplicated experimental sites, pooled acidic Vidmar 2017)",
+        "S01.217 human F2 (140 deduplicated experimental sites)",
+        "S01.233 human PLG (120 deduplicated experimental sites)"
+      ],
+      "endpoints": [
+        "site_cleavage (P4-P4' Dirichlet-smoothed log2 enrichment ratio)"
+      ],
+      "known_relationships": [
+        "MEROPS aggregates published PICS/TAILS/MSP-MS and physiological substrate cleavage reports including Vidmar 2017 (LGMN) and classical fibrin/thrombin literature",
+        "Høglund et al. 2019 (doi:10.3390/ijms20194843, Figshare 9777725) human CTSL digestions of CNS proteins and mAbs are external to MEROPS 2023-02-22, but Figshare 9777725 carries no dataset-level redistribution license so raw CSVs are not bundled"
+      ],
+      "unresolved": [
+        "pH-separated quantitative LGMN kinetics (pH 6 Asn-only vs pH 4 Asn/Asp)",
+        "Calibrated cleavage probabilities, folded-protein accessibility, and endolysosomal/plasma inhibitor gating",
+        "Exosite/cofactor recruitment for F2 and kringle-domain recruitment for PLG"
+      ]
+    },
+    {
+      "model": "ProteaseAssayPWM (kretz-f2-pwm, mspms-klkb1-pwm)",
+      "source": "https://doi.org/10.1038/s41598-018-21021-9",
+      "provenance": "partial",
+      "datasets": [
+        "Kretz/Tomberg 2018 Zenodo 16787589 (CC-BY-4.0; 9,043 enriched NNK phage 6-mers for human F2)",
+        "Leontovyc 2018 MassIVE MSV000081747 (CC0-1.0; 99 MSP-MS cleavage sites across 2,847 bonds for human KLKB1)"
+      ],
+      "endpoints": [
+        "site_cleavage (P4-P4' Dirichlet-smoothed log2 enrichment ratio)"
+      ],
+      "known_relationships": [
+        "kretz-f2-pwm uses phage-display NNK 6-mer selection; independent of Gallwitz 2012 2xTrx linkers at the sequence level though sharing purified-thrombin assay modality",
+        "mspms-klkb1-pwm uses the 228-peptide 14-mer MSP-MS library (lacking Cys and substituting Nle for Met, so C and canonical M receive neutral weight 0.0)"
+      ],
+      "unresolved": [
+        "Subsite cooperativity (such as thrombin P2-Pro vs P3'-Arg synergy) and phage/library cleavage rate calibration",
+        "Contact-activated human plasma vs citrated plasma and endogenous serpin inhibition (antithrombin, C1-INH)"
+      ]
+    },
+    {
+      "model": "PhageScout",
+      "source": "https://github.com/YuEnoch/PhageScout",
+      "provenance": "partial",
+      "datasets": [
+        "Yu 2026 PhageScout human ELANE and CTSG phage-display DESeq2/relaxed 5-mer profiles",
+        "Deposited reference proteins P01009 (SERPINA1) and P27348 (YWHAQ)"
+      ],
+      "endpoints": [
+        "site_cleavage (5-mer phage log2 enrichment and DESeq2 weights)"
+      ],
+      "known_relationships": [
+        "Synthetic 2xTrx linkers in the inflammatory reference panel have zero sequence overlap with deposited reference proteins P01009 and P27348"
+      ],
+      "unresolved": [
+        "Training-median imputation vectors for full classifier feature matrices with missing structural/accessibility features",
+        "Independent validation on free linear peptides and intact folded cytokines in neutrophil-rich physiological fluids"
+      ]
     }
   ]
 }

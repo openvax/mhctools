@@ -105,9 +105,9 @@ the source observations before checking whether each model applies.
 |---|---:|---:|---|
 | `starter` | 4 | 0 | CPN-like plasma activity, aminopeptidase P and DPP9 |
 | `serum` | 15 | 2 | ACE, MME and CPB2, with activation conditions for each CPB2 measurement |
-| `intracellular` | 61 | 9 | THOP1, NLN, LNPEP, XPNPEP1, CTSL, LGMN/AEP, NRDC, IDE, LAP3, TPP2, and NPEPPS (including 2 ProForma-represented modified negatives reproduced by exact lookup) |
-| `inflammatory` | 5 | 3 | Plasma kallikrein, proteinase 3, neutrophil elastase and cathepsin G |
-| `coagulation` | 17 | 5 | Human alpha-thrombin (2xTrx cooperative substitutions and physiological sites) and plasmin (fibrin lysis, autoactivation negative, plus unsupported fluorogenic/noncanonical `M(O2)` reporters) |
+| `intracellular` | 61 | 9 | THOP1, NLN, LNPEP, XPNPEP1, CTSL (`ctsl-observed`, `merops-ctsl-pwm`), LGMN/AEP (`lgmn-ph6-asn`, `lgmn-ph4-asn-asp`, `lgmn-observed`, `merops-lgmn-pwm`), NRDC, IDE, LAP3, TPP2, and NPEPPS (including 2 ProForma-represented modified negatives reproduced by exact lookup) |
+| `inflammatory` | 5 | 3 | Plasma kallikrein (`klkb1-extended`, `klkb1-observed`, `mspms-klkb1-pwm`), proteinase 3, neutrophil elastase and cathepsin G |
+| `coagulation` | 17 | 5 | Human alpha-thrombin (`thrombin-p2-pro`, `thrombin-p3prime-arg`, `thrombin-observed`, `kretz-f2-pwm`, `merops-f2-pwm`) and plasmin (`plasmin-p1-lys-extended`, `plasmin-p1-arg-extended`, `plasmin-observed`, `merops-plg-pwm`), plus unsupported fluorogenic/noncanonical `M(O2)` reporters |
 
 ```sh
 mhctools benchmark --reference-cleavage --out reference-report.json
@@ -209,9 +209,15 @@ Binary decisions receive confusion counts; explicit probabilities receive a
 Brier score. Motif decisions are limited recognition rules, so their confusion
 counts measure that rule's behavior on supplied labels. Native qPISA/PWM
 scores cannot acquire probability metrics merely because the observed label
-is binary. Intervals are evaluated only when explicitly identified as
-individual-measurement prediction intervals in the native scale, with a
-stated nominal coverage. Model disagreement is not an uncertainty interval.
+is binary (`descriptive_metrics` stays `None`). When a native score shares the
+exact endpoint (for example `site_cleavage` PWMs scored on binary cleavage
+observations) and both positive and negative observations are present in a
+stratum, `evaluate_benchmark()` reports threshold-free tie-aware
+`ranking_metrics` (`auroc`, `average_precision`, class counts, and native
+`score_units`) separately from `descriptive_metrics`. Intervals are evaluated
+only when explicitly identified as individual-measurement prediction intervals
+in the native scale, with a stated nominal coverage. Model disagreement is not
+an uncertainty interval.
 
 Counts distinguish measurements, source measurements, unique sequences and
 chemical forms. Missing predictions, unsupported chemistry, runtime failures,
@@ -223,9 +229,11 @@ unassessed sites and incompatible/censored records retain their reasons.
 family and cell-type inventories. Provenance is `unknown`, `partial` or
 `complete`; complete provenance requires actual sequence, study and family
 inventories. Every evaluation record is checked against these inventories
-and against any supplied `split="train"` partition. Related chemistry does
-not erase sequence overlap. Family assignments are supplied explicitly; no
-arbitrary sequence-similarity threshold or confidence score is invented.
+and against any supplied `split="train"` partition for exact sequence matches
+(`sequence`) as well as partial substring containment (shorter length ≥ 7 aa)
+and shared contiguous 8-mer windows (`sequence_substring`). Related chemistry
+does not erase sequence overlap. Family assignments are supplied explicitly;
+no arbitrary sequence-similarity threshold or confidence score is invented.
 
 The report labels an external evaluation unverified when training provenance,
 family assignments or independence cannot be established. `split="reference"`
