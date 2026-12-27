@@ -295,4 +295,6 @@ def test_netcleave_default_protein_scan_lengths(tmp_path, monkeypatch):
         results = predictor.predict_proteins({"p": protein})
         observed_lengths = {len(r.peptide) for r in results["p"] if r.preds}
         assert observed_lengths == expected_lengths
-        assert {len(req[0]) for req in captured} == expected_lengths
+        # Identical 7-aa C-terminal cleavage sites shared across lengths are
+        # scored once in _run_netcleave and mapped back to every window length.
+        assert len(captured) == len({req[2] for req in captured}) > 0
