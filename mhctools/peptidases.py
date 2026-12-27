@@ -963,39 +963,27 @@ def get_cleavage_model(name, *, enzyme_state=None):
     return target
 
 
-def predict_cleavage(
-    peptide,
+def predict_cleavage_many(
+    peptides,
     models=None,
     compartment=None,
     *,
     enzyme=None,
     enzyme_states=None,
 ):
-    """Return distinct model results without aggregation or enzyme ranking.
+    """Run selected cleavage models across multiple peptides, instantiating each model once.
 
-    Parameters
-    ----------
-    peptide : str or PeptideInput
-        Canonical peptide sequence or structured ``PeptideInput`` record.
-    models : str or Iterable of str, optional
-        Exact cleavage model name(s). Defaults to every built-in default model
-        matching ``compartment`` and ``enzyme``.
-    compartment : str, optional
-        Filter annotated enzyme locations (not assay validation). Explicit
-        model selections incompatible with that filter are rejected.
-    enzyme : str or Iterable of str, optional
-        Filter to exact enzyme gene symbol(s) (case-insensitive, e.g. ``"F2"``
-        or ``["CTSL", "LGMN"]``). Explicit model selections belonging to other
-        enzymes are rejected.
-    enzyme_states : Mapping of str to str, optional
-        Activation states for activation-gated enzymes (e.g.
-        ``{"F2": "active", "KLKB1": "active"}``).
-
-    Returns
-    -------
-    tuple[CleavageResult, ...]
-        One independent ``CleavageResult`` per selected model.
+    Returns a flat tuple of ``CleavageResult`` in peptide-major, then model
+    order (matching ``[r for p in peptides for r in predict_cleavage(p, ...)]``)
+    while batching models that support ``predict_cleavage_many()``.
     """
+    from .peptide_input import PeptideInput
+
+    peptide_list = (
+        [peptides]
+        if isinstance(peptides, (str, PeptideInput))
+        else list(peptides)
+    )
     catalog = _cleavage_catalog()
     if compartment is not None and compartment not in catalog.default_compartments:
         raise ValueError(
@@ -1054,7 +1042,7 @@ def predict_cleavage(
         if act_enzyme in enzyme_states and not (set(state_models) & set(models)):
             raise ValueError("%s state supplied without selecting %s" % (
                 act_enzyme, " or ".join(state_models)))
-    results = []
+    predictors = []
     for name in models:
         activatable_enzyme = catalog.activatable_models.get(name)
         state = (
@@ -1070,5 +1058,60 @@ def predict_cleavage(
                 "Model %s targets enzyme %s, not %s"
                 % (name, predictor.model.enzyme, ", ".join(sorted(resolved_enzymes)))
             )
-        results.append(predictor.predict(peptide))
-    return tuple(results)
+        predictors.append(predictor)
+    if not peptide_list:
+        return ()
+    per_model = []
+    for predictor in predictors:
+        batch_fn = getattr(predictor, "predict_many", None)
+        if callable(batch_fn):
+            per_model.append(tuple(batch_fn(peptide_list)))
+        else:
+            per_model.append(tuple(predictor.predict(item) for item in peptide_list))
+    return tuple(
+        model_results[idx]
+        for idx in range(len(peptide_list))
+        for model_results in per_model
+    )
+
+
+def predict_cleavage(
+    peptide,
+    models=None,
+    compartment=None,
+    *,
+    enzyme=None,
+    enzyme_states=None,
+):
+    """Return distinct model results without aggregation or enzyme ranking.
+
+    Parameters
+    ----------
+    peptide : str or PeptideInput
+        Canonical peptide sequence or structured ``PeptideInput`` record.
+    models : str or Iterable of str, optional
+        Exact cleavage model name(s). Defaults to every built-in default model
+        matching ``compartment`` and ``enzyme``.
+    compartment : str, optional
+        Filter annotated enzyme locations (not assay validation). Explicit
+        model selections incompatible with that filter are rejected.
+    enzyme : str or Iterable of str, optional
+        Filter to exact enzyme gene symbol(s) (case-insensitive, e.g. ``"F2"``
+        or ``["CTSL", "LGMN"]``). Explicit model selections belonging to other
+        enzymes are rejected.
+    enzyme_states : Mapping of str to str, optional
+        Activation states for activation-gated enzymes (e.g.
+        ``{"F2": "active", "KLKB1": "active"}``).
+
+    Returns
+    -------
+    tuple[CleavageResult, ...]
+        One independent ``CleavageResult`` per selected model.
+    """
+    return predict_cleavage_many(
+        [peptide],
+        models=models,
+        compartment=compartment,
+        enzyme=enzyme,
+        enzyme_states=enzyme_states,
+    )

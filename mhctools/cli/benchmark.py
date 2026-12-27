@@ -1,8 +1,9 @@
 """Evaluate supplied measurements and predictions without merging assay scales."""
 
+from .errors import read_json_object, run_cli_boundary
 from .help import HelpArgumentParser as ArgumentParser
+from .outputs import staged_outputs, validate_output_paths
 import json
-from pathlib import Path
 
 
 #: Single source of truth mapping a --reference-cleavage choice to its packaged
@@ -64,7 +65,10 @@ def main(argv=None):
         AssayMeasurement, BenchmarkPrediction, ModelLineage, evaluate_benchmark,
         model_lineage_inventory, predict_cleavage_measurements,
     )
-    try:
+
+    def _run():
+        if args.out is not None:
+            validate_output_paths({"--input": args.input}, {"--out": args.out})
         if args.data_dir is not None and not (args.fetch_checkpoints or args.audit_checkpoints or args.checkpoint_cohort):
             parser.error("--data-dir applies to checkpoint benchmarks")
         if args.fetch_checkpoints or args.audit_checkpoints or args.checkpoint_cohort:
@@ -81,6 +85,8 @@ def main(argv=None):
         elif args.lineage_inventory:
             if args.model:
                 parser.error("--model cannot be combined with --lineage-inventory")
+            if args.evaluation is not None:
+                parser.error("--evaluation cannot be combined with --lineage-inventory")
             result = model_lineage_inventory()
         else:
             if args.reference_cleavage:
@@ -88,7 +94,7 @@ def main(argv=None):
                 data = load_json_resource(filename)
                 evaluation = "reproduction"
             else:
-                data = json.loads(Path(args.input).read_text())
+                data = read_json_object(args.input, label="Benchmark input")
                 evaluation = args.evaluation or "external_validation"
             measurements = [AssayMeasurement(**m) for m in data["measurements"]]
             if args.model and data.get("predictions"):
@@ -102,9 +108,11 @@ def main(argv=None):
             if args.reference_cleavage:
                 result["dataset_notice"] = data["notice"]
         output = json.dumps(result, indent=2, allow_nan=False) + "\n"
-        if args.out:
-            Path(args.out).write_text(output)
+        if args.out is not None:
+            with staged_outputs(args.out) as staged:
+                staged[args.out].write_text(output, encoding="utf-8")
         else:
             print(output, end="")
-    except (ValueError, TypeError, KeyError, OSError, RuntimeError) as error:
-        parser.error(str(error))
+        return 0
+
+    return run_cli_boundary(parser, _run)

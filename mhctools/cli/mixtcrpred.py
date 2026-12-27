@@ -6,10 +6,30 @@
 
 """CSV prediction command for the MixTCRpred wrapper."""
 
+from .errors import run_cli_boundary
 from .help import HelpArgumentParser as ArgumentParser
+from .outputs import staged_outputs, validate_output_paths
 
 
-from .errors import CLI_ERROR_TYPES, cli_error_message
+_MIXTCRPRED_OUTPUT_COLUMNS = (
+    "mixtcrpred_model",
+    "mixtcrpred_peptide",
+    "mixtcrpred_allele",
+    "mixtcrpred_mhc_target",
+    "mixtcrpred_mhc_target_kind",
+    "mixtcrpred_upstream_mhc",
+    "mixtcrpred_score",
+    "mixtcrpred_percentile_rank",
+    "mixtcrpred_trav_corrected",
+    "mixtcrpred_traj_corrected",
+    "mixtcrpred_trbv_corrected",
+    "mixtcrpred_trbj_corrected",
+    "mixtcrpred_cdr1a_derived",
+    "mixtcrpred_cdr2a_derived",
+    "mixtcrpred_cdr1b_derived",
+    "mixtcrpred_cdr2b_derived",
+    "mixtcrpred_warning",
+)
 
 
 def make_parser():
@@ -43,6 +63,9 @@ def make_parser():
         help="Explicitly allow models whose upstream MHC target is a "
              "haplotype, allele group, or serotype rather than a single "
              "canonical allele")
+    parser.add_argument(
+        "--overwrite", action="store_true", default=False,
+        help="Overwrite existing mixtcrpred_* output columns if already present")
     return parser
 
 
@@ -54,7 +77,20 @@ def main(args_list=None):
 
     # Keep heavyweight/optional predictor imports out of ordinary CLI startup.
     from ..mixtcrpred import MixTCRpred
-    try:
+
+    def _run():
+        validate_output_paths({"--input": args.input}, {"--out": args.out})
+        dataframe = pd.read_csv(args.input, dtype=str, keep_default_na=False)
+        if not args.overwrite:
+            collisions = [
+                col for col in _MIXTCRPRED_OUTPUT_COLUMNS
+                if col in dataframe.columns
+            ]
+            if collisions:
+                raise ValueError(
+                    "output column %r already exists; pass --overwrite to replace it"
+                    % collisions[0]
+                )
         predictor = MixTCRpred(
             model=args.model,
             mixtcrpred_path=args.mixtcrpred_path,
@@ -63,10 +99,11 @@ def main(args_list=None):
             subprocess_timeout=args.subprocess_timeout,
             allow_non_specific_target=args.allow_non_specific,
         )
-        dataframe = pd.read_csv(args.input, keep_default_na=False)
         output = predictor.annotate_dataframe(dataframe)
-        output.to_csv(args.out, index=False)
+        with staged_outputs(args.out) as staged:
+            output.to_csv(staged[args.out], index=False)
         print("Wrote: %s (%d rows, %d columns)" % (
             args.out, len(output), len(output.columns)))
-    except CLI_ERROR_TYPES as error:
-        parser.error(cli_error_message(error))
+        return 0
+
+    return run_cli_boundary(parser, _run)

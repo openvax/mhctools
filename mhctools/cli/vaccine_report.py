@@ -1,9 +1,8 @@
 """Command-line entry point for route-aware vaccine processing reports."""
 
+from .errors import run_cli_boundary
 from .help import HelpArgumentParser as ArgumentParser
 from pathlib import Path
-
-from .errors import CLI_ERROR_TYPES
 
 
 def make_parser():
@@ -32,14 +31,16 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     from ..vaccine_report import VaccineReportInput, generate_vaccine_report
-    try:
+
+    def _run():
         report = VaccineReportInput.from_json(args.input)
         output = generate_vaccine_report(
             report, Path(args.output_dir), maximum_mhc_windows=args.max_mhc_windows
         )
-    except CLI_ERROR_TYPES as error:
-        parser.error(str(error))
-    print(output)
+        print(output)
+        return 0
+
+    return run_cli_boundary(parser, _run)
 
 
 if __name__ == "__main__":

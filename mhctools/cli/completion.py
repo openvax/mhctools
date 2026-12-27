@@ -21,12 +21,16 @@ def autocomplete(prediction_parser, subcommands):
     selected_command = next((command for command in subcommands
                              if command_name in (command.name, *command.aliases)), None)
     # A subcommand has its own arguments; prediction requirements do not apply.
+    # If the user already began supplying a top-level prediction option (e.g.
+    # `--predictor random <TAB>`), do not suggest subcommands as positional args.
+    has_top_level_option = bool(command_name and command_name.startswith("-"))
     parser = HelpArgumentParser(
         parents=[prediction_parser] if selected_command is None else [], add_help=False)
-    commands = parser.add_subparsers()
-    for command in subcommands:
-        selected = command is selected_command
-        commands.add_parser(
-            command.name, aliases=list(command.aliases), help=command.help,
-            add_help=False, parents=[command.make_parser()] if selected else [])
+    if selected_command is not None or not has_top_level_option:
+        commands = parser.add_subparsers()
+        for command in subcommands:
+            selected = command is selected_command
+            commands.add_parser(
+                command.name, aliases=list(command.aliases), help=command.help,
+                add_help=False, parents=[command.make_parser()] if selected else [])
     enable_argcomplete(parser)

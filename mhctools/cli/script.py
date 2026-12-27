@@ -19,7 +19,6 @@ import csv
 from importlib import import_module
 from io import StringIO
 import math
-import os
 import sys
 from typing import NamedTuple
 
@@ -30,7 +29,7 @@ from .args import (
     make_mhc_arg_parser,
     predictors_from_args,
 )
-from .errors import CLI_ERROR_TYPES, cli_error_message
+from .errors import CLI_ERROR_TYPES, cli_error_message, silence_closed_stdout
 from .outputs import staged_outputs, validate_output_paths
 
 
@@ -177,9 +176,9 @@ def add_input_args(arg_parser):
         "--input-fasta-file",
         help="Path to FASTA file which contains protein sequences")
     input_group.add_argument(
-        "--alt-tpm", type=float, nargs="+",
+        "--alt-tpm", type=float, action="extend", nargs="+",
         help="Variant-supporting RNA TPM for class1-presentation. Supply one value "
-             "for all inputs or one per peptide or protein, in input order.")
+             "for all inputs or one per peptide or protein, in input order. Repeatable.")
     return input_group
 
 def finite_threshold(value):
@@ -359,9 +358,23 @@ def _run_single_predictor(predictor, args, predictor_name=None, *, inputs=None):
         results = (("", 0, result) for result in checked)
 
     # A predictor can return a one-shot iterator. Keep each position paired
-    # with the result while determining whether kind labels are needed.
+    # with the result while determining whether kind/component labels are needed.
     located = list(results)
     kinds = {pred.kind for _, _, result in located for pred in result.preds}
+    names_by_kind = {}
+    for _, _, result in located:
+        for pred in result.preds:
+            names_by_kind.setdefault(pred.kind, set()).add(pred.predictor_name or "")
+
+    def method_label(pred):
+        if len(names_by_kind.get(pred.kind, ())) > 1 and pred.predictor_name:
+            return (
+                f"{name}:{pred.predictor_name}:{pred.kind}"
+                if len(kinds) > 1
+                else f"{name}:{pred.predictor_name}"
+            )
+        return f"{name}:{pred.kind}" if len(kinds) > 1 else name
+
     return [
         BindingPrediction(
             peptide=pred.peptide,
@@ -371,7 +384,7 @@ def _run_single_predictor(predictor, args, predictor_name=None, *, inputs=None):
             percentile_rank=pred.percentile_rank,
             source_sequence_name=source,
             offset=offset,
-            prediction_method_name=f"{name}:{pred.kind}" if len(kinds) > 1 else name)
+            prediction_method_name=method_label(pred))
         for source, offset, result in located for pred in result.preds
     ]
 
@@ -419,23 +432,58 @@ def _prediction_cell(value):
     return str(value)
 
 
-def write_predictions(df, stream):
-    """Stream a tab-separated prediction table without a full-table buffer.
+def _passes_filters(prediction, args):
+    if args.max_affinity is not None:
+        val = prediction.affinity
+        if val is not None and not (isinstance(val, float) and math.isnan(val)) and val > args.max_affinity:
+            return False
+    if args.max_percentile_rank is not None:
+        val = prediction.percentile_rank
+        if val is not None and not (isinstance(val, float) and math.isnan(val)) and val > args.max_percentile_rank:
+            return False
+    if args.min_score is not None:
+        val = prediction.score
+        if val is not None and not (isinstance(val, float) and math.isnan(val)) and val < args.min_score:
+            return False
+    return True
 
-    TSV preserves empty strings as actual fields and remains readable at a
-    terminal.  Rows are written one at a time, so a proteome-wide result does
-    not create a second, formatted copy of the whole table in memory.
 
-    An empty frame writes nothing. "No predictions." is a message for the
-    reader, not a row, and this stream is the machine-readable one: emitted
-    here it is consumed as data by ``mhctools ... | awk 'NR > 1 {print $3}'``.
-    The CLI reports the empty case on stderr instead.
+def _prediction_rows_and_columns(predictions):
+    """Yield ``(columns, row_iter)`` for either a DataFrame or BindingPrediction sequence."""
+    if hasattr(predictions, "itertuples") and hasattr(predictions, "columns"):
+        if len(predictions) == 0:
+            return tuple(predictions.columns), ()
+        return tuple(predictions.columns), predictions.itertuples(index=False, name=None)
+    from ..binding_prediction import BindingPrediction
+
+    columns = BindingPrediction.fields + ("length",)
+    rows = (
+        tuple(getattr(prediction, field) for field in columns)
+        for prediction in predictions
+    )
+    return columns, rows
+
+
+def write_predictions(df, stream, *, delimiter="\t", write_empty_header=False):
+    """Stream a delimited prediction table without a full-table buffer.
+
+    Accepts either a :class:`pandas.DataFrame` or a sequence/collection of
+    :class:`~mhctools.BindingPrediction` records. Rows are written one at a
+    time so a proteome-wide result does not create a second, formatted copy
+    of the whole table in memory.
+
+    An empty frame writes nothing by default (stdout TSV), so downstream
+    pipelines do not receive an English notice as a data row.
     """
+    columns, rows = _prediction_rows_and_columns(df)
     if len(df) == 0:
+        if write_empty_header:
+            writer = csv.writer(stream, delimiter=delimiter, lineterminator="\n")
+            writer.writerow(columns)
         return
-    writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
-    writer.writerow(df.columns)
-    for row in df.itertuples(index=False, name=None):
+    writer = csv.writer(stream, delimiter=delimiter, lineterminator="\n")
+    writer.writerow(columns)
+    for row in rows:
         writer.writerow(_prediction_cell(value) for value in row)
 
 
@@ -462,15 +510,7 @@ def format_predictions(df):
 
 def _silence_closed_stdout():
     """Prevent Python's shutdown flush from reporting a second broken pipe."""
-    try:
-        stdout_fd = sys.stdout.fileno()
-        devnull_fd = os.open(os.devnull, os.O_WRONLY)
-        try:
-            os.dup2(devnull_fd, stdout_fd)
-        finally:
-            os.close(devnull_fd)
-    except (AttributeError, OSError, ValueError):
-        pass
+    silence_closed_stdout()
 
 
 def main(args_list=None):
@@ -516,34 +556,46 @@ def main(args_list=None):
 
     args = parse_args(args_list)
     try:
-        if args.output_csv:
+        if args.output_csv is not None:
             validate_output_paths(
                 {"--input-fasta-file": args.input_fasta_file,
                  "--input-peptides-file": args.input_peptides_file,
                  "--mhc-alleles-file": args.mhc_alleles_file},
                 {"--output-csv": args.output_csv})
         binding_predictions = run_predictor(args)
-        df = binding_predictions.to_dataframe()
-        n_before = len(df)
-        df = apply_filters(df, args)
-        n_after = len(df)
+        n_before = len(binding_predictions)
+        has_filters = (
+            args.max_affinity is not None
+            or args.max_percentile_rank is not None
+            or args.min_score is not None
+        )
+        filtered = (
+            [bp for bp in binding_predictions if _passes_filters(bp, args)]
+            if has_filters
+            else binding_predictions
+        )
+        n_after = len(filtered)
         if n_before != n_after:
             # Keep the note off stdout so the table stays machine-readable.
             print("Filtered %d -> %d predictions" % (n_before, n_after),
                   file=sys.stderr)
-        if args.output_csv:
-            # Don't also dump the table to a terminal the user redirected to a
-            # file; a proteome-wide scan is millions of rows.
+        if args.output_csv is not None:
+            # Stream CSV directly without materializing a second DataFrame copy.
+            from ..binding_prediction import BindingPrediction
+
+            n_cols = len(BindingPrediction.fields) + 1
             with staged_outputs(args.output_csv) as staged:
-                df.to_csv(staged[args.output_csv], index=False, float_format="%.6g")
+                with open(staged[args.output_csv], "w", encoding="utf-8", newline="") as handle:
+                    write_predictions(
+                        filtered, handle, delimiter=",", write_empty_header=True)
             print("Wrote: %s (%d rows, %d columns)" % (
-                args.output_csv, len(df), len(df.columns)))
-        elif len(df) == 0:
+                args.output_csv, n_after, n_cols))
+        elif n_after == 0:
             # Same reason the filter summary goes to stderr: stdout carries
             # the table and nothing else, so an empty result leaves it empty.
             print("No predictions.", file=sys.stderr)
         else:
-            write_predictions(df, sys.stdout)
+            write_predictions(filtered, sys.stdout)
     except BrokenPipeError:
         # A downstream consumer such as ``head`` intentionally closed the
         # pipe. This is successful early termination, not malformed usage.

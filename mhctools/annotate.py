@@ -191,9 +191,9 @@ def parse_annotation_specs(token):
     list of AnnotationSpec
         One or more specs parsed from ``token``.
     """
-    # Import the registry lazily to keep the core module free of the CLI's
-    # (heavier) import graph and avoid an import cycle.
-    from .cli.args import mhc_predictors, _cls_accepts
+    # Resolve only the requested predictor without eagerly importing all 58+
+    # non-heavy predictors in the registry.
+    from .cli.args import _cls_accepts, _predictor_names, resolve_predictor
 
     parts = [p.strip() for p in str(token).split(":")]
     if len(parts) > 3:
@@ -204,17 +204,20 @@ def parse_annotation_specs(token):
     explicit_column = parts[1] if len(parts) > 1 and parts[1] else None
     explicit_field = parts[2].lower() if len(parts) > 2 and parts[2] else None
 
-    if name not in mhc_predictors:
+    available_names = _predictor_names()
+    if name not in available_names:
         raise ValueError(
             "Unknown predictor %r. Available: %s"
-            % (name, ", ".join(sorted(mhc_predictors.keys()))))
+            % (name, ", ".join(sorted(available_names))))
 
-    cls = mhc_predictors[name]
+    cls = resolve_predictor(name)
 
     def factory(alleles):
         if alleles is not None and _cls_accepts(cls, "alleles"):
             return cls(alleles=alleles)
         return cls()
+
+    setattr(factory, "_mhctools_spec_key", ("cli_predictor", name, id(cls)))
 
     if explicit_field is not None:
         if explicit_field not in _OUTPUT_FIELDS:
@@ -405,7 +408,7 @@ def specs_for_predictor(predictor, *, prefix=None, add_best_allele=True,
                 "cleavage model, instantiate it and call "
                 ".as_peptide_predictor(scoring=...) first."
                 % predictor.__name__)
-        from .cli.args import _LazyPredictor, _PREDICTORS, _cls_accepts, mhc_predictors
+        from .cli.args import _LazyPredictor, _PREDICTORS, _cls_accepts, resolve_predictor
 
         matched_name = None
         for cli_name, entry in _PREDICTORS.items():
@@ -418,12 +421,14 @@ def specs_for_predictor(predictor, *, prefix=None, add_best_allele=True,
                 matched_name = cli_name
                 break
         if matched_name is not None:
-            cls = mhc_predictors[matched_name]
+            cls = resolve_predictor(matched_name)
 
             def factory(alleles):
                 if alleles is not None and _cls_accepts(cls, "alleles"):
                     return cls(alleles=alleles)
                 return cls()
+
+            setattr(factory, "_mhctools_spec_key", ("cli_predictor", matched_name, id(cls)))
 
             col_prefix = _sanitize_column_prefix(prefix or matched_name)
             fields = default_fields_for_predictor(matched_name)
@@ -973,13 +978,13 @@ def annotate_table(
     union_alleles = sorted({a for alleles in row_alleles or () for a in alleles})
 
     # Share built predictor instances and prediction results across specs
-    # pointing to the same factory or predictor object (e.g. a multi-output
-    # predictor expanded by parse_annotation_specs or specs_for_predictor), so
-    # predict() runs once.
+    # pointing to the same factory, canonical CLI spec key, or predictor object
+    # (e.g. `mhcflurry:aff:affinity` + `mhcflurry:rank:percentile_rank`), while
+    # never collapsing distinct caller-constructed instances.
     built_by_factory = {}
     runs_by_predictor_id = {}
     for spec in specs:
-        factory_key = id(spec.predictor)
+        factory_key = getattr(spec.predictor, "_mhctools_spec_key", id(spec.predictor))
         if factory_key in built_by_factory:
             predictor = built_by_factory[factory_key][1]
         else:

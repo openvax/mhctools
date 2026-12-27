@@ -195,7 +195,7 @@ def ls_main(args_list=None):
             _print_table(statuses)
         return
     if args.models:
-        if args.name != ["mixtcrpred"]:
+        if [name.lower() for name in args.name] != ["mixtcrpred"]:
             parser.error("--models requires exactly: mhctools ls mixtcrpred")
         try:
             print_model_catalog(
