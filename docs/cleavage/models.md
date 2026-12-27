@@ -11,9 +11,12 @@ For model selection by biological endpoint and compartment, see
 ## Running the panel
 
 ```sh
+mhctools cleavage --list-compartments
 mhctools cleavage --list-models
-mhctools cleavage --list-models --json
+mhctools cleavage --list-models --compartment endosome
+mhctools cleavage --list-models --enzyme F2 --json
 mhctools cleavage --sequence RPPGFSPFR --model app2-xp --model cpn-basic
+mhctools cleavage --sequence LTPRGVRL --enzyme F2 --enzyme-state F2=active
 mhctools cleavage --sequence VPYGSFKHV --compartment cytosol --out cleavage.json
 mhctools cleavage --sequence HAEGTFTSD --model dpp4-qpisa --n-term acetylated
 mhctools cleavage --proforma "HA[Aib]EGTFTSDVSS[D-Ser]YLEGQAA[D-Ala]KEFIAWLVKGRG" --model ide-observed
@@ -21,8 +24,13 @@ mhctools cleavage --sequence SIINFEKL --model pepsickle-in-vivo-human-only
 ```
 
 ```python
-from mhctools import predict_cleavage
+from mhctools import cleavage_compartments, cleavage_models, predict_cleavage
+
+compartments = cleavage_compartments()
+f2_pwms = cleavage_models(enzyme="F2", evidence="quantitative_model")
 results = predict_cleavage("TSGPNQ", models=["fap-endo-gp", "prep-pro"])
+f2_results = predict_cleavage("LTPRGVRL", enzyme="F2", enzyme_states={"F2": "active"})
+df = f2_results[0].to_dataframe()
 ```
 
 ### Define a sourced motif rule

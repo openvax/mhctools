@@ -275,6 +275,8 @@ and [batch assessment](https://github.com/openvax/mhctools/blob/master/mhctools/
 
 ::: mhctools.predict_cleavage
 
+::: mhctools.cleavage_compartments
+
 ::: mhctools.EnzymePredictor
 
 ::: mhctools.DPP4

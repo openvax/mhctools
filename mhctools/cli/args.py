@@ -196,13 +196,15 @@ def _cls_accepts(cls, param_name):
 
 def _parse_predictor_names(value):
     """Normalize a single CLI token: lowercase, split on commas, validate."""
+    from .._validation import unknown_choice_message
+
     names = [s.strip().lower() for s in value.split(",") if s.strip()]
     for name in names:
         if name not in _predictor_names():
             from argparse import ArgumentTypeError
             raise ArgumentTypeError(
-                "Unknown predictor %r. Available: %s"
-                % (name, ", ".join(sorted(_predictor_names()))))
+                unknown_choice_message("predictor", name, _predictor_names())
+            )
     return names
 
 

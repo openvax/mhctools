@@ -89,6 +89,12 @@ def test_completes_predictor_names_and_comma_separated_names(tmp_path):
 def test_completes_selected_command_choices(tmp_path):
     assert complete(tmp_path, "mhctools integrations --check r", ".integrations") == {
         "runnable", "reproduced"}
+    assert complete(tmp_path, "mhctools cleavage --compartment e", ".cleavage") == {
+        "endosome", "er", "extracellular"}
+    assert "human-ic50-1000" in complete(
+        tmp_path, "mhctools benchmark --checkpoint-cohort human-", ".benchmark")
+    assert {"netmhcpan4", "netmhcpan42-ba"} <= complete(
+        tmp_path, "mhctools predict-table --predictor netmhcpan4", ".annotate_table")
 
 
 def test_completion_respects_cursor_before_remaining_arguments(tmp_path):

@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 import re
 from typing import Optional, Tuple
 
+from ._validation import unknown_choice_message
 from .cleavage import (
     CleavageModel, CleavageResult, CleavageSite, coerce_peptide)
 from .dpp4 import DPP4qPISA
@@ -817,10 +818,103 @@ def _cleavage_catalog():
     return catalog
 
 
-def cleavage_models(include_optional=False):
-    """List built-in model metadata without loading optional runtimes."""
+def cleavage_compartments(include_optional=False):
+    """Return sorted distinct enzyme compartments across curated cleavage models.
+
+    Parameters
+    ----------
+    include_optional : bool, optional
+        Include compartments only represented by optional models when ``True``.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Sorted compartment names (e.g. ``cytosol``, ``endosome``, ``er``,
+        ``extracellular``, ``plasma``, ``serum``).
+    """
+    models = cleavage_models(include_optional=include_optional)
+    return tuple(sorted({c for model in models for c in model.compartments}))
+
+
+def _normalize_filter_tokens(value, name):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        tokens = (value,)
+    else:
+        tokens = tuple(value)
+    if not tokens or any(not isinstance(tok, str) or not tok.strip() for tok in tokens):
+        raise ValueError(f"{name} filter must be a nonempty string or iterable of strings")
+    return tuple(dict.fromkeys(tok.strip() for tok in tokens))
+
+
+def cleavage_models(
+    include_optional=False,
+    *,
+    enzyme=None,
+    compartment=None,
+    evidence=None,
+):
+    """List built-in cleavage model metadata without loading optional runtimes.
+
+    Parameters
+    ----------
+    include_optional : bool, optional
+        Include optional external-runtime models (``eramer-step``,
+        ``pepsickle-*``, full ``phagescout-*-peptide-deseq2``).
+    enzyme : str or Iterable of str, optional
+        Filter to exact enzyme gene symbol(s) (case-insensitive, e.g. ``"F2"``
+        or ``["CTSL", "LGMN"]``).
+    compartment : str or Iterable of str, optional
+        Filter to models annotated in any of the given compartment(s)
+        (e.g. ``"endosome"`` or ``["plasma", "serum"]``).
+    evidence : str or Iterable of str, optional
+        Filter by evidence type: ``"motif_rule"``, ``"quantitative_model"``,
+        or ``"substrate_reference"``.
+
+    Returns
+    -------
+    tuple[CleavageModel, ...]
+        Matching model metadata entries in catalog order.
+    """
     catalog = _cleavage_catalog()
-    return catalog.all_models if include_optional else catalog.default_models
+    models = catalog.all_models if include_optional else catalog.default_models
+
+    comp_tokens = _normalize_filter_tokens(compartment, "compartment")
+    if comp_tokens is not None:
+        valid_compartments = {c for m in catalog.all_models for c in m.compartments}
+        for comp in comp_tokens:
+            if comp not in valid_compartments:
+                raise ValueError(
+                    unknown_choice_message("compartment", comp, valid_compartments)
+                )
+        comp_set = set(comp_tokens)
+        models = tuple(m for m in models if comp_set & set(m.compartments))
+
+    enzyme_tokens = _normalize_filter_tokens(enzyme, "enzyme")
+    if enzyme_tokens is not None:
+        all_enzymes = {m.enzyme for m in catalog.all_models}
+        by_fold = {e.casefold(): e for e in all_enzymes}
+        resolved_enzymes = set()
+        for tok in enzyme_tokens:
+            canonical = by_fold.get(tok.casefold())
+            if canonical is None:
+                raise ValueError(unknown_choice_message("enzyme", tok, all_enzymes))
+            resolved_enzymes.add(canonical)
+        models = tuple(m for m in models if m.enzyme in resolved_enzymes)
+
+    evidence_tokens = _normalize_filter_tokens(evidence, "evidence")
+    if evidence_tokens is not None:
+        valid_evidence = ("motif_rule", "quantitative_model", "substrate_reference")
+        for ev in evidence_tokens:
+            if ev not in valid_evidence:
+                raise ValueError(
+                    unknown_choice_message("evidence type", ev, valid_evidence)
+                )
+        ev_set = set(evidence_tokens)
+        models = tuple(m for m in models if m.evidence in ev_set)
+
+    return models
 
 
 def cleavage_model_requires_activation(name):
@@ -842,8 +936,14 @@ def get_cleavage_model(name, *, enzyme_state=None):
     catalog = _cleavage_catalog()
     entry = catalog.entries_by_name.get(name)
     if entry is None:
-        raise ValueError("Unknown cleavage model %r; choices: %s" % (
-            name, ", ".join(model.name for model in catalog.all_models)))
+        raise ValueError(
+            unknown_choice_message(
+                "cleavage model",
+                name,
+                (model.name for model in catalog.all_models),
+                choices_label="Choices",
+            )
+        )
     kind, target = entry
     if kind == "activatable_factory":
         return target(enzyme_state=enzyme_state)
@@ -863,17 +963,83 @@ def get_cleavage_model(name, *, enzyme_state=None):
     return target
 
 
-def predict_cleavage(peptide, models=None, compartment=None, *, enzyme_states=None):
+def predict_cleavage(
+    peptide,
+    models=None,
+    compartment=None,
+    *,
+    enzyme=None,
+    enzyme_states=None,
+):
     """Return distinct model results without aggregation or enzyme ranking.
 
-    ``compartment`` filters annotated enzyme locations, not assay validation.
-    Explicit selections incompatible with that filter are rejected.
+    Parameters
+    ----------
+    peptide : str or PeptideInput
+        Canonical peptide sequence or structured ``PeptideInput`` record.
+    models : str or Iterable of str, optional
+        Exact cleavage model name(s). Defaults to every built-in default model
+        matching ``compartment`` and ``enzyme``.
+    compartment : str, optional
+        Filter annotated enzyme locations (not assay validation). Explicit
+        model selections incompatible with that filter are rejected.
+    enzyme : str or Iterable of str, optional
+        Filter to exact enzyme gene symbol(s) (case-insensitive, e.g. ``"F2"``
+        or ``["CTSL", "LGMN"]``). Explicit model selections belonging to other
+        enzymes are rejected.
+    enzyme_states : Mapping of str to str, optional
+        Activation states for activation-gated enzymes (e.g.
+        ``{"F2": "active", "KLKB1": "active"}``).
+
+    Returns
+    -------
+    tuple[CleavageResult, ...]
+        One independent ``CleavageResult`` per selected model.
     """
     catalog = _cleavage_catalog()
     if compartment is not None and compartment not in catalog.default_compartments:
-        raise ValueError("Unknown compartment %r" % compartment)
+        raise ValueError(
+            unknown_choice_message("compartment", compartment, catalog.default_compartments)
+        )
+    enzyme_tokens = _normalize_filter_tokens(enzyme, "enzyme")
+    resolved_enzymes = None
+    if enzyme_tokens is not None:
+        all_enzymes = {m.enzyme for m in catalog.all_models}
+        by_fold = {e.casefold(): e for e in all_enzymes}
+        resolved_enzymes = set()
+        for tok in enzyme_tokens:
+            canonical = by_fold.get(tok.casefold())
+            if canonical is None:
+                raise ValueError(unknown_choice_message("enzyme", tok, all_enzymes))
+            resolved_enzymes.add(canonical)
     if models is None:
-        models = catalog.default_names_by_compartment[compartment]
+        if resolved_enzymes is not None:
+            matched = cleavage_models(
+                include_optional=False,
+                enzyme=resolved_enzymes,
+                compartment=compartment,
+            )
+            if not matched:
+                optional_matched = cleavage_models(
+                    include_optional=True,
+                    enzyme=resolved_enzymes,
+                    compartment=compartment,
+                )
+                hint = ""
+                if optional_matched:
+                    names = ", ".join(m.name for m in optional_matched)
+                    hint = f" (optional models exist: {names}; pass models=... explicitly)"
+                raise ValueError(
+                    "No default cleavage models match enzyme=%s%s%s"
+                    % (
+                        ", ".join(sorted(resolved_enzymes)),
+                        f" in compartment {compartment!r}" if compartment else "",
+                        hint,
+                    )
+                )
+            models = tuple(m.name for m in matched)
+        else:
+            models = catalog.default_names_by_compartment[compartment]
     elif isinstance(models, str):
         models = (models,)
     else:
@@ -884,10 +1050,10 @@ def predict_cleavage(peptide, models=None, compartment=None, *, enzyme_states=No
         raise ValueError(
             "Explicit enzyme state is only supported for enzymes that require activation: %s" % (
                 ", ".join(sorted(activatable)) or "none"))
-    for enzyme, state_models in activatable.items():
-        if enzyme in enzyme_states and not (set(state_models) & set(models)):
+    for act_enzyme, state_models in activatable.items():
+        if act_enzyme in enzyme_states and not (set(state_models) & set(models)):
             raise ValueError("%s state supplied without selecting %s" % (
-                enzyme, " or ".join(state_models)))
+                act_enzyme, " or ".join(state_models)))
     results = []
     for name in models:
         activatable_enzyme = catalog.activatable_models.get(name)
@@ -899,5 +1065,10 @@ def predict_cleavage(peptide, models=None, compartment=None, *, enzyme_states=No
         predictor = get_cleavage_model(name, enzyme_state=state)
         if compartment is not None and compartment not in predictor.model.compartments:
             raise ValueError("Model %s is not annotated for compartment %s" % (name, compartment))
+        if resolved_enzymes is not None and predictor.model.enzyme not in resolved_enzymes:
+            raise ValueError(
+                "Model %s targets enzyme %s, not %s"
+                % (name, predictor.model.enzyme, ", ".join(sorted(resolved_enzymes)))
+            )
         results.append(predictor.predict(peptide))
     return tuple(results)

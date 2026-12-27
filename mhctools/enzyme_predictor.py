@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
+from ._validation import suggest_choices, unknown_choice_message
 from .cleavage import CleavageResult, coerce_peptide
 from .enzyme_assay import (
     DEFAULT_EXPOSURE_MINUTES, AssayConditions, assay_fraction_method,
@@ -132,6 +133,51 @@ class EnzymePredictions:
             "assay_fractions": list(self.assay_fractions),
         }
 
+    def to_dataframe(self):
+        """Return a tidy DataFrame combining per-bond cleavage and assay rows.
+
+        Each method retains its own ``evidence``, ``score``, ``match``, and
+        assay-fraction columns without mixing units or ranking across methods.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Concatenated rows from every cleavage result and assay estimate.
+        """
+        import pandas as pd
+
+        frames = [result.to_dataframe() for result in self.cleavage_results]
+        assay_rows = []
+        for est in self.assay_fractions:
+            assay_rows.append({
+                "peptide": self.peptide.sequence,
+                "source_sequence_name": self.peptide.source_sequence_name,
+                "source_start": self.peptide.source_start,
+                "model": est["model"],
+                "enzyme": self.enzyme,
+                "evidence": "assay_estimate",
+                "bond": None,
+                "source_bond": None,
+                "status": est["status"],
+                "match": None,
+                "score": None,
+                "score_name": None,
+                "score_units": None,
+                "reason": est.get("reason", ""),
+                "substrate_observation": None,
+                "unsupported_reason": est.get("reason") if est["status"] != "assay_estimate" else None,
+                "minutes": est.get("minutes"),
+                "enzyme_concentration_um": est.get("enzyme_concentration_um"),
+                "parent_lost_fraction": est.get("parent_lost_fraction"),
+                "parent_remaining_fraction": est.get("parent_remaining_fraction"),
+                "estimated_half_life_minutes": est.get("estimated_half_life_minutes"),
+            })
+        if assay_rows:
+            frames.append(pd.DataFrame(assay_rows))
+        if not frames:
+            return pd.DataFrame()
+        return pd.concat(frames, ignore_index=True)
+
 
 class EnzymePredictor:
     """Discover and run methods for an enzyme class or cataloged name.
@@ -163,8 +209,9 @@ class EnzymePredictor:
         available = {model.enzyme for model in models}
         matches = [name for name in available if name.casefold() == enzyme.casefold()]
         if len(matches) != 1:
-            raise ValueError("Unknown enzyme %r; choices: %s" % (
-                enzyme, ", ".join(sorted(available))))
+            raise ValueError(
+                unknown_choice_message("enzyme", enzyme, available, choices_label="Choices")
+            )
         self.enzyme = matches[0]
         self.models = tuple(model for model in models if model.enzyme == self.enzyme)
 
@@ -259,17 +306,52 @@ enzyme_predictors = {"dpp4": DPP4, "fap": FAP}
 
 
 class _EnzymeNamespace:
-    """Attribute access to each default-cataloged enzyme as a predictor object."""
+    """Attribute and mapping access to each default-cataloged enzyme predictor."""
 
     @staticmethod
     def _names():
         return {"".join(word[:1].upper() + word[1:] for word in name.split()): name
                 for name in EnzymePredictor.available()}
 
+    def list(self):
+        """Return sorted attribute names available on the ``enzymes`` namespace."""
+        return tuple(sorted(self._names()))
+
+    def __len__(self):
+        return len(self._names())
+
+    def __iter__(self):
+        return iter(self.list())
+
+    def __contains__(self, name):
+        if not isinstance(name, str):
+            return False
+        names = self._names()
+        target = name.casefold()
+        return any(attr.casefold() == target or canon.casefold() == target
+                   for attr, canon in names.items())
+
+    def __getitem__(self, name):
+        if not isinstance(name, str):
+            raise KeyError(name)
+        names = self._names()
+        if name in names:
+            return EnzymePredictor.from_name(names[name])
+        target = name.casefold()
+        for attr, canon in names.items():
+            if attr.casefold() == target or canon.casefold() == target:
+                return EnzymePredictor.from_name(canon)
+        suggestions = suggest_choices(name, list(names) + list(names.values()))
+        hint = f" Did you mean {', '.join(suggestions)}?" if suggestions else ""
+        raise KeyError(f"No cataloged enzyme {name!r}.{hint}")
+
     def __getattr__(self, name):
-        canonical = self._names().get(name)
+        names = self._names()
+        canonical = names.get(name)
         if canonical is None:
-            raise AttributeError("No cataloged enzyme %r" % name)
+            suggestions = suggest_choices(name, list(names))
+            hint = f" Did you mean {', '.join(suggestions)}?" if suggestions else ""
+            raise AttributeError(f"No cataloged enzyme {name!r}.{hint}")
         return EnzymePredictor.from_name(canonical)
 
     def __dir__(self):

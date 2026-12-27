@@ -50,6 +50,7 @@ from datacache.retries import (
 )
 from platformdirs import user_data_path
 
+from ._validation import unknown_choice_message
 from .model_bundles import BUNDLES, SOURCES
 from .optional_backend import ModelIdentity, common_checkout_paths, sha256_file
 
@@ -1272,8 +1273,8 @@ def artifact_status(name, data_dir=None):
         status_function = _STATUS_FUNCTIONS[canonical]
     except KeyError:
         raise ValueError(
-            "Unknown artifact %r. Available: %s" % (
-                name, ", ".join(sorted(_all_names())))) from None
+            unknown_choice_message("artifact", name, _all_names())
+        ) from None
     return status_function()
 
 

@@ -362,3 +362,78 @@ class CleavageResult:
                     raise ValueError("Motif match needs a model rule or site reason")
             sites.append(CleavageSite(**record))
         return cls(peptide, model, tuple(sites), **value)
+
+    def to_dataframe(self):
+        """Return a tidy DataFrame with one row per assessed bond (or abstention).
+
+        Unsupported results and unlocalized whole-substrate observations emit
+        one explicit row with ``bond=None`` so no result is silently dropped.
+        Native scores, binary motif matches, and source observations keep their
+        own columns rather than sharing an unnamed scale.
+
+        Returns
+        -------
+        pandas.DataFrame
+            One row per bond (or one status row when ``sites`` is empty).
+        """
+        import pandas as pd
+
+        columns = [
+            "peptide",
+            "source_sequence_name",
+            "source_start",
+            "model",
+            "enzyme",
+            "evidence",
+            "bond",
+            "source_bond",
+            "status",
+            "match",
+            "score",
+            "score_name",
+            "score_units",
+            "reason",
+            "substrate_observation",
+            "unsupported_reason",
+        ]
+        base = {
+            "peptide": self.peptide.sequence,
+            "source_sequence_name": self.peptide.source_sequence_name,
+            "source_start": self.peptide.source_start,
+            "model": self.model.name,
+            "enzyme": self.model.enzyme,
+            "evidence": self.model.evidence,
+            "score_name": self.model.score_name,
+            "score_units": self.model.score_units,
+            "substrate_observation": self.substrate_observation,
+            "unsupported_reason": self.unsupported_reason,
+        }
+        if not self.sites:
+            status = (
+                "unsupported"
+                if self.unsupported_reason
+                else self.substrate_observation or "unassessed"
+            )
+            row = {
+                **base,
+                "bond": None,
+                "source_bond": None,
+                "status": status,
+                "match": None,
+                "score": None,
+                "reason": self.unsupported_reason or "",
+            }
+            return pd.DataFrame([row], columns=columns)
+        rows = [
+            {
+                **base,
+                "bond": site.bond,
+                "source_bond": self.peptide.source_start + site.bond,
+                "status": site.status,
+                "match": site.match,
+                "score": site.score,
+                "reason": site.reason,
+            }
+            for site in self.sites
+        ]
+        return pd.DataFrame(rows, columns=columns)
