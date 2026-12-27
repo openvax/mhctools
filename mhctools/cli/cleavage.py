@@ -1,13 +1,24 @@
 """JSON reporting for per-bond cleavage evidence."""
 
-from .help import HelpArgumentParser as ArgumentParser
 import json
-import sys
 from pathlib import Path
-
+import sys
 
 from .errors import CLI_ERROR_TYPES, cli_error_message
 from .formatting import format_table
+from .help import HelpArgumentParser as ArgumentParser
+
+# Lightweight static compartment choices for tab-completion and --help without
+# eagerly loading the cleavage catalog; verified against cleavage_compartments()
+# in tests/test_peptidases.py.
+CLEAVAGE_COMPARTMENTS = (
+    "cytosol",
+    "endosome",
+    "er",
+    "extracellular",
+    "plasma",
+    "serum",
+)
 
 
 def _format_models(models, *, stream=None):
@@ -22,6 +33,40 @@ def _format_models(models, *, stream=None):
             model.score_units or "-",
         )
         for model in models
+    ]
+    return format_table(headers, rows, stream=stream)
+
+
+def _compartment_records(all_models, default_models):
+    """Summarize each compartment's total/default model counts and enzymes."""
+    default_names = {model.name for model in default_models}
+    compartments = sorted({c for model in all_models for c in model.compartments})
+    records = []
+    for comp in compartments:
+        matching = [model for model in all_models if comp in model.compartments]
+        enzymes = sorted({model.enzyme for model in matching})
+        records.append({
+            "compartment": comp,
+            "model_count": len(matching),
+            "default_model_count": sum(
+                1 for model in matching if model.name in default_names
+            ),
+            "enzymes": enzymes,
+            "models": [model.name for model in matching],
+        })
+    return records
+
+
+def _format_compartments(records, *, stream=None):
+    """Render the compartment summary as a compact, aligned table."""
+    headers = ("COMPARTMENT", "MODELS", "ENZYMES")
+    rows = [
+        (
+            rec["compartment"],
+            str(rec["model_count"]),
+            ",".join(rec["enzymes"]),
+        )
+        for rec in records
     ]
     return format_table(headers, rows, stream=stream)
 
@@ -61,10 +106,14 @@ def make_parser():
                     "per bond, as JSON.")
     parser.add_argument("--list-models", action="store_true",
                         help="List the curated cleavage models with their "
-                             "enzymes, compartments and evidence, then exit")
+                             "enzymes, compartments and evidence, then exit "
+                             "(combine with --compartment or --enzyme to filter)")
+    parser.add_argument("--list-compartments", action="store_true",
+                        help="List annotated enzyme compartments with model "
+                             "counts and enzymes, then exit")
     parser.add_argument("--json", action="store_true",
-                        help="With --list-models, emit the full JSON catalog "
-                             "instead of the human-readable table")
+                        help="With --list-models or --list-compartments, emit "
+                             "machine-readable JSON instead of a table")
     parser.add_argument("--sequence", action="append", help="Canonical linear L-peptide; repeat for multiple inputs")
     parser.add_argument("--proforma", action="append",
                         help="HUPO-PSI ProForma 2.0 peptidoform (e.g. 'GP[Hydroxyl]L' "
@@ -72,10 +121,18 @@ def make_parser():
     parser.add_argument("--model", action="append",
                         help="Exact model name (see --list-models); repeat to "
                              "select multiple models. Defaults to every "
-                             "always-available model for --compartment; "
+                             "always-available model for --compartment/--enzyme; "
                              "models needing a fetched asset (eramer-step) "
                              "must be named explicitly.")
-    parser.add_argument("--compartment", help="Filter enzyme locations: serum, plasma, extracellular, cytosol, er, endosome")
+    parser.add_argument("--enzyme", action="append",
+                        help="Filter by enzyme gene symbol (case-insensitive, "
+                             "e.g. 'F2' or 'CTSL'); repeatable. Works with both "
+                             "prediction and --list-models.")
+    parser.add_argument("--compartment",
+                        choices=CLEAVAGE_COMPARTMENTS,
+                        help="Filter enzyme locations: %s (see --list-compartments). "
+                             "Works with both prediction and --list-models."
+                             % ", ".join(CLEAVAGE_COMPARTMENTS))
     parser.add_argument("--n-term",
                         choices=("free", "acetylated", "pyroglutamyl", "formylated", "unknown"),
                         help="N-terminal chemistry of the input peptide "
@@ -109,8 +166,8 @@ def main(argv=None):
     from mhctools.peptide_input import PeptideInput
     from mhctools.peptidases import cleavage_models, predict_cleavage
     if args.input:
-        if (args.sequence or args.proforma or args.model or args.compartment or
-                args.list_models or args.json or
+        if (args.sequence or args.proforma or args.model or args.enzyme or args.compartment or
+                args.list_models or args.list_compartments or args.json or
                 args.n_term is not None or args.c_term is not None or args.source_id is not None or
                 args.source_start is not None or args.enzyme_state):
             parser.error("--input defines all batch inputs/scenarios and cannot be combined with scalar options")
@@ -133,13 +190,39 @@ def main(argv=None):
         return
     if args.html:
         parser.error("--html requires --input batch mode")
-    if args.list_models:
-        if (args.sequence or args.proforma or args.model or args.compartment or
+    if args.list_models and args.list_compartments:
+        parser.error("--list-models and --list-compartments cannot be combined")
+    if args.list_compartments:
+        if (args.sequence or args.proforma or args.model or args.enzyme or args.compartment or
+                args.n_term is not None or args.c_term is not None or
+                args.source_id is not None or args.source_start is not None or
+                args.enzyme_state):
+            parser.error("--list-compartments cannot be combined with prediction or filter options")
+        records = _compartment_records(
+            cleavage_models(include_optional=True),
+            cleavage_models(include_optional=False),
+        )
+        if not args.json and not args.out:
+            print(_format_compartments(records, stream=sys.stdout))
+            return
+        result = {
+            "compartments": records,
+            "schema_version": 2,
+        }
+    elif args.list_models:
+        if (args.sequence or args.proforma or args.model or
                 args.n_term is not None or args.c_term is not None or
                 args.source_id is not None or args.source_start is not None or
                 args.enzyme_state):
             parser.error("--list-models cannot be combined with prediction options")
-        models = cleavage_models(include_optional=True)
+        try:
+            models = cleavage_models(
+                include_optional=True,
+                enzyme=args.enzyme,
+                compartment=args.compartment,
+            )
+        except CLI_ERROR_TYPES as error:
+            parser.error(cli_error_message(error))
         if not args.json and not args.out:
             print(_format_models(models, stream=sys.stdout))
             return
@@ -151,7 +234,7 @@ def main(argv=None):
         }
     else:
         if not args.sequence and not args.proforma:
-            parser.error("Provide --sequence, --proforma, or --list-models")
+            parser.error("Provide --sequence, --proforma, --list-models, or --list-compartments")
         if args.proforma and args.sequence:
             parser.error("--proforma cannot be combined with --sequence")
         if args.proforma and (args.n_term is not None or args.c_term is not None):
@@ -192,8 +275,11 @@ def main(argv=None):
                 for peptide_input in inputs
                 for prediction in predict_cleavage(
                     peptide_input,
-                    models=args.model, compartment=args.compartment,
-                    enzyme_states=states)
+                    models=args.model,
+                    compartment=args.compartment,
+                    enzyme=args.enzyme,
+                    enzyme_states=states,
+                )
             ]
             result = _compact_report(predictions)
         except Exception as error:

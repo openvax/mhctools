@@ -506,6 +506,13 @@ def main(args_list=None):
             # Subcommands with an alias report the name they were invoked by.
             return entry_point(args_list[1:], command_name=args_list[0])
         return entry_point(args_list[1:])
+    if not args_list[0].startswith("-"):
+        from .._validation import unknown_choice_message
+        known = [cmd.name for cmd in SUBCOMMANDS]
+        arg_parser.error(
+            unknown_choice_message("subcommand", args_list[0], known)
+            + ". Run `mhctools --help` for usage."
+        )
 
     args = parse_args(args_list)
     try:

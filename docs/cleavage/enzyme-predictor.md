@@ -64,6 +64,7 @@ score = report.by_model["dpp4-qpisa"].sites[0].score
 mask = report.by_model["dpp4-p1-pro-ala"].pattern_mask
 fraction = report.assay_fractions[0]
 rows = report.summary_rows()  # one endpoint and status per method
+df = report.to_dataframe()    # flat DataFrame keeping cleavage and assay_estimate evidence separate
 payload = report.to_dict()    # concise JSON endpoint rows, schema_version 2
 evidence = report.to_evidence_dict()  # full model, assay and source detail
 ```
@@ -91,13 +92,18 @@ matches or native cleavage scores. The `minutes` argument of
 specificity profile and does not request a new exposure prediction.
 
 The `enzymes` namespace gives every default-cataloged enzyme an object, including
-those without a dedicated class. Its attribute names remove spaces:
+those without a dedicated class. Its attribute names remove spaces, and it also
+supports case-insensitive item lookup, membership checks, iteration, and
+`.list()`:
 
 ```python
 from mhctools import enzymes
 
 ace = enzymes.ACE
 cats = enzymes.CathepsinS
+f2 = enzymes["f2"]
+assert "CTSL" in enzymes
+all_names = enzymes.list()
 print(cats.describe()["methods"])
 ```
 

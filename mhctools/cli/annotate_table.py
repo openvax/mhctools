@@ -27,6 +27,7 @@ from .help import HelpArgumentParser as ArgumentParser
 
 from ..annotation_fields import output_field_tokens
 from ..logging import get_logger
+from .args import _complete_predictor_names
 from .errors import CLI_ERROR_TYPES, predictor_error_message
 
 
@@ -60,7 +61,7 @@ def make_arg_parser():
             "Column holding the row's allele(s). Multiple alleles per cell "
             "may be separated by whitespace, comma, or semicolon. Omit for "
             "allele-free predictors."))
-    parser.add_argument(
+    predictor_action = parser.add_argument(
         "--predictor",
         dest="predictors",
         action="extend",
@@ -76,6 +77,7 @@ def make_arg_parser():
             "of: %s. E.g. 'calis weirdo', 'mhcflurry', or "
             "'netmhcpan42-ba:netmhcpan4.2.ba:affinity'."
             % ", ".join(output_field_tokens())))
+    setattr(predictor_action, "completer", _complete_predictor_names)
     parser.add_argument(
         "--predictor-info",
         default=None,

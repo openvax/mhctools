@@ -23,8 +23,14 @@ above. [Argcomplete's documentation](https://kislyuk.github.io/argcomplete/)
 covers shell setup.
 
 Completion includes subcommands, aliases, command options, predictor names
-(including comma-separated selections), local paths and fixed option choices.
-It does not initialize predictors, scan the Ensembl cache, or contact the network.
+(including comma-separated selections and `predict-table --predictor`), local
+paths, and fixed option choices (such as `cleavage --compartment` and
+`benchmark --checkpoint-cohort`). It does not initialize predictors, scan the
+Ensembl cache, or contact the network.
+
+Mistyped subcommands, predictors, cleavage models, compartments, enzymes, and
+artifact names fail before running with close-match suggestions (for example,
+`mhctools cleavge` suggests `cleavage`).
 
 Help uses cyan flags and bold cyan headings in a terminal. Catalog tables use
 the same headings, dim unavailable fields and yellow warning statuses. Redirected
