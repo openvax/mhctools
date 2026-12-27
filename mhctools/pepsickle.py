@@ -467,6 +467,9 @@ class Pepsickle(ProteasomePredictor):
         return len(c_flank) >= 3 or self.scoring is score_internal_survival
 
     def _batch_metadata(self):
+        if (type(self).cleavage_batch is not Pepsickle.cleavage_batch
+                or "cleavage_batch" in self.__dict__):
+            return {}
         identity = self._identity()
         model = self._cleavage_model_from_identity(
             self.human_only, identity, self.model_type, self.proteasome_type)
