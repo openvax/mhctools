@@ -165,6 +165,7 @@ class BigMHC(NewModelPredictorMixin):
     """
 
     VALID_MODES = ("el", "im")
+    _disable_mkldnn = False
 
     @classmethod
     def fetch(cls, version=None, data_dir=None, accept_license=False):
