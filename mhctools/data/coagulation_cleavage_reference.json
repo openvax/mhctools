@@ -6,9 +6,12 @@
     "thrombin-p2-pro",
     "thrombin-p3prime-arg",
     "thrombin-observed",
+    "kretz-f2-pwm",
+    "merops-f2-pwm",
     "plasmin-p1-lys-extended",
     "plasmin-p1-arg-extended",
-    "plasmin-observed"
+    "plasmin-observed",
+    "merops-plg-pwm"
   ],
   "requested_domains": [
     {

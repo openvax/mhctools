@@ -4,6 +4,7 @@
   "models": [
     "klkb1-extended",
     "klkb1-observed",
+    "mspms-klkb1-pwm",
     "prtn3-extended",
     "prtn3-observed",
     "elane-extended",

@@ -6,11 +6,12 @@ after the CSV header. Never infer individual positives from multi-allelic rows.
 
 from collections import Counter, defaultdict
 import csv
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import gzip
 import hashlib
 import json
 from pathlib import Path
+import re
 import tempfile
 
 from datacache import fetch_file, inspect_bundle, install_bundle
@@ -419,3 +420,313 @@ def audit_checkpoint_benchmark(data_dir=None):
                 raise ValueError(f"Rebuilt {path.name} differs from the data release. "
                                  "Check the pinned source files and row order.")
     return report
+
+
+_IC50_PATTERN = re.compile(
+    r"^\s*(<=|>=|<|>|=)?\s*"
+    r"([0-9]+(?:\.[0-9]+)?|\.[0-9]+(?:[eE][+-]?[0-9]+)?|[0-9]+(?:\.[0-9]+)?[eE][+-]?[0-9]+)"
+    r"\s*(nM|uM|µM|μM)\s*$"
+)
+_UNIT_MULTIPLIERS = {
+    "nM": Decimal("1"),
+    "uM": Decimal("1000"),
+    "µM": Decimal("1000"),
+    "μM": Decimal("1000"),
+}
+
+
+def parse_ic50_measurement(value):
+    """Parse an explicit quantitative IC50/KD string with optional censoring operator.
+
+    Accepts exact or censored concentration strings in nanomolar or micromolar
+    (including HTML ``&nbsp;`` separators and leading-dot decimals such as
+    ``"=&nbsp;.4&nbsp;nM"`` from the IEDB query API). Missing units, unknown
+    units, or non-positive concentrations raise ``ValueError``.
+
+    Parameters
+    ----------
+    value : str
+        Concentration string with explicit ``nM`` or ``uM``/``µM`` units.
+
+    Returns
+    -------
+    tuple[str, decimal.Decimal]
+        ``(inequality, concentration_nm)`` where ``inequality`` is one of
+        ``"="``, ``"<"``, ``"<="``, ``">"``, or ``">="`` and
+        ``concentration_nm`` is a positive finite ``Decimal`` in nM.
+    """
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("IC50 measurement must be a nonempty string with explicit units")
+    normalized = value.replace("&nbsp;", " ").replace("\u00a0", " ").strip()
+    match = _IC50_PATTERN.match(normalized)
+    if not match:
+        raise ValueError(f"Cannot parse quantitative IC50 measurement with explicit nM/uM units: {value!r}")
+    inequality = match.group(1) or "="
+    raw_number = match.group(2)
+    unit = match.group(3)
+    try:
+        concentration = Decimal(raw_number) * _UNIT_MULTIPLIERS[unit]
+    except InvalidOperation as exc:
+        raise ValueError(f"Invalid numeric IC50 value in {value!r}") from exc
+    if not concentration.is_finite() or concentration <= 0:
+        raise ValueError(f"IC50 concentration must be finite and positive, got {value!r}")
+    return inequality, concentration
+
+
+def classify_ic50_threshold(inequality, concentration_nm, cutoff_nm):
+    """Classify an exact or censored IC50 measurement against a ``< cutoff`` binding threshold.
+
+    Censored bounds that straddle the threshold (for example ``"> 200 nM"`` at
+    ``500 nM`` or ``"<= 500 nM"`` at ``500 nM``) return
+    ``"ambiguous_censoring"`` rather than guessing an outcome.
+
+    Parameters
+    ----------
+    inequality : str
+        One of ``"="``, ``"<"``, ``"<="``, ``">"``, or ``">="``.
+    concentration_nm : decimal.Decimal, int, or float
+        Positive measured or censoring-bound concentration in nM.
+    cutoff_nm : decimal.Decimal, int, or float
+        Positive binding threshold in nM (e.g. ``500`` or ``1000``).
+
+    Returns
+    -------
+    str
+        ``"positive"`` (provably ``< cutoff_nm``), ``"negative"`` (provably
+        ``>= cutoff_nm``), or ``"ambiguous_censoring"``.
+    """
+    if inequality not in ("=", "<", "<=", ">", ">="):
+        raise ValueError(f"Unknown inequality operator {inequality!r}")
+    val = concentration_nm if isinstance(concentration_nm, Decimal) else Decimal(str(concentration_nm))
+    cutoff = cutoff_nm if isinstance(cutoff_nm, Decimal) else Decimal(str(cutoff_nm))
+    if not val.is_finite() or val <= 0 or not cutoff.is_finite() or cutoff <= 0:
+        raise ValueError("Concentration and cutoff must be finite positive numbers")
+    if inequality == "=":
+        return "positive" if val < cutoff else "negative"
+    if inequality == "<":
+        return "positive" if val <= cutoff else "ambiguous_censoring"
+    if inequality == "<=":
+        return "positive" if val < cutoff else "ambiguous_censoring"
+    return "negative" if val >= cutoff else "ambiguous_censoring"
+
+
+def screen_external_class2_ic50_cohort(
+    rows,
+    *,
+    blocked_windows,
+    supported_chains,
+    cutoffs=(500, 1000),
+    parent_sequences=None,
+    study_cutoff_year=None,
+):
+    """Screen external human HLA class II quantitative IC50 rows for benchmark eligibility.
+
+    Enforces unmodified canonical 15-mer length, PREpiBind-supported human HLA
+    class II alleles, explicit quantitative nM/uM censoring bounds, replicate
+    concordance, peptide-level 9-mer window exclusion, optional whole-parent
+    protein 9-mer screening, and separate analysis for every cutoff without
+    promoting unverified cohorts to ``independence_established=True``.
+
+    Parameters
+    ----------
+    rows : Iterable of Mapping
+        Candidate assay records (IEDB ``mhc_search`` JSON rows or normalized
+        dictionaries with ``peptide``/``linear_sequence``,
+        ``allele``/``mhc_allele_name``, ``measurement``/``quantitative_measure``,
+        and provenance keys).
+    blocked_windows : Iterable of str
+        9-mer peptide windows from all training, validation, and published test
+        tables to exclude.
+    supported_chains : Iterable of str
+        Supported PREpiBind chain names (from ``HLA2_IMGT_MSA_idx_edit.csv``).
+    cutoffs : Iterable of int or Decimal, optional
+        Quantitative binding thresholds in nM evaluated separately
+        (default ``(500, 1000)``).
+    parent_sequences : Mapping of str to str, optional
+        Optional full parent protein sequences keyed by protein accession/IRI.
+        When supplied, every represented parent protein is screened across all
+        its 9-mer windows against ``blocked_windows``.
+    study_cutoff_year : int, optional
+        Minimum publication year required to consider a study strictly
+        post-export (for example ``2025`` for PREpiBind's 2025-04-21 IEDB
+        export).
+
+    Returns
+    -------
+    dict
+        Screening summary with per-cutoff cohorts, exclusion counts, protein
+        window audit, and an explicit ``independence_audit`` block.
+    """
+    blocked = set(blocked_windows)
+    chains = set(supported_chains)
+    cutoff_values = tuple(Decimal(str(c)) for c in cutoffs)
+    if not cutoff_values or any(not c.is_finite() or c <= 0 for c in cutoff_values):
+        raise ValueError("cutoffs must be positive finite numbers")
+
+    exclusions = Counter()
+    grouped = defaultdict(list)
+    input_rows = 0
+    studies_seen = set()
+    publication_years = set()
+    donor_ids = set()
+    missing_donor_count = 0
+
+    for idx, row in enumerate(rows, 1):
+        input_rows += 1
+        modification = row.get("modification") or row.get("e_modification")
+        if modification:
+            exclusions["modified"] += 1
+            continue
+        peptide = (row.get("peptide") or row.get("linear_sequence") or "").strip().upper()
+        if len(peptide) != 15:
+            exclusions["unsupported_length"] += 1
+            continue
+        if not STANDARD.issuperset(peptide):
+            exclusions["noncanonical_residue"] += 1
+            continue
+        allele_raw = row.get("allele") or row.get("mhc_allele_name") or ""
+        try:
+            allele, key = PREpiBind.allele(allele_raw)
+        except ValueError:
+            exclusions["unsupported_allele"] += 1
+            continue
+        if not chains.issuperset(key.split("_")):
+            exclusions["unsupported_allele"] += 1
+            continue
+        raw_measurement = row.get("measurement")
+        if raw_measurement is None:
+            raw_measurement = row.get("quantitative_measure")
+        try:
+            ineq, conc_nm = parse_ic50_measurement(raw_measurement)
+        except ValueError:
+            exclusions["missing_or_unparseable_measurement"] += 1
+            continue
+        if not blocked.isdisjoint(windows(peptide)):
+            exclusions["peptide_shared_window"] += 1
+            continue
+
+        record_id = str(row.get("record_id") or row.get("elution_id") or f"row-{idx}")
+        protein = str(row.get("protein") or row.get("parent_source_antigen_iri") or "").strip()
+        study = str(row.get("study") or row.get("reference_id") or "").strip()
+        pubmed_id = str(row.get("pubmed_id") or "").strip()
+        assay = str(row.get("assay") or row.get("assay_names") or "").strip()
+        donor = str(row.get("donor_id") or "").strip()
+        if study:
+            studies_seen.add(study)
+        if donor:
+            donor_ids.add(donor)
+        else:
+            missing_donor_count += 1
+
+        raw_year = row.get("publication_year")
+        if raw_year is None:
+            dates = row.get("reference_dates")
+            if isinstance(dates, (list, tuple)) and dates:
+                raw_year = dates[0]
+            elif isinstance(dates, str):
+                raw_year = dates
+        if raw_year is not None and str(raw_year).strip().isdigit():
+            publication_years.add(int(str(raw_year).strip()))
+
+        grouped[(peptide, allele)].append({
+            "record_id": record_id,
+            "protein": protein,
+            "study": study,
+            "pubmed_id": pubmed_id,
+            "assay": assay,
+            "donor_id": donor,
+            "inequality": ineq,
+            "concentration_nm": conc_nm,
+            "raw_measurement": str(raw_measurement),
+        })
+
+    # Whole-parent-protein 9-mer screen whenever parent sequences are supplied.
+    represented_proteins = sorted({item["protein"] for items in grouped.values() for item in items if item["protein"]})
+    parent_overlap = {}
+    if parent_sequences is not None:
+        for prot in represented_proteins:
+            seq = parent_sequences.get(prot)
+            if seq is None:
+                parent_overlap[prot] = "parent_sequence_missing"
+            else:
+                hits = sum(1 for w in windows(seq) if w in blocked)
+                parent_overlap[prot] = "disjoint" if hits == 0 else f"shared_windows:{hits}"
+        parent_protein_window_disjoint = bool(
+            represented_proteins and all(status == "disjoint" for status in parent_overlap.values())
+        )
+    else:
+        parent_protein_window_disjoint = None
+
+    post_cutoff_study = (
+        bool(publication_years and min(publication_years) >= study_cutoff_year)
+        if study_cutoff_year is not None
+        else None
+    )
+    donor_provenance_present = bool(grouped and missing_donor_count == 0 and donor_ids)
+
+    by_cutoff = {}
+    for cutoff in cutoff_values:
+        cutoff_key = str(int(cutoff) if cutoff == cutoff.to_integral_value() else cutoff)
+        cutoff_exclusions = Counter()
+        accepted = []
+        for (peptide, allele), items in sorted(grouped.items()):
+            labels = {
+                classify_ic50_threshold(item["inequality"], item["concentration_nm"], cutoff)
+                for item in items
+            }
+            if "ambiguous_censoring" in labels:
+                cutoff_exclusions["ambiguous_censoring"] += 1
+                continue
+            if len(labels) != 1:
+                cutoff_exclusions["conflicting_replicates"] += 1
+                continue
+            outcome = labels.pop()
+            accepted.append({
+                "record_id": "+".join(item["record_id"] for item in items),
+                "peptide": peptide,
+                "allele": allele,
+                "protein": items[0]["protein"],
+                "study": items[0]["study"],
+                "pubmed_id": items[0]["pubmed_id"],
+                "assay": items[0]["assay"],
+                "outcome": outcome,
+                "measurements": [item["raw_measurement"] for item in items],
+            })
+        pos = sum(1 for r in accepted if r["outcome"] == "positive")
+        neg = sum(1 for r in accepted if r["outcome"] == "negative")
+        by_cutoff[cutoff_key] = {
+            "cutoff_nM": float(cutoff),
+            "positive_count": pos,
+            "negative_count": neg,
+            "two_sided": bool(pos > 0 and neg > 0),
+            "unique_peptides": len({r["peptide"] for r in accepted}),
+            "alleles": sorted({r["allele"] for r in accepted}),
+            "proteins": sorted({r["protein"] for r in accepted if r["protein"]}),
+            "exclusions": dict(cutoff_exclusions),
+            "records": accepted,
+        }
+
+    peptide_window_disjoint = bool(grouped)
+    independence_established = bool(
+        peptide_window_disjoint
+        and parent_protein_window_disjoint is True
+        and post_cutoff_study is True
+        and donor_provenance_present
+    )
+
+    return {
+        "input_rows": input_rows,
+        "eligible_unique_pairs": len(grouped),
+        "exclusions": dict(exclusions),
+        "studies": sorted(studies_seen),
+        "publication_years": sorted(publication_years),
+        "parent_protein_audit": parent_overlap,
+        "cutoffs_nM": by_cutoff,
+        "independence_audit": {
+            "peptide_window_disjoint": peptide_window_disjoint,
+            "parent_protein_window_disjoint": parent_protein_window_disjoint,
+            "post_cutoff_study": post_cutoff_study,
+            "donor_provenance_present": donor_provenance_present,
+            "independence_established": independence_established,
+        },
+    }

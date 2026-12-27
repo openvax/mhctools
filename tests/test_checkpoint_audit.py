@@ -171,3 +171,133 @@ def test_mlh1_measured_cutoffs_and_whole_parent_exclusion(tmp_path):
     audit.write_table(tmp_path / "ms_ic/test_beta.csv", ["Epi_Seq"], [[parent[:9]]])
     with pytest.raises(ValueError, match="ms_ic/test_beta"):
         audit.human_ic50(tmp_path, tmp_path, [])
+
+
+def test_parse_and_classify_ic50_censoring_bounds():
+    from decimal import Decimal
+    from mhctools import classify_ic50_threshold, parse_ic50_measurement
+
+    # Handles IEDB HTML nbsp separators, leading-dot decimals, and uM conversion.
+    assert parse_ic50_measurement("=&nbsp;.4&nbsp;nM") == ("=", Decimal("0.4"))
+    assert parse_ic50_measurement("<= 500 nM") == ("<=", Decimal("500"))
+    assert parse_ic50_measurement("> 50000 nM") == (">", Decimal("50000"))
+    assert parse_ic50_measurement("0.74 uM") == ("=", Decimal("740.00"))
+    assert parse_ic50_measurement("< 0.5 µM") == ("<", Decimal("500.0"))
+
+    for bad in ("", "500", "Negative", "= 0 nM", "-5 nM", "10 mg/mL"):
+        with pytest.raises(ValueError):
+            parse_ic50_measurement(bad)
+
+    # Strict censoring semantics at 500 nM and 1000 nM cutoffs.
+    assert classify_ic50_threshold("=", Decimal("499.9"), 500) == "positive"
+    assert classify_ic50_threshold("=", Decimal("500"), 500) == "negative"
+    assert classify_ic50_threshold("<", Decimal("500"), 500) == "positive"
+    assert classify_ic50_threshold("<=", Decimal("500"), 500) == "ambiguous_censoring"
+    assert classify_ic50_threshold("<", Decimal("1000"), 500) == "ambiguous_censoring"
+    assert classify_ic50_threshold("<", Decimal("1000"), 1000) == "positive"
+    assert classify_ic50_threshold(">", Decimal("500"), 500) == "negative"
+    assert classify_ic50_threshold(">", Decimal("200"), 500) == "ambiguous_censoring"
+    assert classify_ic50_threshold(">=", Decimal("1000"), 1000) == "negative"
+
+
+def test_screen_external_class2_ic50_cohort_enforces_censoring_and_parent_protein_audit():
+    from mhctools import screen_external_class2_ic50_cohort
+
+    # Realistic IEDB 1046975 (human midkine P21741) style rows covering exact,
+    # leading-dot decimal, censored, qualitative-only negative, unsupported allele,
+    # conflicting replicates, and whole-parent window overlap.
+    chains = {"HLA-DRA*01:01", "HLA-DRB1*01:01", "HLA-DRB1*04:01"}
+    parent_midkine = (
+        "MQHRGFLLLTLLALLALTSAVAKKKDKVKKGGPGSECAEWAWGPCTPSSKDCGVGFREGTCGAQTQRIR"
+    )
+    # Block a 9-mer in the parent protein OUTSIDE the screened peptides.
+    blocked = {"GSECAEWAW"}
+    rows = [
+        # < 500 nM (positive at both 500 and 1000 nM), leading-dot decimal
+        dict(elution_id=22979511, reference_id=1046975, pubmed_id="23553629",
+             reference_dates=["2013"], linear_sequence="LTLLALLALTSAVAK",
+             mhc_allele_name="HLA-DRB1*01:01", parent_source_antigen_iri="UNIPROT:P21741",
+             quantitative_measure="=&nbsp;.4&nbsp;nM"),
+        # Between 500 and 1000 nM (negative at 500, positive at 1000)
+        dict(elution_id=22979492, reference_id=1046975, pubmed_id="23553629",
+             reference_dates=["2013"], linear_sequence="MQHRGFLLLTLLALL",
+             mhc_allele_name="HLA-DRB1*04:01", parent_source_antigen_iri="UNIPROT:P21741",
+             quantitative_measure="=&nbsp;750&nbsp;nM"),
+        # >= 1000 nM (negative at both 500 and 1000)
+        dict(elution_id=22979494, reference_id=1046975, pubmed_id="23553629",
+             reference_dates=["2013"], linear_sequence="RGFLLLTLLALLALT",
+             mhc_allele_name="HLA-DRB1*04:01", parent_source_antigen_iri="UNIPROT:P21741",
+             quantitative_measure="=&nbsp;1356&nbsp;nM"),
+        # Ambiguous censoring at 500 nM (> 200 nM) and 1000 nM
+        dict(elution_id=9001, reference_id=1046975, pubmed_id="23553629",
+             reference_dates=["2013"], linear_sequence="LLALTSAVAKKKDKV",
+             mhc_allele_name="HLA-DRB1*01:01", parent_source_antigen_iri="UNIPROT:P21741",
+             quantitative_measure="> 200 nM"),
+        # Qualitative Negative with NO numeric bound -> rejected from quantitative cohort
+        dict(elution_id=22979497, reference_id=1046975, pubmed_id="23553629",
+             reference_dates=["2013"], linear_sequence="MQHRGFLLLTLLALL",
+             mhc_allele_name="HLA-DRB1*01:01", parent_source_antigen_iri="UNIPROT:P21741",
+             quantitative_measure=None),
+        # Unsupported DPB1 without alpha chain -> excluded
+        dict(elution_id=22979489, reference_id=1046975, pubmed_id="23553629",
+             reference_dates=["2013"], linear_sequence="MQHRGFLLLTLLALL",
+             mhc_allele_name="HLA-DPB1*04:02", parent_source_antigen_iri="UNIPROT:P21741",
+             quantitative_measure="= 190 nM"),
+        # Conflicting replicates across 500 nM (300 vs 800 nM), concordant positive at 1000 nM
+        dict(elution_id=9002, reference_id=1046975, pubmed_id="23553629",
+             reference_dates=["2013"], linear_sequence="TSAVAKKKDKVKKGG",
+             mhc_allele_name="HLA-DRB1*01:01", parent_source_antigen_iri="UNIPROT:P21741",
+             quantitative_measure="= 300 nM"),
+        dict(elution_id=9003, reference_id=1046975, pubmed_id="23553629",
+             reference_dates=["2013"], linear_sequence="TSAVAKKKDKVKKGG",
+             mhc_allele_name="HLA-DRB1*01:01", parent_source_antigen_iri="UNIPROT:P21741",
+             quantitative_measure="= 800 nM"),
+    ]
+
+    result = screen_external_class2_ic50_cohort(
+        rows,
+        blocked_windows=blocked,
+        supported_chains=chains,
+        cutoffs=(500, 1000),
+        parent_sequences={"UNIPROT:P21741": parent_midkine},
+        study_cutoff_year=2025,
+    )
+    assert result["exclusions"]["missing_or_unparseable_measurement"] == 1
+    assert result["exclusions"]["unsupported_allele"] == 1
+    assert result["cutoffs_nM"]["500"]["positive_count"] == 1
+    assert result["cutoffs_nM"]["500"]["negative_count"] == 2
+    assert result["cutoffs_nM"]["500"]["two_sided"] is True
+    assert result["cutoffs_nM"]["500"]["exclusions"] == {
+        "ambiguous_censoring": 1,
+        "conflicting_replicates": 1,
+    }
+    assert result["cutoffs_nM"]["1000"]["positive_count"] == 3
+    assert result["cutoffs_nM"]["1000"]["negative_count"] == 1
+    assert result["cutoffs_nM"]["1000"]["two_sided"] is True
+    assert result["cutoffs_nM"]["1000"]["exclusions"] == {"ambiguous_censoring": 1}
+    # Parent protein shares a 9-mer outside tested peptides AND pub year 2013 < 2025 -> not independent.
+    assert result["parent_protein_audit"]["UNIPROT:P21741"] == "shared_windows:1"
+    assert result["independence_audit"]["parent_protein_window_disjoint"] is False
+    assert result["independence_audit"]["post_cutoff_study"] is False
+    assert result["independence_audit"]["donor_provenance_present"] is False
+    assert result["independence_audit"]["independence_established"] is False
+
+    # A clean post-2025 study with disjoint parent protein and donor provenance passes all four gates.
+    clean = screen_external_class2_ic50_cohort(
+        [
+            dict(record_id="c1", study="study-2026", publication_year=2026, donor_id="donor-A",
+                 peptide="KEMIENCLDAKSTSI", allele="HLA-DRB1*04:01", protein="P40692",
+                 measurement="= 120 nM"),
+            dict(record_id="c2", study="study-2026", publication_year=2026, donor_id="donor-B",
+                 peptide="EVHFLHEESILERVQ", allele="HLA-DRB1*04:01", protein="P40692",
+                 measurement="> 5000 nM"),
+        ],
+        blocked_windows=blocked,
+        supported_chains=chains,
+        cutoffs=(500, 1000),
+        parent_sequences={"P40692": "KEMIENCLDAKSTSIEVHFLHEESILERVQ"},
+        study_cutoff_year=2025,
+    )
+    assert clean["independence_audit"]["independence_established"] is True
+    assert clean["cutoffs_nM"]["500"]["two_sided"] is True
+    assert clean["cutoffs_nM"]["1000"]["two_sided"] is True
