@@ -157,6 +157,8 @@ def expand_tap_precursors(
     list of str
         Deduplicated valid precursor sequences of length ``<= max_peptide_length``.
     """
+    peptide = peptide.strip().upper()
+    n_flank = n_flank.strip().upper() if n_flank else ""
     precursors = []
     seen = set()
     for k in overhangs:
@@ -359,11 +361,12 @@ class DeepTAP(AlleleFreePredictor):
         peptide_list = [p.strip().upper() for p in raw]
         n_flank_list = [n.strip().upper() for n in upstream]
         self._check_peptides(peptide_list)
-        max_k = max(self.precursor_overhangs)
         substrates = []
         for index, (peptide, n_flank) in enumerate(zip(peptide_list, n_flank_list)):
-            if max_k > 0 and n_flank:
-                used_flank = n_flank[-max_k:]
+            row_seqs = self.precursor_sequences(peptide, n_flank)
+            used_k = max((len(seq) - len(peptide) for seq in row_seqs), default=0)
+            if used_k > 0 and n_flank:
+                used_flank = n_flank[-used_k:]
                 invalid = set(used_flank) - _VALID_AMINO_ACIDS
                 if invalid:
                     raise UnsupportedResidueError(
@@ -376,7 +379,7 @@ class DeepTAP(AlleleFreePredictor):
                         field="n_flank",
                         predictor_name=self.__class__.__name__,
                     )
-            substrates.append(self.precursor_sequences(peptide, n_flank))
+            substrates.append(row_seqs)
 
         unique = dict.fromkeys(seq for row in substrates for seq in row)
         predictions = self._run_deeptap_batch(list(unique))
