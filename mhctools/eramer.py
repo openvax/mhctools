@@ -69,11 +69,15 @@ _VALID_AMINO_ACIDS = frozenset("ACDEFGHIKLMNPQRSTVWY")
 _AGGREGATIONS = ("mean", "max")
 
 
+_PWM_CACHE: dict[tuple[str, int, int, int, int, int], dict[int, dict[str, tuple[float, ...]]]] = {}
+
+
 def load_pwm(pwm_path):
     """Load ERAMER's PWM into ``{length: {amino_acid: [weight_per_position]}}``.
 
-    Reads the ``Length 9`` .. ``Length 16`` sheets: each has 20 amino-acid rows
-    (letter in column B, per-position weights in the following columns).
+    Reads the ``Length 9`` .. ``Length 16`` sheets using streaming row
+    iteration (``iter_rows(values_only=True)``) and caches parsed matrices
+    keyed by file path + stat metadata.
     """
     try:
         openpyxl = importlib.import_module("openpyxl")
@@ -82,33 +86,56 @@ def load_pwm(pwm_path):
             "Reading ERAMER's PWM.xlsx requires openpyxl (`pip install "
             "openpyxl`).") from e
 
+    import os
+
+    resolved = os.path.realpath(os.path.expanduser(str(pwm_path)))
+    stat_key = None
+    try:
+        st = os.stat(resolved)
+        stat_key = (resolved, st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+        cached = _PWM_CACHE.get(stat_key)
+        if cached is not None:
+            return {
+                length: {aa: list(weights) for aa, weights in aa_map.items()}
+                for length, aa_map in cached.items()
+            }
+    except OSError:
+        stat_key = None
+
     workbook = openpyxl.load_workbook(pwm_path, data_only=True, read_only=True)
     weights_by_length = {}
-    for length in _PWM_LENGTHS:
-        sheet_name = "Length %d" % length
-        if sheet_name not in workbook.sheetnames:
-            raise ValueError(
-                "ERAMER PWM.xlsx is missing sheet %r" % sheet_name)
-        worksheet = workbook[sheet_name]
-        aa_weights = {}
-        # 20 amino-acid rows: openpyxl rows 2..21, letter in col 2, the L
-        # per-position weights in cols 3..(2 + length).
-        for row in range(2, 22):
-            aa = worksheet.cell(row=row, column=2).value
-            if not aa:
-                continue
-            aa = str(aa).strip().upper()
-            aa_weights[aa] = [
-                float(worksheet.cell(row=row, column=3 + pos).value)
-                for pos in range(length)]
-        missing = _VALID_AMINO_ACIDS - set(aa_weights)
-        if missing:
-            raise ValueError(
-                "ERAMER PWM sheet %r missing amino acid(s): %s"
-                % (sheet_name, "".join(sorted(missing))))
-        weights_by_length[length] = aa_weights
-    workbook.close()
-    return weights_by_length
+    try:
+        for length in _PWM_LENGTHS:
+            sheet_name = "Length %d" % length
+            if sheet_name not in workbook.sheetnames:
+                raise ValueError(
+                    "ERAMER PWM.xlsx is missing sheet %r" % sheet_name)
+            worksheet = workbook[sheet_name]
+            aa_weights = {}
+            # 20 amino-acid rows: openpyxl rows 2..21, letter in col 2, the L
+            # per-position weights in cols 3..(2 + length).
+            for row_values in worksheet.iter_rows(
+                min_row=2, max_row=21, min_col=2, max_col=2 + length,
+                values_only=True,
+            ):
+                if not row_values or not row_values[0]:
+                    continue
+                aa = str(row_values[0]).strip().upper()
+                aa_weights[aa] = tuple(float(row_values[1 + pos]) for pos in range(length))
+            missing = _VALID_AMINO_ACIDS - set(aa_weights)
+            if missing:
+                raise ValueError(
+                    "ERAMER PWM sheet %r missing amino acid(s): %s"
+                    % (sheet_name, "".join(sorted(missing))))
+            weights_by_length[length] = aa_weights
+    finally:
+        workbook.close()
+    if stat_key is not None:
+        _PWM_CACHE[stat_key] = weights_by_length
+    return {
+        length: {aa: list(weights) for aa, weights in aa_map.items()}
+        for length, aa_map in weights_by_length.items()
+    }
 
 
 def _specificity(peptide, aa_weights):
@@ -466,8 +493,10 @@ class ERAMER(AlleleFreePredictor):
             DEFAULT_CLASS_I_PEPTIDE_LENGTHS
             if peptide_lengths is None else peptide_lengths
         )
+        from ._validation import validate_flank_length
+
         max_k = max(self.precursor_overhangs)
-        record_flank = max_k if flank_length is None else int(flank_length)
+        record_flank = max_k if flank_length is None else validate_flank_length(flank_length)
         n_flank_len = max(record_flank, max_k)
         contexts = _peptide_contexts(
             sequence_dict,

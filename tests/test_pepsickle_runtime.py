@@ -64,12 +64,14 @@ def test_external_runtime_provenance_and_changed_asset_rejection(monkeypatch):
         assert frame.score.tolist() == [1.0, 1.0]
         assert frame.weights_sha256.tolist() == ["a" * 64] * 2
         assert frame.predictor_version.tolist() == [pred.predictor_version] * 2
-        assert [request["sequences"] for request in calls] == [["SIINFEKL"], ["SIINFEKL"]]
+        # Unflanked predict(["SIINFEKL"]) skips NN inference while retaining full provenance;
+        # only predict_proteins_dataframe runs the worker on ["SIINFEKL"].
+        assert [request["sequences"] for request in calls] == [["SIINFEKL"]]
     changed = True
     with pytest.raises(RuntimeError, match="changed between inspection"):
         predictor.predict_cleavage("SIINFEKL")
     with pytest.raises(RuntimeError, match="changed between inspection"):
-        predictor.predict_dataframe(["SIINFEKL"])
+        predictor.predict_dataframe(["SIINFEKL"], c_flanks=["AAA"])
 
 
 def test_missing_worker_and_gb_only_configuration(tmp_path, monkeypatch):

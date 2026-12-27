@@ -35,7 +35,7 @@ cleavage profile into a single peptide-level score::
 from collections import defaultdict
 from numbers import Integral
 
-from ._validation import scan_lengths
+from ._validation import scan_lengths, validate_flank_length
 from .base_predictor import (
     DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
     _check_flank_inputs,
@@ -316,6 +316,22 @@ class ProcessingPredictor:
         """Return per-sequence probabilities and metadata for this prediction batch."""
         return self.cleavage_probs_many(sequences), {}
 
+    def _needs_cleavage(self, peptide, n_flank, c_flank):
+        """Whether this peptide occurrence requires running cleavage inference."""
+        return True
+
+    def _batch_metadata(self):
+        """Metadata attached when all inputs are skipped before cleavage_batch()."""
+        return {}
+
+    def _prepare_predict_inputs(self, peptide_list, n_flank_list, c_flank_list):
+        """Validate peptide/flank pairs before cleavage inference."""
+        for index, peptide in enumerate(peptide_list):
+            if not peptide or not peptide.strip():
+                raise ValueError(
+                    f"Empty peptide is not allowed (index {index})")
+        return peptide_list, n_flank_list, c_flank_list
+
     def predict(self, peptides, n_flanks=None, c_flanks=None):
         """
         Predict processing scores for peptides.
@@ -338,22 +354,35 @@ class ProcessingPredictor:
         """
         peptide_list, n_flank_list, c_flank_list = _check_flank_inputs(
             peptides, n_flanks, c_flanks)
+        if not peptide_list:
+            return []
+        peptide_list, n_flank_list, c_flank_list = self._prepare_predict_inputs(
+            peptide_list, n_flank_list, c_flank_list)
 
         prediction_inputs = []
+        eligible_sequences = []
         for i, peptide in enumerate(peptide_list):
             n_flank = n_flank_list[i] if n_flank_list is not None else ""
             c_flank = c_flank_list[i] if c_flank_list is not None else ""
             full_seq = n_flank + peptide + c_flank
-            prediction_inputs.append((peptide, n_flank, c_flank, full_seq))
-        full_sequences = [item[3] for item in prediction_inputs]
-        probs_by_sequence, metadata = self.cleavage_batch(full_sequences)
+            needs_cleavage = self._needs_cleavage(peptide, n_flank, c_flank)
+            prediction_inputs.append((peptide, n_flank, c_flank, full_seq, needs_cleavage))
+            if needs_cleavage:
+                eligible_sequences.append(full_seq)
+
+        if eligible_sequences:
+            probs_by_sequence, metadata = self.cleavage_batch(eligible_sequences)
+        else:
+            probs_by_sequence, metadata = {}, self._batch_metadata()
 
         results = []
-        for peptide, n_flank, c_flank, full_seq in prediction_inputs:
-            probs = probs_by_sequence[full_seq]
-
-            offset = len(n_flank)
-            score = self._peptide_score(probs, offset, len(peptide))
+        for peptide, n_flank, c_flank, full_seq, needs_cleavage in prediction_inputs:
+            if needs_cleavage:
+                probs = probs_by_sequence[full_seq]
+                offset = len(n_flank)
+                score = self._peptide_score(probs, offset, len(peptide))
+            else:
+                score = None
             pred = Prediction(
                 kind=self._pred_kind(),
                 score=score,
@@ -366,11 +395,15 @@ class ProcessingPredictor:
             results.append(PeptideResult(preds=(pred,)))
         return results
 
-    def predict_dataframe(self, peptides, n_flanks=None, c_flanks=None,
-                          sample_name=""):
+    def predict_dataframe(self, peptides, sample_name="", *, n_flanks=None,
+                          c_flanks=None):
         """``predict()`` flattened to a DataFrame."""
+        if not isinstance(sample_name, str):
+            raise TypeError(
+                f"sample_name must be str, got {type(sample_name).__name__}")
         return peptide_results_dataframe(
-            self.predict(peptides, n_flanks, c_flanks), sample_name)
+            self.predict(peptides, n_flanks=n_flanks, c_flanks=c_flanks),
+            sample_name)
 
     def predict_proteins(self, sequence_dict, peptide_lengths=None,
                          flank_length=0):
@@ -430,9 +463,7 @@ class ProcessingPredictor:
             One result per requested window, including repeated occurrences.
         """
         sequence_dict = _normalize_sequence_dict(sequence_dict)
-        if (isinstance(flank_length, bool) or not isinstance(flank_length, Integral)
-                or flank_length < 0):
-            raise ValueError("flank_length must be a non-negative integer")
+        flank_length = validate_flank_length(flank_length)
         windows = list(windows)
         if not windows:
             return []

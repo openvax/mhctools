@@ -181,6 +181,7 @@ def distribution_layout(name, root):
         for model in ("Cterm.3.0", "20S.3.0"):
             if not (root / "etc" / model).is_dir():
                 raise ValueError("Missing NetChop model: %s" % model)
+        data = root / "etc"
     elif name == "netmhciipan" and (root / ("NetMHCIIpan-%s.pl" % version)).is_file():
         # 3.x and 4.0 use a Perl entry point with native platform helpers.
         binary = root / ("NetMHCIIpan-%s.pl" % version)

@@ -101,13 +101,14 @@ def tool_files(name="netmhcpan", version="4.2c"):
     root = f"{program}-{base_version}"
     target = host_platform(name)
     script = f"#!/bin/sh\necho '# {program} version {version}'\n".encode()
-    files = {f"{root}/data/matrices/sample": b"fixture"}
     if name == "netchop":
+        files = {}
         for tool in ("netChop", "clepred", "fasta2pep", "nnlinplayer", "seq2hmm", "seq2inp"):
             files[f"{root}/bin/{tool}"] = script
         for model in ("Cterm.3.0", "20S.3.0"):
             files[f"{root}/etc/{model}/model"] = b"fixture"
         return files
+    files = {f"{root}/data/matrices/sample": b"fixture"}
     files[f"{root}/{program}"] = script
     if name == "netmhccons":
         files[f"{root}/NetMHCcons-1.1.pl"] = script

@@ -48,12 +48,13 @@ import pandas as pd
 from ._tf_checkpoint import load_tf_checkpoint
 from .artifacts import resolve_artifact_path
 from .allele_formats import deepimmuno_allele_name, format_allele
-from .allele_normalization import normalize_allele_name
+from .allele_normalization import AlleleParseError, normalize_allele_name
 from .cleanup_context import CleanupFiles
 from .pred import Kind, PeptideResult, Prediction
 from .process_helpers import (
     legacy_keras_environment, legacy_keras_runtime_available, resolve_sidecar_python, run_command,
 )
+from .unsupported_allele import UnsupportedAllele
 from .unsupported_residue import UnsupportedResidueError
 from .wrapper_base import NewModelPredictorMixin
 
@@ -182,10 +183,20 @@ def _build_allele_inventory(hla_keys):
 
 def _rescue_unknown_hla(hla: str, inventory: dict[str, dict[str, list[str]]]) -> str:
     """Reproduce upstream ``rescue_unknown_hla`` nearest-number allele snapping."""
+    if not (len(hla) >= 10 and hla.startswith("HLA-") and hla[5] == "*"):
+        raise UnsupportedAllele(
+            "DeepImmuno supports classical human HLA-A/B/C alleles only, got %r" % (hla,))
     locus = hla[4]
-    first2 = hla[6:8]
-    last2 = hla[8:]
-    big_category = inventory[locus]
+    big_category = inventory.get(locus)
+    if not big_category:
+        raise UnsupportedAllele(
+            "DeepImmuno supports classical human HLA-A/B/C alleles only, got %r" % (hla,))
+    digits = hla[6:]
+    if len(digits) < 4 or not digits.isdigit():
+        raise UnsupportedAllele(
+            "DeepImmuno requires 2-field HLA-A/B/C alleles, got %r" % (hla,))
+    first2 = digits[:2]
+    last2 = digits[2:4]
     small_category = big_category.get(first2)
     if small_category is not None:
         optimal = min(small_category, key=lambda item: abs(int(last2) - int(item)))
@@ -224,20 +235,30 @@ class _DeepImmunoNativeModel:
         return self.weights[
             "layer_with_weights-%d/%s/.ATTRIBUTES/VARIABLE_VALUE" % (index, param)]
 
-    def _encode_sequence(self, sequence: str) -> np.ndarray:
+    def _encode_sequence(self, sequence: str, *, original_peptide: str | None = None, input_index: int | None = None) -> np.ndarray:
         indices = []
+        bad = set()
         for ch in sequence.upper():
-            if ch == "X":
-                ch = "-"
-            idx = _AMINO_INDEX.get(ch)
+            mapped = "-" if ch == "X" else ch
+            idx = _AMINO_INDEX.get(mapped)
             if idx is None:
-                raise UnsupportedResidueError(
-                    "DeepImmuno does not support residue %r in sequence %r"
-                    % (ch, sequence))
-            indices.append(idx)
+                bad.add(ch)
+            else:
+                indices.append(idx)
+        if bad:
+            reported = original_peptide if original_peptide is not None else sequence
+            raise UnsupportedResidueError(
+                "DeepImmuno does not support residue(s) %s in sequence %r"
+                % ("".join(sorted(bad)), reported),
+                peptides=(reported,),
+                residues=bad,
+                input_indices=() if input_index is None else (input_index,),
+                field="peptide" if original_peptide is not None else "sequence",
+                predictor_name="DeepImmuno",
+            )
         return self.after_pca[indices]
 
-    def encode_peptide(self, peptide: str) -> np.ndarray:
+    def encode_peptide(self, peptide: str, *, input_index: int | None = None) -> np.ndarray:
         if len(peptide) == 9:
             padded = peptide[:5] + "-" + peptide[5:]
         elif len(peptide) == 10:
@@ -246,7 +267,8 @@ class _DeepImmunoNativeModel:
             raise ValueError(
                 "DeepImmuno only scores 9- and 10-mers; got %r (length %d)"
                 % (peptide, len(peptide)))
-        return self._encode_sequence(padded)[:, :, np.newaxis]
+        return self._encode_sequence(
+            padded, original_peptide=peptide, input_index=input_index)[:, :, np.newaxis]
 
     def resolve_hla_pseudosequence(self, hla_key: str) -> str:
         seq = self.hla_pseudo.get(hla_key)
@@ -385,9 +407,19 @@ class DeepImmuno(NewModelPredictorMixin):
     def __init__(self, alleles, deepimmuno_home=None, deepimmuno_python=None):
         if isinstance(alleles, str):
             alleles = [alleles]
+        else:
+            alleles = list(alleles)
         if not alleles:
             raise ValueError("DeepImmuno requires at least one allele")
-        self.alleles = [normalize_allele_name(a) for a in alleles]
+        normalized = []
+        for a in alleles:
+            canonical = normalize_allele_name(a)
+            try:
+                _deepimmuno_allele(canonical)
+            except AlleleParseError as exc:
+                raise UnsupportedAllele(str(exc)) from exc
+            normalized.append(canonical)
+        self.alleles = list(dict.fromkeys(normalized))
         self.deepimmuno_home = str(resolve_artifact_path("deepimmuno", deepimmuno_home))
         self.deepimmuno_python = (
             resolve_sidecar_python(deepimmuno_python)
@@ -411,11 +443,23 @@ class DeepImmuno(NewModelPredictorMixin):
         }
 
     def _check_peptides(self, peptides):
-        for peptide in peptides:
+        valid_chars = set(_AMINO_ALPHABET) | {"X"}
+        for index, peptide in enumerate(peptides):
             if len(peptide) not in DEEPIMMUNO_PEPTIDE_LENGTHS:
                 raise ValueError(
                     "DeepImmuno only scores 9- and 10-mers; got %r (length %d)"
                     % (peptide, len(peptide)))
+            invalid = set(peptide) - valid_chars
+            if invalid:
+                raise UnsupportedResidueError(
+                    "DeepImmuno does not support residue(s) %s in sequence %r"
+                    % ("".join(sorted(invalid)), peptide),
+                    peptides=(peptide,),
+                    residues=invalid,
+                    input_indices=(index,),
+                    field="peptide",
+                    predictor_name="DeepImmuno",
+                )
 
     def _predict_subprocess(self, peptide_list, hla_keys):
         rows = [

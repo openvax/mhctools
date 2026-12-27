@@ -16,10 +16,19 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from ._validation import sequence_list
-from .allele_normalization import normalize_allele_name
+from .allele_formats import netmhc_allele_name
+from .allele_normalization import normalize_allele_name, parse_allele
 from .base_predictor import BasePredictor
 from .binding_prediction import BindingPrediction
 from .binding_prediction_collection import BindingPredictionCollection
+
+
+def _iedb_smm_allele_name(allele):
+    """Format canonical alleles for IEDB's predict_binding.py (e.g. H2-K*b -> H-2-Kb)."""
+    parsed = parse_allele(allele)
+    if parsed.species_prefix == "H2":
+        return netmhc_allele_name(parsed)
+    return parsed.to_string()
 
 
 def resolve_smm_executable(program_name=None):
@@ -113,7 +122,7 @@ class SMM(BasePredictor):
             for length, batch in sorted(groups.items()):
                 fasta.write_text("".join(
                     ">seq%d\n%s\n" % (i + 1, peptide) for i, peptide in enumerate(batch)))
-                alleles = sorted(self.alleles)
+                alleles = [_iedb_smm_allele_name(a) for a in sorted(self.alleles)]
                 command = [self.program_name, self.prediction_method, ",".join(alleles),
                            ",".join([str(length)] * len(alleles)), str(fasta)]
                 result = subprocess.run(command, capture_output=True, text=True, timeout=self.timeout)
