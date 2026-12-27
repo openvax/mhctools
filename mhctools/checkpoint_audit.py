@@ -568,6 +568,8 @@ def screen_external_class2_ic50_cohort(
     input_rows = 0
     studies_seen = set()
     publication_years = set()
+    missing_year_count = 0
+    missing_protein_count = 0
     donor_ids = set()
     missing_donor_count = 0
 
@@ -613,20 +615,38 @@ def screen_external_class2_ic50_cohort(
         donor = str(row.get("donor_id") or "").strip()
         if study:
             studies_seen.add(study)
+        if not protein:
+            missing_protein_count += 1
         if donor:
             donor_ids.add(donor)
         else:
             missing_donor_count += 1
 
         raw_year = row.get("publication_year")
-        if raw_year is None:
+        date_candidates = []
+        if raw_year is not None and str(raw_year).strip():
+            date_candidates.append(raw_year)
+        else:
             dates = row.get("reference_dates")
-            if isinstance(dates, (list, tuple)) and dates:
-                raw_year = dates[0]
-            elif isinstance(dates, str):
-                raw_year = dates
-        if raw_year is not None and str(raw_year).strip().isdigit():
-            publication_years.add(int(str(raw_year).strip()))
+            if isinstance(dates, (list, tuple)):
+                date_candidates.extend(dates)
+            elif dates is not None and str(dates).strip():
+                date_candidates.append(dates)
+        row_years = []
+        unparseable_date = False
+        for item in date_candidates:
+            text = str(item).strip()
+            if not text:
+                continue
+            match = re.match(r"^(\d{4})(?:$|[-/\s])", text)
+            if match is None:
+                unparseable_date = True
+                break
+            row_years.append(int(match.group(1)))
+        if unparseable_date or not row_years:
+            missing_year_count += 1
+        else:
+            publication_years.update(row_years)
 
         grouped[(peptide, allele)].append({
             "record_id": record_id,
@@ -652,17 +672,28 @@ def screen_external_class2_ic50_cohort(
                 hits = sum(1 for w in windows(seq) if w in blocked)
                 parent_overlap[prot] = "disjoint" if hits == 0 else f"shared_windows:{hits}"
         parent_protein_window_disjoint = bool(
-            represented_proteins and all(status == "disjoint" for status in parent_overlap.values())
+            represented_proteins
+            and missing_protein_count == 0
+            and all(status == "disjoint" for status in parent_overlap.values())
         )
     else:
         parent_protein_window_disjoint = None
 
     post_cutoff_study = (
-        bool(publication_years and min(publication_years) >= study_cutoff_year)
+        bool(
+            grouped
+            and missing_year_count == 0
+            and publication_years
+            and min(publication_years) >= study_cutoff_year
+        )
         if study_cutoff_year is not None
         else None
     )
     donor_provenance_present = bool(grouped and missing_donor_count == 0 and donor_ids)
+
+    def _merge_field(items, key):
+        values = list(dict.fromkeys(item[key] for item in items if item[key]))
+        return "+".join(values)
 
     by_cutoff = {}
     for cutoff in cutoff_values:
@@ -685,10 +716,11 @@ def screen_external_class2_ic50_cohort(
                 "record_id": "+".join(item["record_id"] for item in items),
                 "peptide": peptide,
                 "allele": allele,
-                "protein": items[0]["protein"],
-                "study": items[0]["study"],
-                "pubmed_id": items[0]["pubmed_id"],
-                "assay": items[0]["assay"],
+                "protein": _merge_field(items, "protein"),
+                "study": _merge_field(items, "study"),
+                "pubmed_id": _merge_field(items, "pubmed_id"),
+                "assay": _merge_field(items, "assay"),
+                "donor_id": _merge_field(items, "donor_id"),
                 "outcome": outcome,
                 "measurements": [item["raw_measurement"] for item in items],
             })
@@ -701,12 +733,14 @@ def screen_external_class2_ic50_cohort(
             "two_sided": bool(pos > 0 and neg > 0),
             "unique_peptides": len({r["peptide"] for r in accepted}),
             "alleles": sorted({r["allele"] for r in accepted}),
-            "proteins": sorted({r["protein"] for r in accepted if r["protein"]}),
+            "proteins": sorted({p for r in accepted for p in str(r["protein"]).split("+") if p}),
             "exclusions": dict(cutoff_exclusions),
             "records": accepted,
         }
 
-    peptide_window_disjoint = bool(grouped)
+    peptide_window_disjoint = bool(grouped) and any(
+        bool(entry["records"]) for entry in by_cutoff.values()
+    )
     independence_established = bool(
         peptide_window_disjoint
         and parent_protein_window_disjoint is True
@@ -720,6 +754,8 @@ def screen_external_class2_ic50_cohort(
         "exclusions": dict(exclusions),
         "studies": sorted(studies_seen),
         "publication_years": sorted(publication_years),
+        "missing_year_count": missing_year_count,
+        "missing_protein_count": missing_protein_count,
         "parent_protein_audit": parent_overlap,
         "cutoffs_nM": by_cutoff,
         "independence_audit": {

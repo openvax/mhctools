@@ -5,7 +5,9 @@ The linear system tracks expected copies, with translation as a birth process.
 Local, node and systemic APCs and extracellular lymph/blood are distinct.
 """
 
+from copy import deepcopy
 from dataclasses import asdict, dataclass
+from functools import lru_cache
 import math
 from numbers import Integral
 
@@ -35,9 +37,14 @@ EXCLUSIONS = (
 )
 
 
+@lru_cache(maxsize=1)
+def _vaccine_trajectory_data():
+    return load_json_resource("vaccine_trajectory_evidence.json")
+
+
 def vaccine_trajectory_evidence():
     """Read the primary-source mechanism inventory; no fitted rate defaults."""
-    return load_json_resource("vaccine_trajectory_evidence.json")
+    return deepcopy(_vaccine_trajectory_data())
 
 
 @dataclass(frozen=True)

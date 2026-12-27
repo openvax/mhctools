@@ -1,9 +1,16 @@
 """Reported assay measurements and explicitly bounded reference calculations."""
 
+from copy import deepcopy
+from functools import lru_cache
 import math
 
 from ._resources import load_json_resource
 from .serum_degradation import _nonnegative
+
+
+@lru_cache(maxsize=1)
+def _serum_calibration_data():
+    return load_json_resource("serum_calibration.json")
 
 
 def serum_calibration_evidence():
@@ -13,7 +20,7 @@ def serum_calibration_evidence():
     from purified enzymes, tissue exposure, animal data and substrate discovery.
     Reported half-lives do not identify an individual enzyme's cut hazards.
     """
-    return load_json_resource("serum_calibration.json")
+    return deepcopy(_serum_calibration_data())
 
 
 def serum_assay_parent_reference(measurement_id, times_hours):
@@ -36,7 +43,7 @@ def serum_assay_parent_reference(measurement_id, times_hours):
         not confidence intervals. Neither target survival nor enzyme rates are
         identified by this reference calculation.
     """
-    evidence = serum_calibration_evidence()
+    evidence = _serum_calibration_data()
     record = next((r for r in evidence["measurements"]
                    if r["measurement_id"] == measurement_id), None)
     if record is None:

@@ -329,6 +329,12 @@ def assay_pwm_weights(profile, dirichlet_pseudocount_total=20.0):
     return MappingProxyType(weights)
 
 
+@lru_cache(maxsize=16)
+def _cached_assay_pwm_weights(model_name, beta):
+    data = load_protease_assay_pwms()
+    return assay_pwm_weights(data["profiles"][model_name], beta)
+
+
 class ProteaseAssayPWM(QuantitativeCleavageMixin):
     """Score bundled primary-assay P4-P4' protease specificity PWMs.
 
@@ -386,7 +392,7 @@ class ProteaseAssayPWM(QuantitativeCleavageMixin):
             self.enzyme_state = "unknown"
         self.model = self.catalog_model(model_name)
         self.dirichlet_pseudocount_total = float(data["dirichlet_pseudocount_total"])
-        self.weights = assay_pwm_weights(profile, self.dirichlet_pseudocount_total)
+        self.weights = _cached_assay_pwm_weights(model_name, self.dirichlet_pseudocount_total)
 
     @staticmethod
     def catalog_model(model_name="kretz-f2-pwm"):

@@ -19,7 +19,7 @@ import json
 import logging
 import sys
 
-from .errors import CLI_ERROR_TYPES, cli_error_message
+from .errors import run_cli_boundary
 from .formatting import display_version, format_table, print_model_identities
 from .help import HelpArgumentParser as ArgumentParser
 
@@ -180,24 +180,22 @@ def ls_main(args_list=None):
     args = parser.parse_args(args_list)
 
     from ..artifacts import list_artifacts
-    if args.versions:
-        if len(args.name) != 1 or any((
-                args.models, args.downloaded, args.high_confidence, args.non_specific)):
-            parser.error("--versions requires one DTU tool name and no model filters")
-        from ..dtu import dtu_installations
-        try:
+
+    def _run():
+        if args.versions:
+            if len(args.name) != 1 or any((
+                    args.models, args.downloaded, args.high_confidence, args.non_specific)):
+                parser.error("--versions requires one DTU tool name and no model filters")
+            from ..dtu import dtu_installations
             statuses = dtu_installations(args.name[0], args.data_dir)
-        except CLI_ERROR_TYPES as error:
-            parser.error(cli_error_message(error))
-        if args.json:
-            print(json.dumps([status.to_dict() for status in statuses], indent=2))
-        else:
-            _print_table(statuses)
-        return
-    if args.models:
-        if [name.lower() for name in args.name] != ["mixtcrpred"]:
-            parser.error("--models requires exactly: mhctools ls mixtcrpred")
-        try:
+            if args.json:
+                print(json.dumps([status.to_dict() for status in statuses], indent=2))
+            else:
+                _print_table(statuses)
+            return
+        if args.models:
+            if [name.lower() for name in args.name] != ["mixtcrpred"]:
+                parser.error("--models requires exactly: mhctools ls mixtcrpred")
             print_model_catalog(
                 data_dir=args.data_dir,
                 downloaded=args.downloaded,
@@ -205,22 +203,16 @@ def ls_main(args_list=None):
                 json_output=args.json,
                 non_specific=args.non_specific,
             )
-        except (OSError, RuntimeError, ValueError) as error:
-            parser.error(str(error))
-        return
-    if args.downloaded or args.high_confidence or args.non_specific:
-        parser.error("--downloaded/--high-confidence/--non-specific require --models")
-    try:
+            return
+        if args.downloaded or args.high_confidence or args.non_specific:
+            parser.error("--downloaded/--high-confidence/--non-specific require --models")
         statuses = list_artifacts(args.name or None, data_dir=args.data_dir)
-    except CLI_ERROR_TYPES as error:
-        # Same contract as fetch: ls walks candidate install trees and imports
-        # optional backends, so an unreadable symlink or a missing optional
-        # dependency must not escape as a traceback and exit 1.
-        parser.error(cli_error_message(error))
-    if args.json:
-        print(json.dumps([status.to_dict() for status in statuses], indent=2))
-    else:
-        _print_table(statuses)
+        if args.json:
+            print(json.dumps([status.to_dict() for status in statuses], indent=2))
+        else:
+            _print_table(statuses)
+
+    run_cli_boundary(parser, _run)
 
 
 def make_install_parser():
@@ -236,7 +228,9 @@ def make_install_parser():
                         "Omit for the bundled neoag-gbm and itcell models.")
     parser.add_argument("--data-archive", help="Matching tar archive for a separate data/ directory")
     parser.add_argument("--version", help="Require this exact revision or DTU release including its letter suffix")
-    parser.add_argument("--data-dir", help="Override the MHCTools data directory")
+    parser.add_argument(
+        "--data-dir", "--cache-root", dest="data_dir",
+        help="Override the MHCTools data directory")
     parser.add_argument("--json", action="store_true", help="Emit a JSON installation record")
     return parser
 
@@ -245,15 +239,16 @@ def install_main(args_list=None):
     parser = make_install_parser()
     args = parser.parse_args(args_list)
     from ..artifacts import install
-    try:
+
+    def _run():
         status = install(args.name, args.archive, version=args.version,
                          data_archive=args.data_archive, data_dir=args.data_dir)
-    except CLI_ERROR_TYPES as error:
-        parser.error(cli_error_message(error))
-    if args.json:
-        print(json.dumps(status.to_dict(), indent=2))
-    else:
-        _print_table([status])
+        if args.json:
+            print(json.dumps(status.to_dict(), indent=2))
+        else:
+            _print_table([status])
+
+    run_cli_boundary(parser, _run)
 
 
 def make_uninstall_parser():
@@ -263,7 +258,10 @@ def make_uninstall_parser():
         description="Remove one managed DTU release. Manual installations are left alone.")
     parser.add_argument("name", help="DTU tool name")
     parser.add_argument("--version", required=True, help="Exact installed release shown by ls --versions")
-    parser.add_argument("--data-dir", help="Override the MHCTools data directory")
+    parser.add_argument(
+        "--data-dir", "--cache-root", dest="data_dir",
+        help="Override the MHCTools data directory")
+    parser.add_argument("--json", action="store_true", help="Emit a JSON removal record")
     return parser
 
 
@@ -271,11 +269,23 @@ def uninstall_main(args_list=None):
     parser = make_uninstall_parser()
     args = parser.parse_args(args_list)
     from ..dtu import uninstall
-    try:
+
+    def _run():
         removed = uninstall(args.name, args.version, data_dir=args.data_dir)
-    except CLI_ERROR_TYPES as error:
-        parser.error(cli_error_message(error))
-    print("Removed %s %s from %s" % (removed.name, removed.version, removed.install_path))
+        if args.json:
+            print(json.dumps(
+                {
+                    "name": removed.name,
+                    "version": removed.version,
+                    "install_path": str(removed.install_path),
+                    "removed": True,
+                },
+                indent=2,
+            ))
+        else:
+            print("Removed %s %s from %s" % (removed.name, removed.version, removed.install_path))
+
+    run_cli_boundary(parser, _run)
 
 
 def make_fetch_parser():
@@ -329,7 +339,8 @@ def fetch_main(args_list=None):
     args = parser.parse_args(args_list)
 
     from ..artifacts import fetch
-    try:
+
+    def _run():
         fetch_kwargs = dict(
             version=args.version,
             data_dir=args.data_dir,
@@ -344,12 +355,9 @@ def fetch_main(args_list=None):
             fetch_kwargs["include_non_specific"] = True
         with _configure_fetch_logging():
             status = fetch(args.name, **fetch_kwargs)
-    except CLI_ERROR_TYPES as error:
-        # Every expected failure exits 2 with one error: line. Catching only
-        # RuntimeError/ValueError let an OSError from the data directory, or
-        # a CalledProcessError, escape as a traceback and exit 1.
-        parser.error(cli_error_message(error))
-    if args.json:
-        print(json.dumps(status.to_dict(), indent=2))
-    else:
-        _print_table([status])
+        if args.json:
+            print(json.dumps(status.to_dict(), indent=2))
+        else:
+            _print_table([status])
+
+    run_cli_boundary(parser, _run)

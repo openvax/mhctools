@@ -5,6 +5,7 @@ probabilities or whole-peptide stability. Every rule retains its scope.
 """
 
 from dataclasses import dataclass, replace
+from functools import lru_cache
 import re
 from typing import Optional, Tuple
 
@@ -13,6 +14,43 @@ from .cleavage import (
     CleavageModel, CleavageResult, CleavageSite, coerce_peptide)
 from .dpp4 import DPP4qPISA
 from .substrate_reference import substrate_references
+
+
+# Display-name aliases accepted when filtering or looking up enzymes, resolved
+# cleanly to their canonical HGNC gene symbols without duplicating catalog names.
+ENZYME_ALIASES = {
+    "neutrophil elastase": "ELANE",
+    "neutrophilelastase": "ELANE",
+    "elastase": "ELANE",
+    "cathepsin g": "CTSG",
+    "cathepsing": "CTSG",
+    "cathepsin b": "CTSB",
+    "cathepsinb": "CTSB",
+    "cathepsin s": "CTSS",
+    "cathepsins": "CTSS",
+    "cathepsin h": "CTSH",
+    "cathepsinh": "CTSH",
+    "cathepsin l": "CTSL",
+    "cathepsinl": "CTSL",
+}
+
+
+def resolve_enzyme_name(token, available):
+    """Resolve an enzyme token (canonical symbol or legacy display alias)."""
+    by_fold = {name.casefold(): name for name in available}
+    folded = token.strip().casefold()
+    if folded in by_fold:
+        return by_fold[folded]
+    alias = ENZYME_ALIASES.get(folded)
+    if alias is not None and alias.casefold() in by_fold:
+        return by_fold[alias.casefold()]
+    return None
+
+
+@lru_cache(maxsize=256)
+def _compile_motif_regexes(left: str, right: str):
+    """Compile anchored left and right motif patterns once per pattern pair."""
+    return re.compile(r"(?:" + left + r")\Z"), re.compile(right)
 
 
 @dataclass(frozen=True)
@@ -48,8 +86,7 @@ class PeptidaseMotif:
         if (self.max_length is not None and
                 (type(self.max_length) is not int or self.max_length < self.min_length)):
             raise ValueError("max_length must be at least min_length")
-        re.compile(self.left)
-        re.compile(self.right)
+        _compile_motif_regexes(self.left, self.right)
         if self.enzyme_state not in ("unknown", "active", "zymogen", "inactive"):
             raise ValueError("enzyme_state must be unknown, active, zymogen or inactive")
 
@@ -79,10 +116,11 @@ class PeptidaseMotif:
         else:
             bonds = range(1, len(seq))
         assert self.model.rule is not None
+        left_re, right_re = _compile_motif_regexes(self.left, self.right)
         sites = []
         for bond in bonds:
-            match = (re.search(self.left + "$", seq[:bond]) is not None and
-                     re.match(self.right, seq[bond:]) is not None)
+            match = (left_re.search(seq, 0, bond) is not None and
+                     right_re.match(seq, bond) is not None)
             sites.append(CleavageSite(
                 bond, "matched" if match else "not_matched", self.model.rule))
         return CleavageResult(peptide, self.model, tuple(sites), conditions=conditions)
@@ -894,10 +932,9 @@ def cleavage_models(
     enzyme_tokens = _normalize_filter_tokens(enzyme, "enzyme")
     if enzyme_tokens is not None:
         all_enzymes = {m.enzyme for m in catalog.all_models}
-        by_fold = {e.casefold(): e for e in all_enzymes}
         resolved_enzymes = set()
         for tok in enzyme_tokens:
-            canonical = by_fold.get(tok.casefold())
+            canonical = resolve_enzyme_name(tok, all_enzymes)
             if canonical is None:
                 raise ValueError(unknown_choice_message("enzyme", tok, all_enzymes))
             resolved_enzymes.add(canonical)
@@ -993,10 +1030,9 @@ def predict_cleavage_many(
     resolved_enzymes = None
     if enzyme_tokens is not None:
         all_enzymes = {m.enzyme for m in catalog.all_models}
-        by_fold = {e.casefold(): e for e in all_enzymes}
         resolved_enzymes = set()
         for tok in enzyme_tokens:
-            canonical = by_fold.get(tok.casefold())
+            canonical = resolve_enzyme_name(tok, all_enzymes)
             if canonical is None:
                 raise ValueError(unknown_choice_message("enzyme", tok, all_enzymes))
             resolved_enzymes.add(canonical)

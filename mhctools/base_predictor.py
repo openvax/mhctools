@@ -323,12 +323,20 @@ class BasePredictor:
 
     @staticmethod
     def _with_protein_location(pred, context):
+        peptide_input = pred.peptide_input
+        if peptide_input is not None:
+            peptide_input = replace(
+                peptide_input,
+                source_sequence_name=context.source_sequence_name,
+                source_start=context.offset,
+            )
         return replace(
             pred,
             n_flank=context.n_flank,
             c_flank=context.c_flank,
             source_sequence_name=context.source_sequence_name,
             offset=context.offset,
+            peptide_input=peptide_input,
         )
 
     def predict_proteins(self, sequence_dict, peptide_lengths=None):
@@ -666,7 +674,7 @@ class BasePredictor:
         # normalize_allele_name raises on an unparseable name, as before.
         normalize = normalize_allele_name_or_raw if keep_unparseable else normalize_allele_name
         alleles = list(dict.fromkeys(normalize(a) for a in alleles))
-        if valid_alleles:
+        if valid_alleles is not None:
             # For some reason netMHCpan drops the '*' in names, so
             # 'HLA-A*03:01' becomes 'HLA-A03:01'
             missing_alleles = [

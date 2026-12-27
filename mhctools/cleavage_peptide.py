@@ -197,6 +197,7 @@ def aggregate_bond_cleavage(
         offset: int = 0,
         n_flank: Optional[str] = None,
         c_flank: Optional[str] = None,
+        _site_scores: Optional[dict[int, float]] = None,
 ) -> Prediction:
     """Aggregate one per-bond :class:`CleavageResult` into a peptide-level :class:`Prediction`.
 
@@ -303,11 +304,14 @@ def aggregate_bond_cleavage(
             f"CleavageResult is from model {result.model.name!r}, but "
             f"calibration was fit for {calibration.model_name!r}")
 
-    site_scores = {
-        site.bond: float(site.score)
-        for site in result.sites
-        if site.status == "scored" and site.score is not None
-    }
+    site_scores = (
+        _site_scores
+        if _site_scores is not None else {
+            site.bond: float(site.score)
+            for site in result.sites
+            if site.status == "scored" and site.score is not None
+        }
+    )
 
     n_bond = peptide_start if peptide_start > 0 else None
     c_bond = (
@@ -549,18 +553,32 @@ class CleavagePeptidePredictor(NewModelPredictorMixin):
         if not peptide_list:
             return []
 
-        cache: dict[str, CleavageResult] = {}
-        results: list[PeptideResult] = []
+        full_seqs = []
         for idx, peptide in enumerate(peptide_list):
             nf = n_flank_list[idx] if n_flank_list is not None else ""
             cf = c_flank_list[idx] if c_flank_list is not None else ""
-            full_seq = nf + peptide + cf
-            cleavage_res = cache.get(full_seq)
-            if cleavage_res is None:
-                cleavage_res = self.cleavage_model.predict(full_seq)
-                cache[full_seq] = cleavage_res
+            full_seqs.append((nf, peptide, cf, nf + peptide + cf))
+
+        unique_seqs = list(dict.fromkeys(item[3] for item in full_seqs))
+        batch_fn = getattr(self.cleavage_model, "predict_many", None)
+        if callable(batch_fn):
+            batch_res = list(batch_fn(unique_seqs))
+            cache = dict(zip(unique_seqs, batch_res, strict=True))
+        else:
+            cache = {seq: self.cleavage_model.predict(seq) for seq in unique_seqs}
+        scores_by_seq = {
+            seq: {
+                site.bond: float(site.score)
+                for site in res.sites
+                if site.status == "scored" and site.score is not None
+            }
+            for seq, res in cache.items()
+        }
+
+        results: list[PeptideResult] = []
+        for nf, peptide, cf, full_seq in full_seqs:
             pred = aggregate_bond_cleavage(
-                cleavage_res,
+                cache[full_seq],
                 peptide_start=len(nf),
                 peptide_length=len(peptide),
                 scoring=self.scoring,
@@ -569,6 +587,7 @@ class CleavagePeptidePredictor(NewModelPredictorMixin):
                 kind=self.kind,
                 n_flank=nf,
                 c_flank=cf,
+                _site_scores=scores_by_seq[full_seq],
             )
             results.append(PeptideResult(preds=(pred,)))
         return results
@@ -604,9 +623,20 @@ class CleavagePeptidePredictor(NewModelPredictorMixin):
         if not peptide_lengths:
             raise ValueError("peptide_lengths must be a non-empty list of ints")
 
-        cleavage_by_seq: dict[str, CleavageResult] = {}
-        for seq in dict.fromkeys(sequence_dict.values()):
-            cleavage_by_seq[seq] = self.cleavage_model.predict(seq)
+        unique_seqs = list(dict.fromkeys(sequence_dict.values()))
+        batch_fn = getattr(self.cleavage_model, "predict_many", None)
+        if callable(batch_fn):
+            cleavage_by_seq = dict(zip(unique_seqs, batch_fn(unique_seqs), strict=True))
+        else:
+            cleavage_by_seq = {seq: self.cleavage_model.predict(seq) for seq in unique_seqs}
+        site_scores_by_seq = {
+            seq: {
+                site.bond: float(site.score)
+                for site in res.sites
+                if site.status == "scored" and site.score is not None
+            }
+            for seq, res in cleavage_by_seq.items()
+        }
 
         results: dict[str, list[PeptideResult]] = defaultdict(list)
         for context in _peptide_contexts(sequence_dict, peptide_lengths, flank_length):
@@ -623,6 +653,7 @@ class CleavagePeptidePredictor(NewModelPredictorMixin):
                 offset=context.offset,
                 n_flank=context.n_flank,
                 c_flank=context.c_flank,
+                _site_scores=site_scores_by_seq[full_seq],
             )
             results[context.source_sequence_name].append(
                 PeptideResult(preds=(pred,)))

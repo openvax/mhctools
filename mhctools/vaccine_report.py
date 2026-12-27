@@ -158,6 +158,8 @@ class CleavageTrack:
             threshold=None if threshold is None else float(threshold),
             units=str(value.get("units", "native model output")),
             provenance=str(value.get("provenance", "")),
+            start=int(value.get("start", 0)),
+            conditional_on=value.get("conditional_on"),
         )
 
 
@@ -519,17 +521,17 @@ def select_mhc_windows(construct, mhc_class, maximum=10):
     def add(item):
         span = (item.start, item.end)
         if span in seen or len(selected) >= maximum:
-            return
+            return False
         selected.append(item)
         seen.add(span)
+        return True
 
     intended = [item for item in ordered if _overlaps_intended(item, construct)]
     if intended:
         add(intended[0])
     for allele in dict.fromkeys(item.allele for item in ordered):
         for item in ordered:
-            if item.allele == allele:
-                add(item)
+            if item.allele == allele and add(item):
                 break
     for item in ordered:
         add(item)
@@ -900,12 +902,15 @@ def _render_report_pdf(report, path, maximum_mhc_windows):
                         ax.scatter([bond + 0.5], [y], marker={
                             "matched": "o", "not_matched": "x", "reported": "s"}[status],
                             color=color, s=32)
-                    evidence_note = ""
+                    notes = []
                     if track.evidence:
-                        evidence_note = (track.evidence.unsupported_reason or
-                                         track.evidence.substrate_observation or "")
+                        detail = (track.evidence.unsupported_reason or
+                                  track.evidence.substrate_observation or "")
+                        if detail:
+                            notes.append(detail)
                     if track.conditional_on:
-                        evidence_note = "Conditional: " + track.conditional_on
+                        notes.append("Conditional: " + track.conditional_on)
+                    evidence_note = "; ".join(notes)
                     if evidence_note:
                         ax.text(0.55, y + direction * 0.18, evidence_note,
                                 fontsize=7, color=color, wrap=True)

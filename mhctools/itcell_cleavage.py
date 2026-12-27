@@ -8,6 +8,7 @@ LGPL-2.1 data; attribution, source hashes and license accompany the data.
 from functools import lru_cache
 import hashlib
 import math
+from types import MappingProxyType
 
 from ._resources import load_json_resource
 from .cleavage import (
@@ -44,9 +45,16 @@ def _weights(profile, background):
     totals = [sum(float(v[pos]) for v in counts.values() if v[pos] != "X")
               for pos in range(8)]
     denominator = max(totals) + 20
-    return {aa: tuple(0.0 if value == "X" else
+    return MappingProxyType({aa: tuple(0.0 if value == "X" else
                      math.log2(((float(value) + 1) / denominator) / background[aa])
-                     for value in values) for aa, values in counts.items()}
+                     for value in values) for aa, values in counts.items()})
+
+
+@lru_cache(maxsize=16)
+def _cached_weights(enzyme, minutes):
+    data = _data()
+    profile = data["profiles"]["cat%s_%d_count.txt" % (enzyme, minutes)]
+    return _weights(profile, data["background_frequencies"])
 
 
 class ITCellCleavage(QuantitativeCleavageMixin):
@@ -76,7 +84,7 @@ class ITCellCleavage(QuantitativeCleavageMixin):
         self.removed = 1 if enzyme == "H" else None
         data = _data()
         self.profile = data["profiles"]["cat%s_%d_count.txt" % (enzyme, minutes)]
-        self.weights = _weights(self.profile, data["background_frequencies"])
+        self.weights = _cached_weights(enzyme, minutes)
         self.threshold = 2.0 if enzyme == "H" else 3.0
 
     @staticmethod
@@ -88,7 +96,7 @@ class ITCellCleavage(QuantitativeCleavageMixin):
         return CleavageModel(
             name="itcell-cat%s-%d" % (enzyme.lower(), minutes),
             version="matrix-sha256:" + profile["sha256"],
-            enzyme="Cathepsin " + enzyme, uniprot=UNIPROT[enzyme], species="Homo sapiens",
+            enzyme="CTS" + enzyme, uniprot=UNIPROT[enzyme], species="Homo sapiens",
             compartments=("endosome",), evidence="quantitative_model",
             references=("https://pmc.ncbi.nlm.nih.gov/articles/PMC6219782/",
                         "https://github.com/salilab/itcell-lib", "https://doi.org/10.5281/zenodo.3227044"),

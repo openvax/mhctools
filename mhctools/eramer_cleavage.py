@@ -1,14 +1,26 @@
 """Expose one ERAMER PWM trimming assessment with its exact artifact identity."""
 
 from dataclasses import replace
-import hashlib
-from io import BytesIO
 
 from .cleavage import (
     CleavageModel, CleavageResult, CleavageSite, QuantitativeCleavageMixin,
     coerce_peptide)
 from .artifacts import resolve_artifact_path
 from .eramer import _specificity, load_pwm
+from .optional_backend import sha256_file
+
+_ERAMER_SHA256_CACHE: dict[tuple[str, int, int, int, int, int], str] = {}
+
+
+def _cached_pwm_sha256(path):
+    resolved = path.resolve()
+    stat = resolved.stat()
+    key = (str(resolved), stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
+    digest = _ERAMER_SHA256_CACHE.get(key)
+    if digest is None:
+        digest = sha256_file(resolved)
+        _ERAMER_SHA256_CACHE[key] = digest
+    return digest
 
 
 class ERAMERCleavage(QuantitativeCleavageMixin):
@@ -33,9 +45,8 @@ class ERAMERCleavage(QuantitativeCleavageMixin):
 
     def __init__(self, eramer_home=None, pwm_path=None):
         path = resolve_artifact_path("eramer", pwm_path or eramer_home)
-        data = path.read_bytes()
-        self._weights = load_pwm(BytesIO(data))
-        self.model = replace(self.model, version="pwm-sha256:" + hashlib.sha256(data).hexdigest())
+        self._weights = load_pwm(path)
+        self.model = replace(self.model, version="pwm-sha256:" + _cached_pwm_sha256(path))
 
     def predict(self, peptide):
         """Assess only the initial N-terminal bond; fragments require new input."""

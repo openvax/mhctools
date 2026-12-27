@@ -44,6 +44,7 @@ def annotate_target_cleavage(target, results):
         common = dict(
             model=model.name, model_version=model.version, enzyme=model.enzyme,
             evidence=model.evidence, motif_strictness=model.motif_strictness,
+            rule=model.rule,
             scored_endpoint=model.scored_endpoint, score_name=model.score_name,
             score_units=model.score_units, compartments=model.compartments,
             assay=model.assay, limitations=model.limitations,
@@ -66,7 +67,8 @@ def annotate_target_cleavage(target, results):
                 peptide.sequence[site.bond - 1], bond,
                 peptide.sequence[site.bond], bond + 1)
             site_evidence = (
-                {"match": site.match} if model.evidence == "motif_rule" else
+                {"match": site.match, "reason": site.reason}
+                if model.evidence == "motif_rule" else
                 {"status": site.status, "score": site.score, "reason": site.reason})
             rows.append(dict(**common, bond=site.bond, source_bond=bond,
                              bond_label=label, target_effect=effect, **site_evidence))
