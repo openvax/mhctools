@@ -32,6 +32,8 @@ Cite: Racle et al., *Nat. Biotechnol.* 2019; Racle et al., bioRxiv 2022.
 """
 
 from os.path import exists, join
+from pathlib import Path
+from subprocess import CalledProcessError
 from tempfile import TemporaryDirectory
 
 import pandas as pd
@@ -89,9 +91,22 @@ class MixMHC2pred(BasePredictor):
             alleles,
             default_peptide_lengths=(15,),
             program_name=None):
-        if isinstance(alleles, str):
-            alleles = alleles.split(",")
-        canonical = [parse_allele(a.replace("__", "/")).to_string() for a in alleles]
+        if alleles is None:
+            alleles = []
+        elif isinstance(alleles, str):
+            alleles = [part.strip() for part in alleles.split(",") if part.strip()]
+        else:
+            alleles = list(alleles)
+        if not alleles:
+            raise ValueError("MixMHC2pred requires at least one allele")
+        canonical = []
+        for allele in alleles:
+            if not isinstance(allele, str):
+                raise TypeError("Expected allele name string but got %s" % (type(allele),))
+            # Validate human class-II compatibility upfront rather than failing
+            # later inside predict().
+            to_mixmhc2pred_allele(allele)
+            canonical.append(parse_allele(allele.replace("__", "/")).to_string())
         BasePredictor.__init__(
             self,
             alleles=canonical,
@@ -122,37 +137,67 @@ class MixMHC2pred(BasePredictor):
 
         alleles = list(self.alleles)
         cli_names = [to_mixmhc2pred_allele(a) for a in alleles]
+        unique_cli_names = list(dict.fromkeys(cli_names))
+        unique_peptides = list(dict.fromkeys(peptide_list))
 
         with TemporaryDirectory(prefix="mhctools", suffix="mixmhc2pred") as temp_dir:
             input_file_path = join(temp_dir, "mixmhc2pred_input.txt")
             output_file_path = join(temp_dir, "mixmhc2pred_output.txt")
             with open(input_file_path, "w") as f:
-                f.write("\n".join(peptide_list) + "\n")
+                f.write("\n".join(unique_peptides) + "\n")
 
             args = [
                 self.program_name,
                 "-i", input_file_path,
                 "-o", output_file_path,
-                "-a", *cli_names,
+                "-a", *unique_cli_names,
                 "--no_context",
                 "--extra_out",
             ]
 
             stdout_file_name = join(temp_dir, "stdout.txt")
+
+            def _read_stdout():
+                if not exists(stdout_file_name):
+                    return ""
+                return Path(stdout_file_name).read_text(
+                    encoding="utf-8", errors="replace").strip()
+
             with open(stdout_file_name, "w") as stdout_file:
-                run_command(
-                    args,
-                    suppress_stderr=False,
-                    redirect_stdout_file=stdout_file)
+                try:
+                    run_command(
+                        args,
+                        suppress_stderr=False,
+                        redirect_stdout_file=stdout_file,
+                        redirect_stderr_to_stdout=True)
+                except CalledProcessError as err:
+                    stdout = _read_stdout()
+                    detail = f"; output: {stdout[-2000:]}" if stdout else ""
+                    raise RuntimeError(
+                        "MixMHC2pred failed with exit code %d%s"
+                        % (err.returncode, detail)
+                    ) from err
+            has_output_data = False
             if exists(output_file_path):
-                preds_by_peptide = parse_mixmhc2pred_results(
-                    output_file_path, alleles, cli_names)
+                raw_output = Path(output_file_path).read_text(
+                    encoding="utf-8", errors="replace")
+                has_output_data = any(
+                    line.strip() and not line.lstrip().startswith("#")
+                    for line in raw_output.splitlines())
+            if has_output_data:
+                try:
+                    preds_by_peptide = parse_mixmhc2pred_results(
+                        output_file_path, alleles, cli_names)
+                except pd.errors.EmptyDataError as err:
+                    stdout = _read_stdout()
+                    raise ValueError(
+                        "MixMHC2pred produced empty output for alleles %s; stdout: %s"
+                        % (unique_cli_names, stdout)) from err
             else:
-                with open(stdout_file_name) as f:
-                    stdout = f.read().strip()
+                stdout = _read_stdout()
                 raise ValueError(
                     "MixMHC2pred produced no output for alleles %s; stdout: %s"
-                    % (cli_names, stdout))
+                    % (unique_cli_names, stdout))
 
         missing = [
             peptide for peptide in dict.fromkeys(peptide_list)

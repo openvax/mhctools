@@ -370,6 +370,7 @@ class NetCleave:
                 % _C_FLANK_REQUIRED)
 
         requests, meta = [], []
+        site_to_req_idx = {}
         for i, peptide in enumerate(peptide_list):
             n_flank = n_flank_list[i] if n_flank_list is not None else ""
             c_flank = c_flank_list[i]
@@ -382,10 +383,16 @@ class NetCleave:
                 meta.append((peptide, n_flank, c_flank, None))
                 continue
             self._check_cleavage_residues(peptide, c_flank, index=i)
-            # Score each peptide in its own surrogate protein so its cleavage
-            # site is well-defined regardless of repeats elsewhere.
-            meta.append((peptide, n_flank, c_flank, len(requests)))
-            requests.append((peptide, peptide + c_flank, expected_site))
+            # NetCleave scores only the 7-residue C-terminal cleavage site
+            # (4 peptide C-terminal residues + 3 downstream residues); deduplicate
+            # identical sites while scoring each unique site in its own surrogate
+            # protein so repeats never confuse regex matching.
+            req_idx = site_to_req_idx.get(expected_site)
+            if req_idx is None:
+                req_idx = len(requests)
+                site_to_req_idx[expected_site] = req_idx
+                requests.append((peptide, peptide + c_flank, expected_site))
+            meta.append((peptide, n_flank, c_flank, req_idx))
 
         scores = self._run_netcleave(requests)
 
@@ -444,22 +451,26 @@ class NetCleave:
             n_flank_length=flank_length,
             c_flank_length=max(flank_length, _C_FLANK_REQUIRED))
 
-        # Score each peptide in a surrogate protein (peptide + its downstream
-        # flank). The cleavage site depends only on those residues, so this
-        # matches the full-protein score while keeping each peptide unique in
-        # its row (NetCleave emits one row per regex occurrence).
+        # Score each unique 7-residue C-terminal cleavage site once in a
+        # surrogate protein (peptide + downstream flank). Peptides of different
+        # lengths ending at the same C-terminal bond share the exact same site.
         requests, meta = [], []
+        site_to_req_idx = {}
         for context in contexts:
             expected_site = self._expected_site(context.peptide, context.c_flank)
             if not expected_site:
                 meta.append((context, None))
                 continue
             self._check_cleavage_residues(context.peptide, context.c_flank)
-            meta.append((context, len(requests)))
-            requests.append((
-                context.peptide,
-                context.peptide + context.c_flank,
-                expected_site))
+            req_idx = site_to_req_idx.get(expected_site)
+            if req_idx is None:
+                req_idx = len(requests)
+                site_to_req_idx[expected_site] = req_idx
+                requests.append((
+                    context.peptide,
+                    context.peptide + context.c_flank,
+                    expected_site))
+            meta.append((context, req_idx))
 
         scores = self._run_netcleave(requests)
 

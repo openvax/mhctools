@@ -20,6 +20,7 @@ import shutil
 import signal
 import subprocess
 from subprocess import Popen, CalledProcessError, STDOUT, TimeoutExpired
+import tempfile
 import time
 import sys
 from multiprocessing import cpu_count
@@ -335,6 +336,71 @@ def run_command(args, timeout=None, terminate_grace_seconds=5, **kwargs):
     elapsed_time = time.time() - start_time
     logger.info("%s took %0.4f seconds", args[0], elapsed_time)
 
+class DeferredOutputFile:
+    """File-like output path opened lazily so large command batches do not exhaust FDs.
+
+    Reserves a unique path on disk via ``tempfile.mkstemp`` and closes the
+    descriptor immediately. Subprocess runners open the file right before
+    spawning a child and close it as soon as that child exits; direct
+    ``write``/``seek``/``read``/``close`` calls work transparently for tests
+    and legacy callers.
+    """
+
+    def __init__(self, prefix="", suffix="", dir=None):
+        fd, path = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=dir)
+        os.close(fd)
+        self.name = path
+        self._handle = None
+
+    @property
+    def closed(self):
+        return self._handle is None or self._handle.closed
+
+    def open(self, mode="w+"):
+        if self._handle is None or self._handle.closed:
+            self._handle = open(self.name, mode)
+        return self._handle
+
+    def fileno(self):
+        return self.open("w+").fileno()
+
+    def write(self, data):
+        return self.open("w+").write(data)
+
+    def writelines(self, lines):
+        return self.open("w+").writelines(lines)
+
+    def flush(self):
+        if self._handle is not None and not self._handle.closed:
+            self._handle.flush()
+
+    def seek(self, offset, whence=0):
+        handle = self._handle
+        if handle is None or handle.closed:
+            handle = self.open("r")
+        return handle.seek(offset, whence)
+
+    def read(self, size=-1):
+        handle = self._handle
+        if handle is None or handle.closed:
+            handle = self.open("r")
+        return handle.read(size)
+
+    def close(self):
+        if self._handle is not None:
+            try:
+                self._handle.close()
+            finally:
+                self._handle = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()
+        return False
+
+
 def run_multiple_commands_redirect_stdout(
         multiple_args_dict,
         print_commands=True,
@@ -347,13 +413,15 @@ def run_multiple_commands_redirect_stdout(
 
     On failure or interruption, stop and reap every active command before
     propagating the original error. Commands own their process groups by
-    default so POSIX cleanup also reaches descendants. Output files remain
-    owned by the caller.
+    default so POSIX cleanup also reaches descendants. Caller-owned open
+    output files remain owned by the caller; :class:`DeferredOutputFile`
+    entries are opened right before spawn and closed when each process exits.
 
     Parameters
     ----------
     multiple_args_dict : dict
-        A dictionary whose keys are files and values are args list.
+        A dictionary whose keys are files (open file objects or
+        :class:`DeferredOutputFile` instances) and values are args lists.
         Run each args list as a subprocess and write stdout to the
         corresponding file.
 
@@ -365,8 +433,9 @@ def run_multiple_commands_redirect_stdout(
         if there is no limit, -1 to use max number of processors
 
     polling_freq : float
-        Number of seconds between checking for done processes when
-        at the concurrency limit.
+        Maximum number of seconds between checking for done processes when
+        waiting on active commands. Polling uses adaptive backoff starting at
+        5 ms up to ``polling_freq``.
     """
     assert len(multiple_args_dict) > 0
     assert all(len(args) > 0 for args in multiple_args_dict.values())
@@ -376,47 +445,70 @@ def run_multiple_commands_redirect_stdout(
         logger.debug("Using %d processes", process_limit)
     kwargs.setdefault("terminate_process_group", True)
 
+    max_poll = max(0.0, float(polling_freq))
+    initial_poll = min(0.005, max_poll) if max_poll > 0 else 0.0
+
     start_time = time.time()
     active = []
 
     def _reap_finished():
-        """Remove and wait() on completed processes."""
+        """Remove, wait() on, and close deferred outputs for completed processes."""
         still_running = []
-        for p in active:
+        reaped = False
+        for p, deferred in active:
             if p.poll() is not None:
-                p.wait()
+                reaped = True
+                try:
+                    p.wait()
+                finally:
+                    if deferred is not None:
+                        deferred.close()
             else:
-                still_running.append(p)
+                still_running.append((p, deferred))
         active[:] = still_running
+        return reaped
 
     try:
         for f, args in multiple_args_dict.items():
             # Wait until we're below the limit before starting a new process.
+            poll_delay = initial_poll
             while process_limit and len(active) >= process_limit:
-                _reap_finished()
-                if len(active) >= process_limit:
-                    time.sleep(polling_freq)
+                if _reap_finished():
+                    poll_delay = initial_poll
+                elif len(active) >= process_limit and poll_delay > 0:
+                    time.sleep(poll_delay)
+                    poll_delay = min(poll_delay * 2.0, max_poll)
 
-            p = AsyncProcess(args, redirect_stdout_file=f, **kwargs)
+            deferred = f if isinstance(f, DeferredOutputFile) else None
+            stdout_handle = deferred.open("w+") if deferred is not None else f
+            p = AsyncProcess(args, redirect_stdout_file=stdout_handle, **kwargs)
             # Register before startup/logging so either failure cleans up all
             # children, including the command that has just started.
-            active.append(p)
+            active.append((p, deferred))
             if print_commands:
                 logger.debug("Running command: %s", " ".join(p.args))
             p.start()
 
         # Observe failures in any position without blocking on an earlier job.
+        poll_delay = initial_poll
         while active:
-            _reap_finished()
-            if active:
-                time.sleep(polling_freq)
+            if _reap_finished():
+                poll_delay = initial_poll
+            elif active and poll_delay > 0:
+                time.sleep(poll_delay)
+                poll_delay = min(poll_delay * 2.0, max_poll)
     except BaseException as error:
-        for p in active:
+        for p, deferred in active:
             if p.process is not None:
                 try:
                     p._terminate(grace_seconds=5)
                 except BaseException as cleanup_error:
                     error.add_note("Cleanup failed for %s: %s" % (p.cmd, cleanup_error))
+            if deferred is not None:
+                try:
+                    deferred.close()
+                except BaseException as close_error:
+                    error.add_note("Close failed for %s: %s" % (deferred.name, close_error))
         raise
 
     elapsed_time = time.time() - start_time

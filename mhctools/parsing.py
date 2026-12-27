@@ -12,6 +12,7 @@
 
 """Stdout parsers for NetMHC, NetMHCpan, NetMHCIIpan, NetMHCcons, and NetMHCstabpan."""
 
+from collections import defaultdict
 import logging
 import math
 import re
@@ -230,6 +231,28 @@ def valid_affinity(x):
         return False
     return x > 0
 
+def resolve_sequence_key(key, sequence_key_mapping, *, strict=False):
+    """Map a predictor sequence identifier back to the caller's source name.
+
+    Handles ``defaultdict`` factories (such as ``defaultdict(lambda: "seq")``)
+    even when the dict is empty, so default peptide-mode names like
+    ``"PEPLIST"`` or ``"Sequence"`` are mapped instead of leaking through.
+    """
+    if sequence_key_mapping is None:
+        return key
+    if isinstance(sequence_key_mapping, defaultdict):
+        if key in sequence_key_mapping:
+            return sequence_key_mapping[key]
+        if sequence_key_mapping.default_factory is not None:
+            return sequence_key_mapping.default_factory()
+        return key
+    if not sequence_key_mapping:
+        return key
+    if strict:
+        return sequence_key_mapping[key]
+    return sequence_key_mapping.get(key, key)
+
+
 def parse_stdout(
         stdout,
         prediction_method_name,
@@ -313,12 +336,7 @@ def parse_stdout(
             ic50 = _try_float(fields[ic50_index])
 
         key = str(fields[key_index])
-        if sequence_key_mapping:
-            original_key = sequence_key_mapping[key]
-        else:
-            # if sequence_key_mapping isn't provided then let's assume it's the
-            # identity function
-            original_key = key
+        original_key = resolve_sequence_key(key, sequence_key_mapping, strict=True)
 
         # A native score cannot establish that a corrupt measurement is valid.
         binding_predictions.append(BindingPrediction(
@@ -351,6 +369,7 @@ def parse_netmhc3_stdout(
     3  NKFFFQQQQ         0.050        29197                         A2 HLA-A02:01
     --------------------------------------------------------------------------------------------------
     """
+    check_stdout_error(stdout, "NetMHC-3")
     return parse_stdout(
         stdout=stdout,
         prediction_method_name=prediction_method_name,
@@ -388,6 +407,7 @@ def parse_netmhc4_stdout(
       219    HLA-A0201    QLLRDNLTL    QLLRDNLTL      0      0      0      0      0    QLLRDNLTL 143B_BOVIN_P293         0.527       167.10     1.50 <= WB
     -----------------------------------------------------------------------------------
     """
+    check_stdout_error(stdout, "NetMHC-4")
     return parse_stdout(
         stdout=stdout,
         prediction_method_name=prediction_method_name,
@@ -428,6 +448,7 @@ def parse_netmhcpan28_stdout(
      11  HLA-A*02:03    HIIIASSSL   id0         0.515       189.74    4.00 <= WB
     """
     check_stdout_error(stdout, "NetMHCpan-2.8")
+    check_stdout_error(stdout, "NetMHCcons")
     return parse_stdout(
         stdout=stdout,
         prediction_method_name=prediction_method_name,
@@ -456,6 +477,7 @@ def parse_netmhcpan3_stdout(
     2  HLA-B*18:01        FCQLAKTY  F-CQLAKTY  0  0  0  1  1     FCQLAKTY     sequence0_0 0.07993 21056.5   13.00
     """
 
+    check_stdout_error(stdout, "NetMHCpan-3")
     # the offset specified in "pos" (at index 0) is 1-based instead of 0-based. we adjust it to be
     # 0-based, as in all the other netmhc predictors supported by this library.
     transforms = {
@@ -503,6 +525,7 @@ def parse_netmhcpan4_stdout(
     Protein PEPLIST. Allele HLA-A*02:01. Number of high binders 0. Number of weak binders 0. Number of peptides 1
     """
 
+    check_stdout_error(stdout, "NetMHCpan-4")
     validate_netmhcpan_mode(_find_header_fields(stdout), mode)
     # the offset specified in "pos" (at index 0) is 1-based instead of 0-based. we adjust it to be
     # 0-based, as in all the other netmhc predictors supported by this library.
@@ -544,6 +567,7 @@ def parse_netmhcpan41_stdout(
 	-----------------------------------------------------------------------------------
     """
 
+    check_stdout_error(stdout, "NetMHCpan-4.1")
     validate_netmhcpan_mode(_find_header_fields(stdout), mode)
     # the offset specified in "pos" (at index 0) is 1-based instead of 0-based. we adjust it to be
     # 0-based, as in all the other netmhc predictors supported by this library.
@@ -654,7 +678,7 @@ def validate_netmhcpan_mode(header_fields, mode):
         raise ValueError(f"NetMHCpan output lacks requested {mode} columns")
 
 
-def parse_netmhcpan_to_preds(
+def _parse_netmhcpan_rows(
         stdout,
         predictor_name="netMHCpan",
         predictor_version="",
@@ -662,33 +686,7 @@ def parse_netmhcpan_to_preds(
         allele_normalizer=normalize_allele_name_or_raw,
         *,
         mode=None):
-    """
-    Auto-detecting parser for NetMHCpan output. Returns list[Prediction].
-
-    Reads the header line between dash separators to determine column
-    positions. Supports NetMHCpan 2.8, 3.0, 4.0, and 4.1.
-
-    For NetMHCpan 4.1 (which has both EL and BA columns), emits both
-    a pMHC_affinity Prediction and a pMHC_presentation Prediction per data row.
-
-    Parameters
-    ----------
-    stdout : str
-
-    predictor_name : str
-
-    predictor_version : str
-        If empty, auto-detected from stdout.
-
-    sequence_key_mapping : dict or None
-
-    mode : str, optional
-        Require the indicated measurement but retain all available kinds.
-
-    Returns
-    -------
-    list of Prediction
-    """
+    """Parse NetMHCpan stdout into one tuple of Prediction(s) per data row."""
     check_stdout_error(stdout, "NetMHCpan")
 
     header_fields = _find_header_fields(stdout)
@@ -752,7 +750,7 @@ def parse_netmhcpan_to_preds(
             model_name="netmhcpan",
         )
 
-    preds = []
+    rows = []
     for fields in split_stdout_lines(stdout):
         # Optional trailing bind-level tokens (<=, WB, SB) may appear
         # after the last numeric column; they are harmless because the
@@ -765,9 +763,7 @@ def parse_netmhcpan_to_preds(
         peptide = str(fields[peptide_index])
         allele = allele_normalizer(str(fields[allele_index]))
 
-        key = str(fields[key_index])
-        if sequence_key_mapping:
-            key = sequence_key_mapping.get(key, key)
+        key = resolve_sequence_key(str(fields[key_index]), sequence_key_mapping)
 
         if has_el and has_ba_separate:
             # NetMHCpan 4.1: emit BOTH affinity and presentation Preds
@@ -777,43 +773,45 @@ def parse_netmhcpan_to_preds(
             ba_rank = _safe_float(fields, field_index.get('%Rank_BA'))
             ic50 = _safe_float(fields, field_index.get('Aff(nM)'))
 
-            preds.append(make_pred(
-                kind=Kind.pMHC_affinity,
-                score=_affinity_score(ic50, ba_score),
-                peptide=peptide,
-                allele=allele,
-                key=key,
-                offset=offset,
-                value=ic50,
-                percentile_rank=ba_rank))
-            preds.append(make_pred(
-                kind=Kind.pMHC_presentation,
-                score=el_score if el_score is not None else 0.0,
-                peptide=peptide,
-                allele=allele,
-                key=key,
-                offset=offset,
-                percentile_rank=el_rank))
+            rows.append((
+                make_pred(
+                    kind=Kind.pMHC_affinity,
+                    score=_affinity_score(ic50, ba_score),
+                    peptide=peptide,
+                    allele=allele,
+                    key=key,
+                    offset=offset,
+                    value=ic50,
+                    percentile_rank=ba_rank),
+                make_pred(
+                    kind=Kind.pMHC_presentation,
+                    score=el_score if el_score is not None else 0.0,
+                    peptide=peptide,
+                    allele=allele,
+                    key=key,
+                    offset=offset,
+                    percentile_rank=el_rank),
+            ))
 
         elif has_el and not has_ba_separate:
             # NetMHCpan 4.1 EL-only (no -BA flag) or 4.0 EL mode
             el_score = _safe_float(fields, field_index.get('Score_EL', field_index.get('Score')))
             el_rank = _safe_float(fields, field_index.get('%Rank_EL', field_index.get('%Rank')))
-            preds.append(make_pred(
+            rows.append((make_pred(
                 kind=Kind.pMHC_presentation,
                 score=el_score if el_score is not None else 0.0,
                 peptide=peptide,
                 allele=allele,
                 key=key,
                 offset=offset,
-                percentile_rank=el_rank))
+                percentile_rank=el_rank),))
 
         elif has_log_score:
             # NetMHCpan 2.8: 1-log50k(aff), Affinity(nM), %Rank
             raw_score = _safe_float(fields, field_index['1-log50k(aff)'])
             ic50 = _safe_float(fields, field_index.get('Affinity(nM)'))
             rank = _safe_float(fields, field_index.get('%Rank'))
-            preds.append(make_pred(
+            rows.append((make_pred(
                 kind=Kind.pMHC_affinity,
                 score=_affinity_score(ic50, raw_score),
                 peptide=peptide,
@@ -821,7 +819,7 @@ def parse_netmhcpan_to_preds(
                 key=key,
                 offset=offset,
                 value=ic50,
-                percentile_rank=rank))
+                percentile_rank=rank),))
 
         elif has_plain_score:
             # NetMHCpan 3.0 or 4.0 BA mode: Score, Aff(nM), %Rank
@@ -831,7 +829,7 @@ def parse_netmhcpan_to_preds(
 
             if ic50 is not None:
                 # BA mode — has affinity
-                preds.append(make_pred(
+                rows.append((make_pred(
                     kind=Kind.pMHC_affinity,
                     score=_affinity_score(ic50, raw_score),
                     peptide=peptide,
@@ -839,22 +837,67 @@ def parse_netmhcpan_to_preds(
                     key=key,
                     offset=offset,
                     value=ic50,
-                    percentile_rank=rank))
+                    percentile_rank=rank),))
             else:
                 # 4.0 EL mode — Score and %Rank only, no Aff(nM)
-                preds.append(make_pred(
+                rows.append((make_pred(
                     kind=Kind.pMHC_presentation,
                     score=raw_score if raw_score is not None else 0.0,
                     peptide=peptide,
                     allele=allele,
                     key=key,
                     offset=offset,
-                    percentile_rank=rank))
+                    percentile_rank=rank),))
         else:
             raise ValueError(
                 "Could not determine score columns from header: %s" % header_fields)
 
-    return preds
+    return rows
+
+
+def parse_netmhcpan_to_preds(
+        stdout,
+        predictor_name="netMHCpan",
+        predictor_version="",
+        sequence_key_mapping=None,
+        allele_normalizer=normalize_allele_name_or_raw,
+        *,
+        mode=None):
+    """
+    Auto-detecting parser for NetMHCpan output. Returns list[Prediction].
+
+    Reads the header line between dash separators to determine column
+    positions. Supports NetMHCpan 2.8, 3.0, 4.0, and 4.1.
+
+    For NetMHCpan 4.1 (which has both EL and BA columns), emits both
+    a pMHC_affinity Prediction and a pMHC_presentation Prediction per data row.
+
+    Parameters
+    ----------
+    stdout : str
+
+    predictor_name : str
+
+    predictor_version : str
+        If empty, auto-detected from stdout.
+
+    sequence_key_mapping : dict or None
+
+    mode : str, optional
+        Require the indicated measurement but retain all available kinds.
+
+    Returns
+    -------
+    list of Prediction
+    """
+    rows = _parse_netmhcpan_rows(
+        stdout=stdout,
+        predictor_name=predictor_name,
+        predictor_version=predictor_version,
+        sequence_key_mapping=sequence_key_mapping,
+        allele_normalizer=allele_normalizer,
+        mode=mode)
+    return [pred for row_preds in rows for pred in row_preds]
 
 
 def parse_netmhcpan_stdout(
@@ -869,28 +912,22 @@ def parse_netmhcpan_stdout(
 
     For new code, use parse_netmhcpan_to_preds() instead.
     """
-    preds = parse_netmhcpan_to_preds(
+    rows = _parse_netmhcpan_rows(
         stdout=stdout,
         predictor_name=prediction_method_name,
         sequence_key_mapping=sequence_key_mapping,
         allele_normalizer=allele_normalizer,
         mode=mode)
 
-    # For compat, pick one Prediction per data row based on mode
+    # For compat, pick one Prediction per data row based on mode without
+    # collapsing distinct rows that share (peptide, allele, offset, source).
     if mode == "elution_score":
         keep_kind = Kind.pMHC_presentation
     else:
         keep_kind = Kind.pMHC_affinity
 
-    # Group by row key, prefer keep_kind
-    from collections import defaultdict
-    by_row = defaultdict(list)
-    for pred in preds:
-        row_key = (pred.peptide, pred.allele, pred.offset, pred.source_sequence_name)
-        by_row[row_key].append(pred)
-
     results = []
-    for row_preds in by_row.values():
+    for row_preds in rows:
         preferred = [p for p in row_preds if p.kind == keep_kind]
         if mode is not None and not preferred:
             raise ValueError(f"NetMHCpan row lacks requested {mode} measurement")
@@ -926,6 +963,7 @@ def parse_netmhccons_stdout(
      10  HLA-A*02:03    THIIIASSS   id0         0.040     32361.18   50.00
      11  HLA-A*02:03    HIIIASSSL   id0         0.515       189.74    4.00 <= WB
     """
+    check_stdout_error(stdout, "NetMHCcons")
     return parse_stdout(
         stdout=stdout,
         prediction_method_name=prediction_method_name,
@@ -1122,9 +1160,10 @@ def parse_netmhciipan43_stdout(
 
     # NetMHCIIpan 4.3 introduced an extra "Inverted" column and swapped
     # "%Rank_BA"/"Affinity(nM)" order compared to 4.0.
-    # This parser is intentionally tolerant and can handle either layout,
-    # since some installations expose the same executable name across versions.
-    uses_v43_layout = " Inverted " in stdout
+    # Inspect the parsed table header (not banner comments or file paths) so
+    # this parser stays tolerant across versions without false positives.
+    header_fields = _find_header_fields(stdout)
+    uses_v43_layout = bool(header_fields and "Inverted" in header_fields)
 
     if uses_v43_layout:
         key_index = 7

@@ -33,7 +33,8 @@ AUC 0.5-0.65) — a prioritization aid, not ground truth.
 """
 
 from os.path import exists, join
-from subprocess import TimeoutExpired
+from pathlib import Path
+from subprocess import CalledProcessError, TimeoutExpired
 from tempfile import mkdtemp
 
 import pandas as pd
@@ -92,6 +93,8 @@ class PRIME(BasePredictor):
             max_peptide_length=14,
             allow_X_in_peptides=False,
             allow_lowercase_in_peptides=False)
+        if not self.alleles:
+            raise ValueError("PRIME requires at least one allele")
         self.program_name = (
             program_name or resolve_manual_executable("prime") or "PRIME")
         self.mixmhcpred_path = mixmhcpred_path
@@ -162,13 +165,14 @@ class PRIME(BasePredictor):
         # PRIME accepts HLA-A*02:01 etc.; normalize for a stable identity that
         # matches the allele strings we hand back in each Prediction.
         alleles = [normalize_allele_name(a) for a in self.alleles]
+        unique_peptides = list(dict.fromkeys(peptide_list))
 
         temp_dir = mkdtemp(prefix="mhctools", suffix="prime")
         input_file_path = join(temp_dir, "prime_input.txt")
         output_file_path = join(temp_dir, "prime_output.txt")
         stdout_file_path = join(temp_dir, "prime_stdout.txt")
         with open(input_file_path, "w") as f:
-            f.write("\n".join(peptide_list) + "\n")
+            f.write("\n".join(unique_peptides) + "\n")
 
         args = [
             self.program_name,
@@ -177,6 +181,12 @@ class PRIME(BasePredictor):
             "-a", ",".join(alleles),
         ]
         args += ["-mix", mixmhcpred_executable]
+
+        def _read_stdout():
+            if not exists(stdout_file_path):
+                return ""
+            return Path(stdout_file_path).read_text(
+                encoding="utf-8", errors="replace").strip()
 
         with CleanupFiles(
                 filenames=[input_file_path, output_file_path, stdout_file_path],
@@ -187,17 +197,36 @@ class PRIME(BasePredictor):
                         args,
                         suppress_stderr=False,
                         redirect_stdout_file=stdout_file,
+                        redirect_stderr_to_stdout=True,
                         timeout=self.timeout,
                         terminate_process_group=True,
                         env=environment)
                 except TimeoutExpired as err:
                     raise RuntimeError(
                         "PRIME timed out after %s seconds" % self.timeout) from err
+                except CalledProcessError as err:
+                    stdout = _read_stdout()
+                    detail = f"; output: {stdout[-2000:]}" if stdout else ""
+                    raise RuntimeError(
+                        "PRIME failed with exit code %d%s" % (err.returncode, detail)
+                    ) from err
+            has_output_data = False
             if exists(output_file_path):
-                preds_by_peptide = parse_prime_results(output_file_path, alleles)
+                raw_output = Path(output_file_path).read_text(
+                    encoding="utf-8", errors="replace")
+                has_output_data = any(
+                    line.strip() and not line.lstrip().startswith("#")
+                    for line in raw_output.splitlines())
+            if has_output_data:
+                try:
+                    preds_by_peptide = parse_prime_results(output_file_path, alleles)
+                except pd.errors.EmptyDataError as err:
+                    stdout = _read_stdout()
+                    raise ValueError(
+                        "PRIME produced empty output for alleles %s; stdout: %s"
+                        % (alleles, stdout)) from err
             else:
-                with open(stdout_file_path) as f:
-                    stdout = f.read().strip()
+                stdout = _read_stdout()
                 raise ValueError(
                     "PRIME produced no output for alleles %s; stdout: %s"
                     % (alleles, stdout))

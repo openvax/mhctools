@@ -679,13 +679,17 @@ class MixMHCpred(BasePredictor):
             allowed = [p for p in peptide_list if "C" not in p]
         else:
             allowed = peptide_list
-        predicted = iter(self.predict_detailed(allowed).predictions)
+        unique_allowed = list(dict.fromkeys(allowed))
+        by_peptide = {}
+        if unique_allowed:
+            detailed = self.predict_detailed(unique_allowed)
+            by_peptide = dict(zip(unique_allowed, detailed.predictions, strict=True))
         results = []
         for peptide in peptide_list:
             if self.exclude_peptides_with_cysteine and "C" in peptide:
                 results.append(PeptideResult())
             else:
-                results.append(next(predicted))
+                results.append(PeptideResult(preds=tuple(by_peptide[peptide].preds)))
         return results
 
     def predict_peptides(self, peptides):

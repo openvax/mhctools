@@ -1,10 +1,10 @@
 """Class I and II predictors with separately verified source and checkpoint releases."""
 
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
-import shutil
 import tempfile
 
 from mhcgnomes import ParseError
@@ -12,7 +12,7 @@ from mhcgnomes import ParseError
 from .allele_formats import checkpoint_allele_key, parse_allele
 from .artifacts import artifact_status, fetch, inference_source
 from .model_bundles import BUNDLES, SOURCES
-from .optional_backend import run_python_sidecar, sha256_file
+from .optional_backend import run_python_sidecar
 from .pred import Kind, MeasurementContext, PeptideResult, Prediction, peptide_results_dataframe
 from .process_helpers import resolve_sidecar_python
 from .unsupported_residue import UnsupportedResidueError
@@ -48,8 +48,12 @@ def run_checkpoint(status, pairs, checkpoint="", *, python=None, data_dir=None, 
                          if Path(filename).parent == Path("data"))
         for src, target, spec in files:
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, target)
-            if sha256_file(target) != spec["sha256"]:
+            digest = hashlib.sha256()
+            with src.open("rb") as reader, target.open("wb") as writer:
+                for chunk in iter(lambda: reader.read(1024 * 1024), b""):
+                    digest.update(chunk)
+                    writer.write(chunk)
+            if digest.hexdigest() != spec["sha256"]:
                 raise ValueError(f"Invalid SHA-256 for {src}. Run mhctools fetch {name} --runtime.")
         (work / "pairs.json").write_text(json.dumps(pairs))
         environment = dict(os.environ, TORCH_FORCE_WEIGHTS_ONLY_LOAD="1",
