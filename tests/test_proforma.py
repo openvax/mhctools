@@ -602,3 +602,24 @@ def test_substrate_reference_distinguishes_attachments():
     assert chemical_form_key(unattached) != chemical_form_key(attached)
     with pytest.raises(ValueError, match="attachments"):
         thop1.predict(attached)
+
+
+def test_hitlist_token_splitting_and_cv_localized_edge_cases():
+    from mhctools.proforma import parse_hitlist_peptidoform, split_hitlist_tokens
+
+    assert split_hitlist_tokens(",") == []
+    assert split_hitlist_tokens("OX:M5;,") == ["OX:M5"]
+    assert split_hitlist_tokens("S2:PHOS,S5") == ["S2:PHOS", "S5"]
+    assert split_hitlist_tokens("UNIMOD:35,M5") == ["UNIMOD:35", "M5"]
+    assert split_hitlist_tokens("UNIMOD:35:M5,M7") == ["UNIMOD:35:M5", "UNIMOD:35:M7"]
+
+    trailing = parse_hitlist_peptidoform("SIINMFEKL", "OX:M5;,")
+    assert trailing.modifications == ((5, "Oxidation"),)
+
+    cv_localized = parse_hitlist_peptidoform("SIINMFEKL", "UNIMOD:35:M5")
+    assert cv_localized.modifications == ((5, "Oxidation"),)
+    assert cv_localized.unlocalized_modifications == ()
+
+    cv_multi = parse_hitlist_peptidoform("SIINMFMKL", "UNIMOD:35:M5,M7")
+    assert cv_multi.modifications == ((5, "Oxidation"), (7, "Oxidation"))
+    assert cv_multi.unlocalized_modifications == ()

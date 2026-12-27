@@ -70,7 +70,7 @@ def write_fasta_records(target, records):
                 raise TypeError("FASTA headers must be strings")
             if not isinstance(sequence, str):
                 raise TypeError("FASTA sequences must be strings")
-            clean_header = header.replace("\n", "").strip()
+            clean_header = header.replace("\r", "").replace("\n", "").strip()
             handle.write(">%s\n%s\n" % (clean_header, sequence))
 
 

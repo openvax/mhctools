@@ -1111,3 +1111,50 @@ def test_repeated_sequences_must_match_echoed_flanks(side):
             lambda: model.predict_proteins({"repeat": "AAAA"})):
         with pytest.raises(ValueError, match="flank"):
             predict()
+
+
+def test_matrix_half_life_rejects_mixed_contexts_and_best_by_validates_legacy_fields():
+    from mhctools.pred import MeasurementContext, aligned_peptide_results
+
+    p_hours = Prediction(
+        kind=Kind.peptide_half_life,
+        score=2.0,
+        value=2.0,
+        peptide="SIINFEKL",
+        measurement_context=MeasurementContext(
+            estimate_type="ml_predicted", matrix="human serum", unit="hours", transform="linear"
+        ),
+    )
+    p_log10 = Prediction(
+        kind=Kind.peptide_half_life,
+        score=3.5,
+        peptide="SIINFEKL",
+        measurement_context=MeasurementContext(
+            estimate_type="ml_predicted", matrix="human serum", score_semantics="log10_seconds"
+        ),
+    )
+    mixed = PeptideResult(preds=(p_hours, p_log10))
+    with pytest.raises(ValueError, match="multiple measurement contexts"):
+        _ = mixed.serum_half_life
+
+    with pytest.raises(ValueError, match="best_direction undefined for field 'bogus'"):
+        PeptideResult(preds=(p_hours,)).best_by(Kind.serum_half_life, "bogus")
+    assert PeptideResult(preds=(p_hours,)).best_by(Kind.serum_half_life, "value") == p_hours
+
+    # aligned_peptide_results accepts canonicalized flanks matching lowercase/whitespace inputs.
+    echo = PeptideResult(preds=(
+        Prediction(kind=Kind.antigen_processing, score=0.5, peptide="SIINFEKL",
+                   n_flank="AAA", c_flank="GGG"),
+    ))
+    checked = list(aligned_peptide_results(
+        [" siinfekl "], [echo], n_flanks=[" aaa "], c_flanks=[" ggg "],
+    ))
+    assert checked == [echo]
+
+
+def test_write_fasta_records_strips_carriage_returns(tmp_path):
+    from mhctools._fasta import read_fasta_records, write_fasta_records
+
+    fasta = tmp_path / "records.fasta"
+    write_fasta_records(fasta, [("seq1\rINJECTED\n", "SIINFEKL")])
+    assert list(read_fasta_records(fasta)) == [("seq1INJECTED", "SIINFEKL")]

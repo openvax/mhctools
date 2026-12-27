@@ -1053,3 +1053,78 @@ def test_table_and_info_survive_publication_failure(tmp_path, monkeypatch, capsy
     assert "metadata failure" in captured.err
     assert "Wrote" not in captured.out
     assert {p: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+def test_predict_table_cleans_missing_markers_in_flanks_and_preserves_canonical_aa(tmp_path):
+    source, output = tmp_path / "in.csv", tmp_path / "out.csv"
+    source.write_text(
+        "peptide,n_flank,c_flank\n"
+        "SIINFEKLA,NA,NaN\n"
+        "SIINFEKLA,,\n"
+        "SIINFEKLA,NAN,INF\n"
+    )
+    cli_main([
+        "--input", str(source), "--out", str(output),
+        "--predictor", "tap-smm:tap:tap_transport",
+    ])
+    with output.open() as handle:
+        rows = list(csv.DictReader(handle))
+    # Original CSV cells remain verbatim on export.
+    assert rows[0]["n_flank"] == "NA"
+    assert rows[0]["c_flank"] == "NaN"
+    assert rows[2]["n_flank"] == "NAN"
+    assert rows[2]["c_flank"] == "INF"
+    # NA/NaN missing markers produce the exact same TAP score as blank flanks,
+    # whereas canonical uppercase amino-acid flanks ("NAN"/"INF") are scored as real flanks.
+    assert rows[0]["tap"] == rows[1]["tap"]
+    assert rows[2]["tap"] != rows[1]["tap"]
+
+
+def test_predict_table_cleans_missing_markers_in_alt_tpm_and_reference_peptide(
+        tmp_path, monkeypatch):
+    from mhctools.cli import args as cli_args
+    from mhctools.pred import Kind, PeptideResult, Prediction
+
+    seen_calls = []
+
+    class _StubPresentation:
+        def __init__(self, alleles=None):
+            self.alleles = alleles or []
+
+        def kind_support(self):
+            return {Kind.pMHC_presentation: {"mhc_dependence": "single_allele", "mhc_class": "I"}}
+
+        def predict(self, peptides, n_flanks=None, c_flanks=None, *, alt_tpm=None):
+            seen_calls.append((list(peptides), list(alt_tpm or [])))
+            return [
+                PeptideResult(preds=(
+                    Prediction(
+                        kind=Kind.pMHC_presentation,
+                        score=0.5 if tpm is None else 0.9,
+                        peptide=p,
+                        allele="HLA-A*02:01",
+                        predictor_name="stub_pres",
+                    ),
+                ))
+                for p, tpm in zip(peptides, alt_tpm or [None] * len(peptides))
+            ]
+
+    monkeypatch.setitem(cli_args.mhc_predictors, "class1-presentation", _StubPresentation)
+    source, output = tmp_path / "in.csv", tmp_path / "out.csv"
+    source.write_text(
+        "peptide,allele,alt_tpm,reference_peptide\n"
+        "SIINFEKLA,HLA-A*02:01,NA,NaN\n"
+        "SIINFEKLA,HLA-A*02:01,NaN,NA\n"
+        "SIINFEKLA,HLA-A*02:01,12.5,SIINFEKLV\n"
+    )
+    cli_main([
+        "--input", str(source), "--out", str(output),
+        "--alleles-column", "allele",
+        "--predictor", "class1-presentation:pres:presentation",
+    ])
+    with output.open() as handle:
+        rows = list(csv.DictReader(handle))
+    assert [row["alt_tpm"] for row in rows] == ["NA", "NaN", "12.5"]
+    assert [row["reference_peptide"] for row in rows] == ["NaN", "NA", "SIINFEKLV"]
+    assert [float(row["pres"]) for row in rows] == [0.5, 0.5, 0.9]
+    assert seen_calls == [(["SIINFEKLA", "SIINFEKLA"], [None, 12.5])]

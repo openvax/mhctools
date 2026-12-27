@@ -777,10 +777,15 @@ class PeptideResult:
                  or pred.measurement_context.matrix.lower().endswith(
                      " " + matrix))
         ]
+        if not candidates:
+            return None
+        contexts = {pred.measurement_context for pred in candidates}
+        if len(contexts) != 1:
+            raise ValueError(
+                f"{matrix} half-life results span multiple measurement contexts")
         return max(
             candidates,
             key=lambda pred: pred.score if pred.score is not None else float("-inf"),
-            default=None,
         )
 
     @property
@@ -933,6 +938,11 @@ class PeptideResult:
         original_kind = kind
         kind = canonical_kind(kind)
         if original_kind in _LEGACY_HALF_LIFE_CONTEXT:
+            if field not in ("score", "percentile_rank", "value"):
+                known = sorted(FIELD_BEST_DIRECTIONS) + ["value"]
+                raise ValueError(
+                    f"best_direction undefined for field {field!r}. Known: {known}."
+                )
             op = min if field == "percentile_rank" else max
         else:
             op = reduce_op(kind, field)
@@ -1067,7 +1077,12 @@ def aligned_peptide_results(peptides, results, *, n_flanks=None, c_flanks=None):
             if contexts:
                 for position, field in enumerate(contexts, start=2):
                     reported = getattr(prediction, field)
-                    if reported and reported != row[position]:
+                    expected_flank = (
+                        row[position].strip().upper()
+                        if isinstance(row[position], str) else row[position]
+                    )
+                    if (reported and reported != row[position]
+                            and reported.strip().upper() != expected_flank):
                         raise ValueError(
                             f"Prediction at index {index} for {expected!r} expected "
                             f"{field} {row[position]!r}, received {reported!r}")

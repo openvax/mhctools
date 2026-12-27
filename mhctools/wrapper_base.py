@@ -21,9 +21,11 @@ across the standalone wrappers (``predict_dataframe``, ``supported_kinds``,
 allele-independent ``kind_support`` shape used by Calis, DeepTAP, and ERAMER.
 """
 
+from collections.abc import Iterable
 import inspect
 from typing import TYPE_CHECKING, Any
 
+from ._validation import normalize_flanks, normalize_peptides
 from .pred import peptide_results_dataframe
 
 
@@ -44,10 +46,8 @@ class NewModelPredictorMixin:
 
     @staticmethod
     def _normalize_peptides(peptides):
-        """Accept a single string or an iterable; strip + upper-case each."""
-        if isinstance(peptides, str):
-            peptides = [peptides]
-        return [str(p).strip().upper() for p in peptides]
+        """Accept a single string or an iterable of strings; strip + upper-case each."""
+        return normalize_peptides(peptides)
 
     def predict_dataframe(self, peptides, sample_name="", n_flanks=None,
                           c_flanks=None, **kwargs):
@@ -55,17 +55,36 @@ class NewModelPredictorMixin:
 
         Forwards ``n_flanks``, ``c_flanks``, and any extra keyword arguments
         (such as ``reference_peptides``, ``variant_positions``, or
-        ``abundances``) when ``predict()`` accepts them.
+        ``abundances``) when ``predict()`` accepts them. When ``n_flanks`` or
+        ``c_flanks`` are supplied for a predictor whose ``predict()`` does not
+        accept flanking arguments, their types and alignment against
+        ``peptides`` are still validated before calling ``predict()``.
         """
+        if not isinstance(sample_name, str):
+            raise TypeError(
+                f"sample_name must be str, got {type(sample_name).__name__}")
         sig = inspect.signature(self.predict)
         params = sig.parameters
         accepts_var_kw = any(
             p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
         )
         call_kwargs = dict(kwargs)
-        if n_flanks is not None and (accepts_var_kw or "n_flanks" in params):
+        accepts_n = accepts_var_kw or "n_flanks" in params
+        accepts_c = accepts_var_kw or "c_flanks" in params
+        if (n_flanks is not None and not accepts_n) or (
+                c_flanks is not None and not accepts_c):
+            if isinstance(peptides, str) or not isinstance(peptides, Iterable):
+                peptide_count = 1
+            else:
+                peptides = list(peptides)
+                peptide_count = len(peptides)
+            if n_flanks is not None and not accepts_n:
+                normalize_flanks(n_flanks, peptide_count, name="n_flanks")
+            if c_flanks is not None and not accepts_c:
+                normalize_flanks(c_flanks, peptide_count, name="c_flanks")
+        if n_flanks is not None and accepts_n:
             call_kwargs["n_flanks"] = n_flanks
-        if c_flanks is not None and (accepts_var_kw or "c_flanks" in params):
+        if c_flanks is not None and accepts_c:
             call_kwargs["c_flanks"] = c_flanks
         return peptide_results_dataframe(
             self.predict(peptides, **call_kwargs), sample_name)

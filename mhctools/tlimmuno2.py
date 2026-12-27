@@ -293,7 +293,7 @@ def parse_tlimmuno2_results(filename):
     -------
     dict mapping (peptide, allele_key) -> (score, percentile_rank)
     """
-    df = pd.read_csv(filename)
+    df = pd.read_csv(filename, keep_default_na=False)
     for column in ("pep", "HLA", "prediction", "Rank"):
         if column not in df.columns:
             raise ValueError(

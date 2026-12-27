@@ -245,3 +245,37 @@ def test_timepoint_requires_units_and_context_is_descriptive_only():
         PeptideContext(timepoint=1.0)
     assert not hasattr(PeptideContext(), "recommended_route")
     assert not hasattr(PeptideContext(), "patient_parameters")
+
+
+def test_timepoint_numeric_canonicalization_and_pair_string_rejection():
+    import numpy as np
+
+    c_int = PeptideContext(timepoint=1, time_unit="hours")
+    c_float = PeptideContext(timepoint=1.0, time_unit="hours")
+    c_np = PeptideContext(timepoint=np.int64(1), time_unit="hours")
+    assert c_int == c_float == c_np
+    assert (
+        PeptideInput("SIINFEKL", context=c_int).inference_identity_sha256
+        == PeptideInput("SIINFEKL", context=c_float).inference_identity_sha256
+        == PeptideInput("SIINFEKL", context=c_np).inference_identity_sha256
+    )
+    assert (
+        PeptideInput("SIINFEKL", context=c_int).record_identity_sha256
+        == PeptideInput("SIINFEKL", context=c_float).record_identity_sha256
+    )
+
+    c_pos0 = PeptideContext(timepoint=0.0, time_unit="hours")
+    c_neg0 = PeptideContext(timepoint=-0.0, time_unit="hours")
+    assert (
+        PeptideInput("SIINFEKL", context=c_pos0).inference_identity_sha256
+        == PeptideInput("SIINFEKL", context=c_neg0).inference_identity_sha256
+    )
+
+    with pytest.raises(ValueError, match="conditions"):
+        PeptideContext(conditions=["ab"])
+    with pytest.raises(ValueError, match="conditions"):
+        PeptideContext(conditions="ab")
+    with pytest.raises(ValueError, match="attachments"):
+        PeptideInput("SIINFEKL", attachments=["ab"])
+    with pytest.raises(ValueError, match="attachments"):
+        PeptideInput("SIINFEKL", attachments="ab")

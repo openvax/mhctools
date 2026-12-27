@@ -387,6 +387,17 @@ def test_deeptap_predict_proteins_and_reg_min_affinity(tmp_path, monkeypatch):
     assert p.value == pytest.approx(10000.0 / 11.0, abs=0.1)
 
 
+def test_parse_deeptap_results_preserves_na_peptide(tmp_path):
+    from mhctools.deeptap import parse_deeptap_results
+
+    csv_path = tmp_path / "out.csv"
+    csv_path.write_text("peptide,pred_score,pred_label\nNA,0.42,0\nSIINFEKL,0.91,1\n")
+    parsed = parse_deeptap_results(str(csv_path), task_type="cla")
+    assert "NA" in parsed
+    assert parsed["NA"][0].peptide == "NA"
+    assert parsed["NA"][0].score == pytest.approx(0.42)
+
+
 @pytest.mark.requires_external_tool
 @requires_deeptap
 def test_deeptap_end_to_end_flanked_precursors():

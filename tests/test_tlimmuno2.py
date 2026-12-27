@@ -204,3 +204,13 @@ def test_tlimmuno2_end_to_end():
     # TLimmuno2 is deterministic; the score matches a local reference run.
     by_peptide = {r.peptide: r.preds[0].score for r in results}
     assert by_peptide["FHTMWHVTRGAVLMY"] == pytest.approx(0.9874, abs=1e-3)
+
+
+def test_parse_tlimmuno2_results_preserves_na_peptide(tmp_path):
+    from mhctools.tlimmuno2 import parse_tlimmuno2_results
+
+    csv_path = tmp_path / "result.csv"
+    csv_path.write_text(",pep,HLA,sequence,prediction,Rank\n0,NA,HLA-A0201,NA,0.55,0.12\n")
+    parsed = parse_tlimmuno2_results(str(csv_path))
+    assert ("NA", "HLA-A0201") in parsed
+    assert parsed[("NA", "HLA-A0201")] == pytest.approx((0.55, 12.0))
