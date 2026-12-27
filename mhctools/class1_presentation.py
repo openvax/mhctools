@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping
+from copy import copy
 import math
 from numbers import Real
 
@@ -164,26 +165,49 @@ class Class1Presentation(MHCflurry):
         n, c = super().protein_flank_lengths()
         return max(n, max(OVERHANGS)), c
 
+    def for_genotype(self, alleles):
+        """Restrict MHCflurry and NetMHCpan scoring to a subset of configured alleles."""
+        view = super().for_genotype(alleles)
+        net = self.netmhcpan_predictor
+        for_genotype_fn = getattr(net, "for_genotype", None)
+        if callable(for_genotype_fn):
+            view.netmhcpan_predictor = for_genotype_fn(view.alleles)
+        elif hasattr(net, "alleles") and list(net.alleles) != list(view.alleles):
+            net_view = copy(net)
+            net_view.alleles = list(view.alleles)
+            cli_names = getattr(net, "_allele_cli_names", None)
+            if isinstance(cli_names, Mapping):
+                net_view._allele_cli_names = {
+                    allele: cli_names[allele]
+                    for allele in view.alleles
+                    if allele in cli_names
+                }
+            view.netmhcpan_predictor = net_view
+        return view
+
     def precursor_predictions(self, peptides, n_flanks, c_flanks):
         """Only request observed extensions. A missing precursor contributes zero z."""
         results = [None] * len(peptides)
         if n_flanks is None:
             return results
-        indices = [i for i, pep in enumerate(peptides)
-                   if expand_tap_precursors(pep, n_flanks[i], OVERHANGS)]
+        norm_peps = [pep.strip().upper() for pep in peptides]
+        norm_nf = [flank.strip().upper() for flank in n_flanks]
+        norm_cf = [flank.strip().upper() for flank in c_flanks] if c_flanks is not None else None
+        indices = [i for i, pep in enumerate(norm_peps)
+                   if expand_tap_precursors(pep, norm_nf[i], OVERHANGS)]
         if not indices:
             return results
         if self.deeptap_predictor is None:
             self.deeptap_predictor = DeepTAP(precursor_overhangs=OVERHANGS, aggregation="mean")
-        seqs = [peptides[i] for i in indices]
-        nf = [n_flanks[i] for i in indices]
-        cf = [c_flanks[i] for i in indices] if c_flanks is not None else None
+        seqs = [norm_peps[i] for i in indices]
+        nf = [norm_nf[i] for i in indices]
+        cf = [norm_cf[i] for i in indices] if norm_cf is not None else None
         rows = self.deeptap_predictor.predict(seqs, n_flanks=nf, c_flanks=cf)
         checked = aligned_peptide_results(seqs, rows, n_flanks=nf, c_flanks=cf)
         for i, row in zip(indices, checked, strict=True):
             tap = row.tap_transport
             if tap is None or tap.score is None:
-                raise ValueError(f"Missing DeepTAP prediction for {peptides[i]}")
+                raise ValueError(f"Missing DeepTAP prediction for {norm_peps[i]}")
             results[i] = tap
         return results
 
@@ -227,9 +251,39 @@ class Class1Presentation(MHCflurry):
         expression = expression_values(alt_tpm, len(peptides))
         if not peptides:
             return
-        mf = super().predict(peptides, n_flanks=nf, c_flanks=cf)
-        net = aligned_peptide_results(peptides, self.netmhcpan_predictor.predict(peptides))
-        taps = self.precursor_predictions(peptides, nf, cf)
+        peptides = [pep.strip().upper() for pep in peptides]
+        if nf is not None:
+            nf = [flank.strip().upper() for flank in nf]
+        if cf is not None:
+            cf = [flank.strip().upper() for flank in cf]
+
+        # Deduplicate identical peptide/flank contexts before running neural and
+        # external sub-models; RNA abundance only enters the final linear score.
+        context_keys = [
+            (
+                pep,
+                nf[i] if nf is not None else None,
+                cf[i] if cf is not None else None,
+            )
+            for i, pep in enumerate(peptides)
+        ]
+        unique_contexts = list(dict.fromkeys(context_keys))
+        unique_peps = [key[0] for key in unique_contexts]
+        unique_nf = [key[1] for key in unique_contexts] if nf is not None else None
+        unique_cf = [key[2] for key in unique_contexts] if cf is not None else None
+        mf_unique = super().predict(unique_peps, n_flanks=unique_nf, c_flanks=unique_cf)
+        mf_by_ctx = dict(zip(unique_contexts, mf_unique, strict=True))
+        mf = [mf_by_ctx[key] for key in context_keys]
+
+        unique_net_peps = list(dict.fromkeys(peptides))
+        net_unique = aligned_peptide_results(
+            unique_net_peps, self.netmhcpan_predictor.predict(unique_net_peps))
+        net_by_pep = dict(zip(unique_net_peps, net_unique, strict=True))
+        net = [net_by_pep[pep] for pep in peptides]
+
+        tap_unique = self.precursor_predictions(unique_peps, unique_nf, unique_cf)
+        tap_by_ctx = dict(zip(unique_contexts, tap_unique, strict=True))
+        taps = [tap_by_ctx[key] for key in context_keys]
         haplotype = self.presentation_allele_mode == "haplotype"
         for row, net_row, tap, tpm in zip(mf, net, taps, expression, strict=True):
             ranks = netmhcpan_ranks(net_row, self.alleles)

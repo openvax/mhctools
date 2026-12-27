@@ -186,6 +186,8 @@ def expand_eramer_precursors(
     list of str
         Deduplicated valid precursor sequences of length 9-16.
     """
+    peptide = peptide.strip().upper()
+    n_flank = n_flank.strip().upper() if n_flank else ""
     epitope_len = len(peptide)
     if not (8 <= epitope_len <= ERAMER_MAX_PRECURSOR_LENGTH - 1):
         return []
@@ -315,7 +317,6 @@ class ERAMER(AlleleFreePredictor):
                 )
 
     def _check_flanked_inputs(self, peptides, n_flanks):
-        max_k = max(self.precursor_overhangs)
         for index, (peptide, n_flank) in enumerate(zip(peptides, n_flanks)):
             if not peptide:
                 raise ValueError("Empty peptide is not allowed")
@@ -330,7 +331,9 @@ class ERAMER(AlleleFreePredictor):
                     field="peptide",
                     predictor_name=self.__class__.__name__,
                 )
-            used_flank = n_flank[-max_k:] if n_flank else ""
+            row_seqs = self.precursor_sequences(peptide, n_flank)
+            used_k = max((len(seq) - len(peptide) for seq in row_seqs), default=0)
+            used_flank = n_flank[-used_k:] if used_k > 0 and n_flank else ""
             invalid_f = set(used_flank) - _VALID_AMINO_ACIDS
             if invalid_f:
                 raise UnsupportedResidueError(

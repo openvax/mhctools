@@ -418,11 +418,12 @@ class TAPSMM(AlleleFreePredictor):
         peptide_list = [p.strip().upper() for p in raw]
         n_flank_list = [n.strip().upper() for n in upstream]
         self._check_peptides(peptide_list, enforce_length=False)
-        max_k = max(self.precursor_overhangs)
         substrates = []
         for index, (peptide, n_flank) in enumerate(zip(peptide_list, n_flank_list)):
-            if max_k > 0 and n_flank:
-                used_flank = n_flank[-max_k:]
+            row_seqs = self.precursor_sequences(peptide, n_flank)
+            used_k = max((len(seq) - len(peptide) for seq in row_seqs), default=0)
+            if used_k > 0 and n_flank:
+                used_flank = n_flank[-used_k:]
                 invalid = set(used_flank) - _VALID_AMINO_ACIDS
                 if invalid:
                     raise UnsupportedResidueError(
@@ -435,7 +436,7 @@ class TAPSMM(AlleleFreePredictor):
                         field="n_flank",
                         predictor_name=self.__class__.__name__,
                     )
-            substrates.append(self.precursor_sequences(peptide, n_flank))
+            substrates.append(row_seqs)
 
         scored: dict[str, Prediction] = {}
         rows: list[dict[int, Prediction]] = []

@@ -1011,6 +1011,7 @@ class MHCflurry_Processing(AlleleFreePredictor):
     """
 
     mhc_class = "I"
+    uses_flanking_sequences = True
     default_peptide_lengths = DEFAULT_CLASS_I_PEPTIDE_LENGTHS
     flank_length = 15
 
@@ -1029,6 +1030,9 @@ class MHCflurry_Processing(AlleleFreePredictor):
         self.use_flanks = bool(use_flanks)
         self.uses_flanking_sequences = self.use_flanks
         if predictor is not None and not hasattr(predictor, "processing_predictor_with_flanks"):
+            if predictor_version is not None and (
+                    not isinstance(predictor_version, str) or not predictor_version.strip()):
+                raise ValueError("predictor_version must be a non-empty string or None")
             self._proc_with_flanks = predictor if self.use_flanks else None
             self._proc_without_flanks = predictor
             self.predictor = predictor
@@ -1116,6 +1120,8 @@ class MHCflurry_Processing(AlleleFreePredictor):
         except ValueError as error:
             translated = translate_mhcflurry_residue_error(error, peptide_list)
             if translated is not None:
+                if translated is error:
+                    raise
                 raise translated from error
             raise
 
@@ -1171,15 +1177,30 @@ class MHCflurry_Processing(AlleleFreePredictor):
         if not contexts:
             return {name: [] for name in sequence_dict}
 
-        batch_results = self.predict(
-            [ctx.peptide for ctx in contexts],
-            n_flanks=[ctx.n_flank[-model_n:] if model_n else "" for ctx in contexts] if self.use_flanks else None,
-            c_flanks=[ctx.c_flank[:model_c] for ctx in contexts] if self.use_flanks else None,
+        unique_inputs = dict.fromkeys(
+            (
+                ctx.peptide,
+                ctx.n_flank[-model_n:] if (self.use_flanks and model_n) else "",
+                ctx.c_flank[:model_c] if self.use_flanks else "",
+            )
+            for ctx in contexts
         )
+        unique_keys = list(unique_inputs)
+        batch_results = self.predict(
+            [key[0] for key in unique_keys],
+            n_flanks=[key[1] for key in unique_keys] if self.use_flanks else None,
+            c_flanks=[key[2] for key in unique_keys] if self.use_flanks else None,
+        )
+        by_input = dict(zip(unique_keys, batch_results, strict=True))
         by_source = defaultdict(list)
         for name in sequence_dict:
             by_source[name] = []
-        for ctx, result in zip(contexts, batch_results):
+        for ctx in contexts:
+            result = by_input[(
+                ctx.peptide,
+                ctx.n_flank[-model_n:] if (self.use_flanks and model_n) else "",
+                ctx.c_flank[:model_c] if self.use_flanks else "",
+            )]
             recorded_n = ctx.n_flank[-record_flank:] if record_flank else ""
             recorded_c = ctx.c_flank[:record_flank] if record_flank else ""
             updated_preds = tuple(

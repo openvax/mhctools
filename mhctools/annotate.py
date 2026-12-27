@@ -311,7 +311,16 @@ def _normalize_peptide(peptide):
     return normalized or None
 
 
-def _split_alleles(cell, allele_sep):
+def _normalize_allele_cached(allele, allele_cache):
+    if allele in allele_cache:
+        return allele_cache[allele]
+    normalized = normalize_allele_name_or_raw(allele)
+    allele_cache[allele] = normalized
+    allele_cache.setdefault(normalized, normalized)
+    return normalized
+
+
+def _split_alleles(cell, allele_sep, allele_cache=None):
     """Split one table cell into a list of normalized allele names."""
     if cell is None or pd.isna(cell):
         return []
@@ -319,7 +328,11 @@ def _split_alleles(cell, allele_sep):
     # Normalize + de-dup while preserving order.
     seen = {}
     for token in tokens:
-        normalized = normalize_allele_name_or_raw(token)
+        normalized = (
+            _normalize_allele_cached(token, allele_cache)
+            if allele_cache is not None
+            else normalize_allele_name_or_raw(token)
+        )
         seen.setdefault(normalized, None)
     return list(seen)
 
@@ -547,7 +560,8 @@ def _resolve_optional_column(df, explicit_name, default_name):
 
 def table_inputs(
         df, peptide_column, allele_column, allele_sep, n_flank_column, c_flank_column,
-        reference_peptide_column, variant_position_column, abundance_column, tcr_column):
+        reference_peptide_column, variant_position_column, abundance_column, tcr_column,
+        alt_tpm_column=None):
     """Prepare row-aligned inputs shared by the panel and table APIs.
 
     Reuse ordered genotypes within this table. Numeric columns are parsed only
@@ -570,22 +584,26 @@ def table_inputs(
         df, variant_position_column, "variant_position")
     resolved_abundance = _resolve_optional_column(
         df, abundance_column, "abundance")
+    resolved_alt_tpm = _resolve_optional_column(
+        df, alt_tpm_column, "alt_tpm")
     resolved_tcr = _resolve_optional_column(df, tcr_column, "tcr")
 
     peptides = [_normalize_peptide(p) for p in df[peptide_column]]
     row_alleles = None
+    allele_cache = {}
     if allele_column is not None:
         row_alleles = []
         genotypes = {}
         for cell in df[allele_column]:
             key = "" if pd.isna(cell) else str(cell).strip()
             if key not in genotypes:
-                genotypes[key] = tuple(_split_alleles(key, allele_sep))
+                genotypes[key] = tuple(_split_alleles(key, allele_sep, allele_cache))
             row_alleles.append(genotypes[key])
 
     return {
         "peptides": peptides,
         "alleles": row_alleles,
+        "allele_cache": allele_cache,
         "n_flanks": (
             [_normalize_optional_text(v) for v in df[resolved_n_flank]]
             if resolved_n_flank is not None else None
@@ -606,7 +624,10 @@ def table_inputs(
             df[resolved_abundance].tolist()
             if resolved_abundance is not None else None
         ),
-        "alt_tpm": df["alt_tpm"].tolist() if "alt_tpm" in df else None,
+        "alt_tpm": (
+            df[resolved_alt_tpm].tolist()
+            if resolved_alt_tpm is not None else None
+        ),
         "tcrs": (
             [_normalize_optional_tcr(v) for v in df[resolved_tcr]]
             if resolved_tcr is not None else None
@@ -635,20 +656,41 @@ def _run_predictor_for_rows(predictor, row_contexts):
     if (isinstance(predictor, MHCflurry)
             and predictor.presentation_allele_mode == "haplotype"
             and genotypes is not None):
+        configured = set(predictor.alleles)
+        allele_free_kinds = {
+            canonical_kind(kind)
+            for kind, info in predictor.kind_support().items()
+            if info.get("mhc_dependence") == "none"
+        }
         groups = {}
         for i, alleles in enumerate(genotypes):
             if row_contexts["peptides"][i] is not None:
-                groups.setdefault(tuple(alleles or predictor.alleles), []).append(i)
+                selected = tuple(dict.fromkeys(a for a in alleles if a in configured))
+                groups.setdefault(selected, []).append(i)
         row_keys = [None] * len(genotypes)
         results_by_key = {}
         for genotype, indices in groups.items():
             subset = {
-                field: [values[i] for i in indices] if values is not None else None
+                field: [values[i] for i in indices] if isinstance(values, list) else values
                 for field, values in row_contexts.items()}
             subset["alleles"] = None
-            keys, batch = _run_predictor_for_rows(predictor.for_genotype(genotype), subset)
+            if genotype:
+                keys, batch = _run_predictor_for_rows(predictor.for_genotype(genotype), subset)
+            else:
+                # Rows with blank or unconfigured alleles still receive
+                # allele-independent outputs (e.g. processing/TAP), while all
+                # MHC-dependent predictions are omitted so they yield NaN.
+                keys, raw_batch = _run_predictor_for_rows(
+                    predictor.for_genotype(predictor.alleles[:1]), subset)
+                batch = {
+                    key: PeptideResult(preds=tuple(
+                        pred for pred in res.preds
+                        if canonical_kind(pred.kind) in allele_free_kinds
+                    ))
+                    for key, res in raw_batch.items()
+                }
             for i, key in zip(indices, keys, strict=True):
-                row_keys[i] = (*key, genotype)
+                row_keys[i] = None if key is None else (*key, genotype)
             for key, result in batch.items():
                 results_by_key[(*key, genotype)] = result
         return row_keys, results_by_key
@@ -785,17 +827,18 @@ def _run_predictor_for_rows(predictor, row_contexts):
     return row_keys, dict(zip(unique_keys, checked, strict=True))
 
 
-def _index_result_for_spec(peptide_result, spec):
+def _index_result_for_spec(peptide_result, spec, allele_cache=None):
     """Extract allele-keyed and allele-free matching predictions for one row."""
     by_allele = {}
     field = spec.prediction_field
+    cache = {} if allele_cache is None else allele_cache
     predictions = (peptide_result.processing_predictions() if spec.kind == Kind.antigen_processing
                    else peptide_result.filter(kind=spec.kind))
     for pred in predictions:
         value = getattr(pred, field)
         if value is None or not spec.matches_context(pred):
             continue
-        allele = pred.allele or ""
+        allele = _normalize_allele_cached(pred.allele, cache) if pred.allele else ""
         existing = by_allele.get(allele)
         if existing is not None:
             if spec.kind is None and existing.kind != pred.kind:
@@ -821,10 +864,11 @@ def _index_result_for_spec(peptide_result, spec):
     return by_allele, allele_free
 
 
-def write_annotation(df, spec, row_keys, results_by_key, row_alleles):
+def write_annotation(df, spec, row_keys, results_by_key, row_alleles, allele_cache=None):
     """Reduce one output field and write values and winning alleles in row order."""
+    cache = {} if allele_cache is None else allele_cache
     indexed_by_key = {
-        key: _index_result_for_spec(res, spec)
+        key: _index_result_for_spec(res, spec, cache)
         for key, res in results_by_key.items()
     }
     reducer = spec.direction_op()
@@ -852,7 +896,8 @@ def write_annotation(df, spec, row_keys, results_by_key, row_alleles):
         if candidates:
             best = reducer(candidates, key=lambda p: getattr(p, field))
             values.append(getattr(best, field))
-            best_alleles.append(best.allele or None)
+            best_alleles.append(
+                _normalize_allele_cached(best.allele, cache) if best.allele else None)
         else:
             values.append(float("nan"))
             best_alleles.append(None)
@@ -878,6 +923,7 @@ def annotate_table(
         reference_peptide_column=None,
         variant_position_column=None,
         abundance_column=None,
+        alt_tpm_column=None,
         tcr_column=None):
     """Append predictor score columns to a DataFrame (``ColumnTransformer``-style).
 
@@ -923,6 +969,10 @@ def annotate_table(
     abundance_column : str, optional
         Optional transcript abundance (TPM) column for ``TESLAClassifier``.
         Defaults to ``"abundance"`` when present in ``table``.
+    alt_tpm_column : str, optional
+        Optional variant-supporting RNA expression column (TPM) for
+        ``Class1Presentation``. Defaults to ``"alt_tpm"`` when present in
+        ``table``.
     tcr_column : str, optional
         Optional TCR column for peptide+TCR models (``NetTCR``, ``Tulip``).
         Defaults to ``"tcr"`` when present in ``table``.
@@ -973,8 +1023,10 @@ def annotate_table(
 
     row_contexts = table_inputs(
         df, peptide_column, allele_column, allele_sep, n_flank_column, c_flank_column,
-        reference_peptide_column, variant_position_column, abundance_column, tcr_column)
+        reference_peptide_column, variant_position_column, abundance_column, tcr_column,
+        alt_tpm_column=alt_tpm_column)
     row_alleles = row_contexts["alleles"]
+    allele_cache = row_contexts["allele_cache"]
     union_alleles = sorted({a for alleles in row_alleles or () for a in alleles})
 
     # Share built predictor instances and prediction results across specs
@@ -999,6 +1051,6 @@ def annotate_table(
             runs_by_predictor_id[predictor_key] = (predictor, run_result)
             row_keys, results_by_key = run_result
 
-        write_annotation(df, spec, row_keys, results_by_key, row_alleles)
+        write_annotation(df, spec, row_keys, results_by_key, row_alleles, allele_cache=allele_cache)
 
     return df

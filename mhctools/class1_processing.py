@@ -52,6 +52,7 @@ from .base_predictor import (
 )
 from .deeptap import (
     DEFAULT_DEEPTAP_PRECURSOR_OVERHANGS,
+    DEEPTAP_MAX_PEPTIDE_LENGTH,
     DeepTAP,
     expand_tap_precursors,
     normalize_precursor_overhangs,
@@ -264,17 +265,56 @@ def _call_component_predictor(
         peptides: list[str],
         n_flanks: list[str] | None,
         c_flanks: list[str] | None) -> list[PeptideResult]:
-    """Invoke a component predictor forwarding flanks only when accepted."""
+    """Invoke a component predictor forwarding flanks only when accepted.
+
+    Deduplicates identical ``(peptide, n_flank, c_flank)`` contexts for
+    unbound predictors while passing Panel cache views straight through so
+    whole-protein window caches keep exact positional alignment.
+    """
     sig = inspect.signature(predictor.predict)
     params = sig.parameters
     accepts_var_kw = any(
         p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-    kwargs: dict[str, Any] = {}
-    if n_flanks is not None and (accepts_var_kw or "n_flanks" in params):
-        kwargs["n_flanks"] = n_flanks
-    if c_flanks is not None and (accepts_var_kw or "c_flanks" in params):
-        kwargs["c_flanks"] = c_flanks
-    return list(predictor.predict(peptides, **kwargs))
+    send_n = n_flanks is not None and (accepts_var_kw or "n_flanks" in params)
+    send_c = c_flanks is not None and (accepts_var_kw or "c_flanks" in params)
+    if getattr(predictor, "_is_panel_cache", False) or len(peptides) <= 1:
+        kwargs: dict[str, Any] = {}
+        if send_n:
+            kwargs["n_flanks"] = n_flanks
+        if send_c:
+            kwargs["c_flanks"] = c_flanks
+        return list(predictor.predict(peptides, **kwargs))
+
+    keys = [
+        (
+            peptides[i],
+            n_flanks[i] if send_n and n_flanks is not None else None,
+            c_flanks[i] if send_c and c_flanks is not None else None,
+        )
+        for i in range(len(peptides))
+    ]
+    unique_keys = list(dict.fromkeys(keys))
+    if len(unique_keys) == len(keys):
+        kwargs = {}
+        if send_n:
+            kwargs["n_flanks"] = n_flanks
+        if send_c:
+            kwargs["c_flanks"] = c_flanks
+        return list(predictor.predict(peptides, **kwargs))
+
+    unique_peptides = [key[0] for key in unique_keys]
+    kwargs = {}
+    if send_n:
+        kwargs["n_flanks"] = [key[1] for key in unique_keys]
+    if send_c:
+        kwargs["c_flanks"] = [key[2] for key in unique_keys]
+    unique_results = list(predictor.predict(unique_peptides, **kwargs))
+    if len(unique_results) != len(unique_keys):
+        raise ValueError(
+            "%s.predict returned %d result(s) for %d unique input(s)"
+            % (predictor.__class__.__name__, len(unique_results), len(unique_keys)))
+    by_key = dict(zip(unique_keys, unique_results, strict=True))
+    return [by_key[key] for key in keys]
 
 
 def _extract_kind_prediction(
@@ -356,6 +396,7 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
     """
 
     mhc_class = "I"
+    uses_flanking_sequences = True
     default_peptide_lengths = DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 
     def __init__(
@@ -384,9 +425,17 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
         self.include_eramer = bool(include_eramer)
         self.precursor_overhangs = normalize_precursor_overhangs(
             precursor_overhangs, min_overhang=0)
+        if deeptap_aggregation not in ("max", "mean"):
+            raise ValueError(
+                "deeptap_aggregation must be 'max' or 'mean', got %r"
+                % (deeptap_aggregation,))
         self.deeptap_aggregation = deeptap_aggregation
         self.eramer_overhangs = normalize_precursor_overhangs(
             eramer_overhangs, min_overhang=1)
+        if eramer_aggregation not in ("max", "mean"):
+            raise ValueError(
+                "eramer_aggregation must be 'max' or 'mean', got %r"
+                % (eramer_aggregation,))
         self.eramer_aggregation = eramer_aggregation
         self.flank_length = validate_flank_length(flank_length)
         self._calibration = calibration
@@ -395,6 +444,15 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
         self._resolved_deeptap: Any = None
         self._resolved_pepsickle: Any = None
         self._resolved_eramer: Any = None
+
+        if "deeptap" in self.weights and self._calibration is None and not isinstance(
+                self.deeptap_predictor, str):
+            tap_src = getattr(self.deeptap_predictor, "_source", self.deeptap_predictor)
+            self._deeptap_reference_key(
+                has_n_flanks=True,
+                tap_overhangs=getattr(tap_src, "precursor_overhangs", self.precursor_overhangs),
+                tap_agg=getattr(tap_src, "aggregation", self.deeptap_aggregation),
+            )
 
     @property
     def uses_mhcflurry(self) -> bool:
@@ -452,15 +510,29 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
         need_n = 0
         need_c = 0
         if self.uses_mhcflurry:
-            need_n = max(need_n, 15)
-            need_c = max(need_c, 15)
+            mf_obj = self._resolved_mhcflurry or self.mhcflurry_predictor
+            mf_src = getattr(mf_obj, "_source", mf_obj)
+            mf_resolver = getattr(mf_src, "protein_input_flank_lengths", None)
+            if callable(mf_resolver):
+                mf_n, mf_c = mf_resolver()
+                need_n = max(need_n, int(mf_n))
+                need_c = max(need_c, int(mf_c))
+            else:
+                need_n = max(need_n, 15)
+                need_c = max(need_c, 15)
         if self.uses_pepsickle:
             need_n = max(need_n, 15)
             need_c = max(need_c, 15)
         if self.uses_deeptap:
-            need_n = max(need_n, max(self.precursor_overhangs))
+            tap_obj = self._resolved_deeptap or self.deeptap_predictor
+            tap_src = getattr(tap_obj, "_source", tap_obj)
+            tap_overhangs = getattr(tap_src, "precursor_overhangs", self.precursor_overhangs)
+            need_n = max(need_n, max(tap_overhangs))
         if self.uses_eramer:
-            need_n = max(need_n, max(self.eramer_overhangs))
+            er_obj = self._resolved_eramer or self.eramer_predictor
+            er_src = getattr(er_obj, "_source", er_obj)
+            er_overhangs = getattr(er_src, "precursor_overhangs", self.eramer_overhangs)
+            need_n = max(need_n, max(er_overhangs))
         return (need_n, need_c)
 
     def _get_mhcflurry(self) -> Any:
@@ -532,6 +604,28 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
             )
         return self._resolved_eramer
 
+    def _deeptap_reference_key(
+            self,
+            *,
+            has_n_flanks: bool,
+            tap_overhangs: Any,
+            tap_agg: str) -> str:
+        overhangs = tuple(sorted(set(tap_overhangs)))
+        if not has_n_flanks or overhangs == (0,):
+            return "deeptap_cla_k0"
+        if tap_agg == "mean" and overhangs == (3, 4):
+            return "deeptap_cla_mean_k3_4"
+        if tap_agg == "max" and overhangs == (0, 1, 2, 3, 4):
+            return "deeptap_cla_max_k0_4"
+        if self._calibration is not None:
+            return "deeptap_cla_max_k0_4"
+        raise ValueError(
+            "No bundled human-proteome calibration exists for DeepTAP "
+            "aggregation=%r with precursor_overhangs=%r. Use "
+            "aggregation='max' with (0, 1, 2, 3, 4), aggregation='mean' with "
+            "(3, 4), precursor_overhangs=(0,), or supply a custom calibration."
+            % (tap_agg, tuple(tap_overhangs)))
+
     def _reference_keys(self, *, has_n_flanks: bool, has_flanks: bool) -> dict[str, str]:
         mf_key = (
             "mhcflurry_processing_with_flanks"
@@ -540,25 +634,24 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
         tap_src = getattr(self._resolved_deeptap, "_source", self._resolved_deeptap)
         tap_overhangs = getattr(tap_src, "precursor_overhangs", self.precursor_overhangs)
         tap_agg = getattr(tap_src, "aggregation", self.deeptap_aggregation)
-        if not has_n_flanks:
-            tap_key = "deeptap_cla_k0"
-        elif tap_agg == "mean" and tuple(tap_overhangs) == (3, 4):
-            tap_key = "deeptap_cla_mean_k3_4"
-        else:
-            tap_key = "deeptap_cla_max_k0_4"
+        keys: dict[str, str] = {
+            "mhcflurry_processing": mf_key,
+        }
+        if "deeptap" in self.weights:
+            keys["deeptap"] = self._deeptap_reference_key(
+                has_n_flanks=has_n_flanks,
+                tap_overhangs=tap_overhangs,
+                tap_agg=tap_agg,
+            )
 
         pep_src = getattr(self._resolved_pepsickle, "_source", self._resolved_pepsickle)
         pep_scoring = getattr(pep_src, "scoring", None)
-        pep_key = (
+        keys["pepsickle"] = (
             "pepsickle_human_nterm_cterm"
             if getattr(pep_scoring, "__name__", None) == "score_nterm_cterm"
             else "pepsickle_human_cterm"
         )
-        return {
-            "mhcflurry_processing": mf_key,
-            "deeptap": tap_key,
-            "pepsickle": pep_key,
-        }
+        return keys
 
     def predict(
             self,
@@ -649,6 +742,8 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
         tap_source = getattr(tap_pred, "_source", tap_pred)
         extensions = tuple(k for k in getattr(
             tap_source, "precursor_overhangs", self.precursor_overhangs) if k > 0)
+        tap_max_length = getattr(
+            tap_source, "max_peptide_length", DEEPTAP_MAX_PEPTIDE_LENGTH)
 
         results: list[PeptideResult] = []
         for idx, (pep, nf, cf) in enumerate(zip(peptide_list, recorded_n, recorded_c)):
@@ -705,13 +800,26 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
             has_weighted = any(
                 name in component_scores for name in self.weights)
             if has_weighted:
-                extended = bool(nf and expand_tap_precursors(pep, nf, extensions))
+                extended = bool(
+                    nf and expand_tap_precursors(
+                        pep, nf, extensions, max_peptide_length=tap_max_length))
                 comp_score, _z_val, comp_pct = combine_processing_scores(
                     component_scores, self.weights, references[extended], cal)
                 all_preds.append(Prediction(
                     kind=Kind.antigen_processing,
                     score=comp_score,
                     percentile_rank=comp_pct,
+                    peptide=pep,
+                    allele="",
+                    n_flank=nf,
+                    c_flank=cf,
+                    predictor_name="class1_processing",
+                ))
+            else:
+                all_preds.append(Prediction(
+                    kind=Kind.antigen_processing,
+                    score=None,
+                    percentile_rank=None,
                     peptide=pep,
                     allele="",
                     n_flank=nf,

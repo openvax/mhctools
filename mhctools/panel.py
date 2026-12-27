@@ -94,15 +94,69 @@ def _merge_mhc_dependence(first: str, second: str) -> str:
 
 # Sequence-only consumers still share cached references. Contextual requests
 # distinguish an omitted flank (None) from a known terminus ("").
-PredictionKey = str | tuple[str, str | None, str | None]
+PredictionKey = str | PeptideInput | tuple[Any, ...]
 PredictionCache = MutableMapping[PredictionKey, PeptideResult]
+
+_FLANK_INVARIANT_KINDS = frozenset((
+    Kind.pMHC_affinity,
+    Kind.pMHC_stability,
+    Kind.foreignness,
+))
+
+_COMPOSITE_INPUT_KINDS = frozenset((
+    Kind.pMHC_affinity,
+    Kind.pMHC_stability,
+    Kind.foreignness,
+    Kind.antigen_processing,
+    Kind.tap_transport,
+    Kind.proteasome_cleavage,
+    Kind.erap_trimming,
+))
+
+
+def _normalize_cache_peptide(peptide: Any) -> Any:
+    if isinstance(peptide, PeptideInput):
+        return peptide
+    if isinstance(peptide, str):
+        return peptide.strip().upper()
+    if isinstance(peptide, tuple) and peptide and isinstance(peptide[0], str):
+        return (peptide[0].strip().upper(), *peptide[1:])
+    return str(peptide).strip().upper()
+
+
+def _sequence_key(peptide: Any) -> str:
+    if isinstance(peptide, PeptideInput):
+        return peptide.sequence
+    if isinstance(peptide, str):
+        return peptide.strip().upper()
+    if isinstance(peptide, tuple) and peptide and isinstance(peptide[0], str):
+        return peptide[0].strip().upper()
+    return str(peptide).strip().upper()
+
+
+def _step_uses_flanking_sequences(step: Any) -> bool:
+    explicit = getattr(step, "uses_flanking_sequences", None)
+    if explicit is not None and not isinstance(explicit, property):
+        return bool(explicit)
+    if isinstance(step, Panel):
+        return step.uses_flanking_sequences
+    accepted, _ = _predict_signature_info(step)
+    return "n_flanks" in accepted or "c_flanks" in accepted
+
+
+def _pred_signature_for_kind(result: PeptideResult, kind: str) -> tuple[Any, ...]:
+    return tuple(
+        (p.allele, p.score, p.value, p.percentile_rank)
+        for p in result.preds
+        if canonical_kind(p.kind) == kind
+    )
 
 
 def prediction_keys(step, peptides, n_flanks=None, c_flanks=None):
     """Build cache identities from the inputs accepted by this producer."""
-    keys = [str(pep).strip().upper() for pep in peptides]
+    keys = [_normalize_cache_peptide(pep) for pep in peptides]
     if ((n_flanks is None and c_flanks is None)
-            or getattr(step, "uses_flanking_sequences", None) is False):
+            or not _step_uses_flanking_sequences(step)):
         return keys
     accepted, var_kw = _predict_signature_info(step)
     if not var_kw:
@@ -112,12 +166,15 @@ def prediction_keys(step, peptides, n_flanks=None, c_flanks=None):
             c_flanks = None
         if n_flanks is None and c_flanks is None:
             return keys
-    return list(zip(
-        keys,
-        n_flanks if n_flanks is not None else [None] * len(keys),
-        c_flanks if c_flanks is not None else [None] * len(keys),
-        strict=True,
-    ))
+    norm_n = (
+        [f.strip().upper() if isinstance(f, str) else f for f in n_flanks]
+        if n_flanks is not None else [None] * len(keys)
+    )
+    norm_c = (
+        [f.strip().upper() if isinstance(f, str) else f for f in c_flanks]
+        if c_flanks is not None else [None] * len(keys)
+    )
+    return list(zip(keys, norm_n, norm_c, strict=True))
 
 
 class CachedPredictor:
@@ -125,25 +182,116 @@ class CachedPredictor:
 
     _is_panel_cache = True
 
-    def __init__(self, source_predictor: Any, results_by_peptide: PredictionCache):
+    def __init__(
+            self,
+            source_predictor: Any,
+            results_by_peptide: PredictionCache,
+            *,
+            required_kind: str | None = None,
+            window_results: Sequence[PeptideResult] | None = None):
         self._source = source_predictor
         self._results_by_peptide = results_by_peptide
+        self._required_kind = (
+            canonical_kind(required_kind) if required_kind is not None else None
+        )
+        self._window_results = (
+            list(window_results) if window_results is not None else None
+        )
         if hasattr(source_predictor, "reference_sha256"):
             self.reference_sha256 = source_predictor.reference_sha256
+
+    @property
+    def uses_flanking_sequences(self) -> bool:
+        return _step_uses_flanking_sequences(self._source)
 
     def kind_support(self):
         return self._source.kind_support()
 
+    def _flank_invariant_kinds(self) -> set[str] | None:
+        target_kind = self._required_kind
+        if target_kind is None:
+            source_kinds = {canonical_kind(k) for k in self._source.kind_support()}
+            if not source_kinds or not source_kinds <= _FLANK_INVARIANT_KINDS:
+                return None
+            return source_kinds
+        if target_kind in _FLANK_INVARIANT_KINDS:
+            return {target_kind}
+        return None
+
+    def _fallback_from_seq_index(
+            self,
+            key: PredictionKey,
+            kinds_to_match: set[str],
+            by_seq: Mapping[str, list[PeptideResult]],
+    ) -> PeptideResult | None:
+        if not isinstance(key, str):
+            return None
+        matches = by_seq.get(key)
+        if not matches:
+            return None
+        first_preds = tuple(
+            replace(p, n_flank="", c_flank="")
+            for p in matches[0].preds
+            if canonical_kind(p.kind) in kinds_to_match
+        )
+        if not first_preds:
+            return None
+        ref_sigs = {
+            kind: _pred_signature_for_kind(matches[0], kind)
+            for kind in kinds_to_match
+        }
+        for other in matches[1:]:
+            for kind, expected_sig in ref_sigs.items():
+                if _pred_signature_for_kind(other, kind) != expected_sig:
+                    return None
+        return PeptideResult(preds=first_preds)
+
     def predict(self, peptides, n_flanks=None, c_flanks=None):
-        peptides, nf, cf = _check_flank_inputs(peptides, n_flanks, c_flanks)
+        raw_peptides = (
+            [peptides] if isinstance(peptides, (str, PeptideInput)) else list(peptides)
+        )
+        peptides, nf, cf = _check_flank_inputs(raw_peptides, n_flanks, c_flanks)
+        if self._window_results is not None:
+            if len(peptides) != len(self._window_results):
+                raise ValueError(
+                    f"Cached protein window predictor expected {len(self._window_results)} "
+                    f"peptides, got {len(peptides)}")
+            return list(self._window_results)
         keys = prediction_keys(self._source, peptides, nf, cf)
-        missing = {}
+        fallback_kinds = (
+            self._flank_invariant_kinds()
+            if nf is None and cf is None else None
+        )
+        by_seq: dict[str, list[PeptideResult]] | None = None
+        resolved: dict[PredictionKey, PeptideResult] = {}
+        missing: dict[PredictionKey, int] = {}
         for i, key in enumerate(keys):
-            if key not in self._results_by_peptide:
-                missing.setdefault(key, i)
+            if key in self._results_by_peptide:
+                resolved[key] = self._results_by_peptide[key]
+            elif key not in resolved and key not in missing:
+                fallback = None
+                if fallback_kinds is not None and isinstance(key, str):
+                    if by_seq is None:
+                        by_seq = defaultdict(list)
+                        for cached_key, result in self._results_by_peptide.items():
+                            cached_pep = (
+                                cached_key[0]
+                                if isinstance(cached_key, tuple) and len(cached_key) == 3
+                                else cached_key
+                            )
+                            by_seq[_sequence_key(cached_pep)].append(result)
+                    fallback = self._fallback_from_seq_index(key, fallback_kinds, by_seq)
+                if fallback is not None:
+                    resolved[key] = fallback
+                else:
+                    missing[key] = i
         if missing:
             indices = list(missing.values())
-            sequences = [peptides[i].strip().upper() for i in indices]
+            sequences = [
+                peptides[i].strip().upper()
+                if isinstance(peptides[i], str) else peptides[i]
+                for i in indices
+            ]
             extra = Panel._step_kwargs(
                 self._source, {},
                 n_flanks=[nf[i] for i in indices] if nf is not None else None,
@@ -152,8 +300,10 @@ class CachedPredictor:
                 sequences, self._source.predict(sequences, **extra),
                 n_flanks=extra.get("n_flanks"), c_flanks=extra.get("c_flanks"))
             # Populate only after validating the whole response.
-            self._results_by_peptide.update(dict(zip(missing, fresh, strict=True)))
-        return [self._results_by_peptide[key] for key in keys]
+            new_entries = dict(zip(missing, fresh, strict=True))
+            self._results_by_peptide.update(new_entries)
+            resolved.update(new_entries)
+        return [resolved[key] for key in keys]
 
 
 def _validate_step(step: Any) -> None:
@@ -314,8 +464,20 @@ def resolve_upstream_dependency(
         *,
         require_iedb_foreignness: bool = False,
         required: bool = True,
+        window_results_by_name: Mapping[str, Sequence[PeptideResult]] | None = None,
 ):
     """Resolve an upstream predictor dependency from already-executed steps."""
+    def _wrap_cached(prior_name, prior_pred, prior_cache):
+        return CachedPredictor(
+            prior_pred,
+            prior_cache,
+            required_kind=required_kind,
+            window_results=(
+                window_results_by_name.get(prior_name)
+                if window_results_by_name is not None else None
+            ),
+        )
+
     if isinstance(target_spec, str):
         for prior_name, prior_pred, prior_cache in prior_runs:
             if prior_name == target_spec:
@@ -326,7 +488,7 @@ def resolve_upstream_dependency(
                         f"{attr_name}={target_spec!r}, but step {prior_name!r} "
                         f"emits {sorted(kinds)} rather than {required_kind!r}"
                     )
-                return CachedPredictor(prior_pred, prior_cache)
+                return _wrap_cached(prior_name, prior_pred, prior_cache)
         raise ValueError(
             f"Panel step {step_name!r} references {attr_name}={target_spec!r}, "
             f"which is not an earlier step in the Panel"
@@ -335,9 +497,9 @@ def resolve_upstream_dependency(
     if target_spec is not None:
         # Reuse cached outputs if the user wired the exact same predictor
         # instance that already ran as an earlier step in this Panel.
-        for _, prior_pred, prior_cache in prior_runs:
+        for prior_name, prior_pred, prior_cache in prior_runs:
             if prior_pred is target_spec:
-                return CachedPredictor(prior_pred, prior_cache)
+                return _wrap_cached(prior_name, prior_pred, prior_cache)
         return target_spec
 
     # Auto-resolve from prior steps by Kind (scientifically scoped for R(s))
@@ -352,8 +514,8 @@ def resolve_upstream_dependency(
                 matches.append((prior_name, prior_pred, prior_cache))
 
     if len(matches) == 1:
-        _, prior_pred, prior_cache = matches[0]
-        return CachedPredictor(prior_pred, prior_cache)
+        prior_name, prior_pred, prior_cache = matches[0]
+        return _wrap_cached(prior_name, prior_pred, prior_cache)
     if len(matches) > 1:
         names = [m[0] for m in matches]
         raise ValueError(
@@ -377,6 +539,8 @@ def bind_composite_step(
         step_name: str,
         step: Any,
         prior_runs: Sequence[tuple[str, Any, PredictionCache]],
+        *,
+        window_results_by_name: Mapping[str, Sequence[PeptideResult]] | None = None,
 ) -> Any:
     """Return a bound copy of a composite step backed by cached upstream results."""
     if isinstance(step, TESLAClassifier):
@@ -428,6 +592,7 @@ def bind_composite_step(
             resolve_upstream_dependency(
                 step_name, step, "mhcflurry_predictor", step.mhcflurry_predictor,
                 Kind.antigen_processing, prior_runs, required=False,
+                window_results_by_name=window_results_by_name,
             )
             if step.uses_mhcflurry else None
         )
@@ -435,6 +600,7 @@ def bind_composite_step(
             resolve_upstream_dependency(
                 step_name, step, "deeptap_predictor", step.deeptap_predictor,
                 Kind.tap_transport, prior_runs, required=False,
+                window_results_by_name=window_results_by_name,
             )
             if step.uses_deeptap else None
         )
@@ -442,6 +608,7 @@ def bind_composite_step(
             resolve_upstream_dependency(
                 step_name, step, "pepsickle_predictor", step.pepsickle_predictor,
                 Kind.proteasome_cleavage, prior_runs, required=False,
+                window_results_by_name=window_results_by_name,
             )
             if step.uses_pepsickle else None
         )
@@ -449,6 +616,7 @@ def bind_composite_step(
             resolve_upstream_dependency(
                 step_name, step, "eramer_predictor", step.eramer_predictor,
                 Kind.erap_trimming, prior_runs, required=False,
+                window_results_by_name=window_results_by_name,
             )
             if step.uses_eramer else None
         )
@@ -502,16 +670,16 @@ def reference_batches(steps, reference_peptides):
     """Map upstream affinity steps to the normalized references they need."""
     if reference_peptides is None:
         return {}
-    if isinstance(reference_peptides, str):
+    if isinstance(reference_peptides, (str, PeptideInput)):
         reference_peptides = [reference_peptides]
-    refs = [str(p).strip().upper() for p in reference_peptides]
+    refs = [_sequence_key(p) for p in reference_peptides]
     return dict.fromkeys(affinity_steps_needing_refs(steps), refs) if refs else {}
 
 
 def predict_peptide_batch(step, peptides, options, references):
     """Return input-aligned results and the cache for downstream steps."""
     if references:
-        keys = [str(p).strip().upper() for p in peptides]
+        keys = [_sequence_key(p) for p in peptides]
         union = list(dict.fromkeys(keys + references))
         checked = aligned_peptide_results(union, step.predict(union, **options))
         cache = dict(zip(union, checked, strict=True))
@@ -570,7 +738,9 @@ def predict_composite_windows(name, step, options, prior_runs, contexts, context
                 indexed = contextual[prior_name]
                 # Keep reference lookups shared even for highly repeated windows.
                 native = {
-                    ctx.peptide.strip().upper(): indexed[ctx.source_sequence_name, ctx.offset, ctx.peptide]
+                    ctx.peptide.strip().upper(): indexed[
+                        ctx.source_sequence_name, ctx.offset, ctx.peptide.strip().upper()
+                    ]
                     for _, ctx in batch
                 }
                 cache = ChainMap(native, cache)
@@ -641,6 +811,11 @@ class Panel(NewModelPredictorMixin):
     def named_steps(self) -> Mapping[str, Any]:
         """Read-only mapping from step name to predictor."""
         return MappingProxyType(dict(self.steps))
+
+    @property
+    def uses_flanking_sequences(self) -> bool:
+        """Whether any step in this panel consumes flanking sequences."""
+        return any(_step_uses_flanking_sequences(step) for _, step in self.steps)
 
     def __len__(self) -> int:
         return len(self.steps)
@@ -810,6 +985,19 @@ class Panel(NewModelPredictorMixin):
         list of PeptideResult
             One merged :class:`PeptideResult` per input peptide.
         """
+        results, _ = self.predict_with_references(
+            peptides, (), n_flanks=n_flanks, c_flanks=c_flanks, **kwargs)
+        return results
+
+    def predict_with_references(
+            self,
+            peptides,
+            affinity_references,
+            /,
+            n_flanks=None,
+            c_flanks=None,
+            **kwargs) -> tuple[list[PeptideResult], dict[str, PeptideResult]]:
+        """Run all steps and also return standalone affinity results for references."""
         self._validate_extra_kwargs(kwargs)
         if isinstance(peptides, pd.DataFrame):
             raise TypeError("Use Panel.annotate() for a table or pass a peptide column")
@@ -830,6 +1018,13 @@ class Panel(NewModelPredictorMixin):
             else:
                 materialized_kwargs[key] = value
 
+        raw_refs = (
+            [affinity_references]
+            if isinstance(affinity_references, (str, PeptideInput))
+            else list(affinity_references)
+        )
+        requested = list(dict.fromkeys(_sequence_key(p) for p in raw_refs))
+
         if not materialized_peptides:
             if n_flanks is not None:
                 materialized_kwargs["n_flanks"] = n_flanks
@@ -837,29 +1032,84 @@ class Panel(NewModelPredictorMixin):
                 materialized_kwargs["c_flanks"] = c_flanks
             if materialized_kwargs:
                 self.validate_empty_inputs(materialized_kwargs)
-            return []
+            if not requested:
+                return [], {}
 
         resolved_steps = self._ensure_instantiated_steps()
         references = reference_batches(resolved_steps, materialized_kwargs.get("reference_peptides"))
 
         prior_runs: list[tuple[str, Any, PredictionCache]] = []
         step_outputs: list[list[PeptideResult]] = []
+        reference_results: dict[str, list[PeptideResult]] = defaultdict(list)
 
         for name, step in resolved_steps:
             bound = bind_composite_step(name, step, prior_runs)
             uses_flanks = bool(
                 (n_flanks is not None or c_flanks is not None)
-                and getattr(step, "uses_flanking_sequences", False)
+                and _step_uses_flanking_sequences(step)
             )
-            refs = None if uses_flanks else references.get(name)
-            options = self._step_kwargs(
-                bound, materialized_kwargs, n_flanks=None if refs else n_flanks,
-                c_flanks=None if refs else c_flanks)
-            results, cache = predict_peptide_batch(bound, materialized_peptides, options, refs)
-            prior_runs.append((name, step, cache))
-            step_outputs.append(results)
+            provides_affinity = bool(requested) and Kind.pMHC_affinity in _step_kind_support(step)
+            if not materialized_peptides and not provides_affinity:
+                continue
+            step_refs = list(references.get(name) or ())
+            if provides_affinity:
+                step_refs = list(dict.fromkeys(step_refs + requested))
 
-        return merge_peptide_results(step_outputs)
+            if isinstance(bound, Panel):
+                options = self._step_kwargs(bound, materialized_kwargs)
+                results, ref_cache = bound.predict_with_references(
+                    materialized_peptides,
+                    step_refs,
+                    n_flanks=n_flanks,
+                    c_flanks=c_flanks,
+                    **options,
+                )
+                keys = prediction_keys(
+                    bound,
+                    materialized_peptides,
+                    n_flanks if uses_flanks else None,
+                    c_flanks if uses_flanks else None,
+                )
+                cache: PredictionCache = dict(zip(keys, results, strict=True))
+                for ref_pep, ref_res in ref_cache.items():
+                    cache.setdefault(ref_pep, ref_res)
+                if provides_affinity:
+                    for ref_pep in requested:
+                        reference_results[ref_pep].append(ref_cache[ref_pep])
+            else:
+                step_options = self._step_kwargs(bound, materialized_kwargs)
+                batch_refs = (
+                    step_refs
+                    if (step_refs and not uses_flanks and not step_options)
+                    else None
+                )
+                options = self._step_kwargs(
+                    bound,
+                    materialized_kwargs,
+                    n_flanks=None if batch_refs else n_flanks,
+                    c_flanks=None if batch_refs else c_flanks,
+                )
+                if materialized_peptides:
+                    results, cache = predict_peptide_batch(
+                        bound, materialized_peptides, options, batch_refs)
+                else:
+                    results, cache = [], {}
+                if provides_affinity:
+                    standalone = CachedPredictor(
+                        bound, cache, required_kind=Kind.pMHC_affinity
+                    ).predict(requested)
+                    for ref_pep, ref_res in zip(requested, standalone, strict=True):
+                        reference_results[ref_pep].append(ref_res)
+
+            prior_runs.append((name, step, cache))
+            if materialized_peptides:
+                step_outputs.append(results)
+
+        merged = merge_peptide_results(step_outputs) if materialized_peptides else []
+        return merged, {
+            peptide: PeptideResult.merge(*rows)
+            for peptide, rows in reference_results.items()
+        }
 
     def predict_dataframe(self, peptides, sample_name="", n_flanks=None,
                           c_flanks=None, **kwargs):
@@ -890,6 +1140,7 @@ class Panel(NewModelPredictorMixin):
             reference_peptide_column: str | None = None,
             variant_position_column: str | None = None,
             abundance_column: str | None = None,
+            alt_tpm_column: str | None = None,
             tcr_column: str | None = None) -> pd.DataFrame:
         """Run the panel over a DataFrame and append one column per output.
 
@@ -925,6 +1176,9 @@ class Panel(NewModelPredictorMixin):
             ``"variant_position"``).
         abundance_column : str, optional
             Optional TPM abundance column (auto-detected from ``"abundance"``).
+        alt_tpm_column : str, optional
+            Optional variant-supporting RNA expression column (auto-detected
+            from ``"alt_tpm"``).
         tcr_column : str, optional
             Optional TCR column (auto-detected from ``"tcr"``).
 
@@ -970,8 +1224,10 @@ class Panel(NewModelPredictorMixin):
 
         row_contexts = table_inputs(
             df, peptide_column, allele_column, allele_sep, n_flank_column, c_flank_column,
-            reference_peptide_column, variant_position_column, abundance_column, tcr_column)
+            reference_peptide_column, variant_position_column, abundance_column, tcr_column,
+            alt_tpm_column=alt_tpm_column)
         row_alleles = row_contexts["alleles"]
+        allele_cache = row_contexts["allele_cache"]
         union_alleles = sorted({a for alleles in row_alleles or () for a in alleles})
         peptides = row_contexts["peptides"]
 
@@ -1000,7 +1256,7 @@ class Panel(NewModelPredictorMixin):
                 cache = table_prediction_cache(predictor, row_contexts, row_keys, results_by_key)
                 prior_runs.append((name, predictor, cache))
             elif (name in affinity_steps_for_refs
-                  and not getattr(predictor, "uses_flanking_sequences", False)):
+                  and not _step_uses_flanking_sequences(predictor)):
                 valid_muts = [p for p in peptides if p is not None]
                 union_peps = list(dict.fromkeys(valid_muts + ref_list))
                 if union_peps:
@@ -1023,7 +1279,9 @@ class Panel(NewModelPredictorMixin):
                 prior_runs.append((name, predictor, cache))
 
             for spec in specs:
-                write_annotation(df, spec, row_keys, results_by_key, row_alleles)
+                write_annotation(
+                    df, spec, row_keys, results_by_key, row_alleles,
+                    allele_cache=allele_cache)
 
         return df
 
@@ -1080,14 +1338,14 @@ class Panel(NewModelPredictorMixin):
             if isinstance(step, (ProcessingPredictor, CleavagePeptidePredictor)):
                 return None
             if not callable(getattr(step, "predict_proteins", None)):
-                if getattr(step, "uses_flanking_sequences", False):
+                if _step_uses_flanking_sequences(step):
                     return None
                 continue
             resolver = getattr(step, "protein_input_flank_lengths", None)
             if resolver is None:
                 resolver = getattr(step, "protein_flank_lengths", None)
             if inspect.isclass(step) or not callable(resolver):
-                if getattr(step, "uses_flanking_sequences", None) is False:
+                if not _step_uses_flanking_sequences(step):
                     continue
                 return None
             limits = resolver()
@@ -1141,7 +1399,10 @@ class Panel(NewModelPredictorMixin):
             Results by source and results from affinity providers by reference.
         """
         self._validate_extra_kwargs(kwargs)
-        sequence_dict = _normalize_sequence_dict(sequence_dict)
+        sequence_dict = {
+            name: seq.strip().upper() if isinstance(seq, str) else seq
+            for name, seq in _normalize_sequence_dict(sequence_dict).items()
+        }
         lengths = self.resolve_peptide_lengths(peptide_lengths)
         # Multiple branches can consume the same per-peptide inputs.
         for key, value in kwargs.items():
@@ -1154,7 +1415,8 @@ class Panel(NewModelPredictorMixin):
                 return {}, {}
 
         resolved_steps = self._ensure_instantiated_steps()
-        if len(resolved_steps) == 1 and not flank_length and not kwargs and not requested:
+        if (len(resolved_steps) == 1 and not flank_length and not kwargs
+                and not requested and not is_composite_step(resolved_steps[0][1])):
             scan = getattr(resolved_steps[0][1], "predict_proteins", None)
             if callable(scan):
                 return scan(sequence_dict, peptide_lengths=lengths), {}
@@ -1174,7 +1436,7 @@ class Panel(NewModelPredictorMixin):
         for name, step in resolved_steps:
             options = self._step_kwargs(step, kwargs)
             scan = getattr(step, "predict_proteins", None)
-            peptide_only = getattr(step, "uses_flanking_sequences", None) is False
+            peptide_only = not _step_uses_flanking_sequences(step)
             refs = references.get(name)
             provides_affinity = bool(requested) and Kind.pMHC_affinity in _step_kind_support(step)
             if not contexts and not provides_affinity:
@@ -1183,17 +1445,38 @@ class Panel(NewModelPredictorMixin):
                 refs = (refs or []) + requested
             cache = {}
             if callable(scan) and not (peptide_only and options):
-                if isinstance(step, (ProcessingPredictor, CleavagePeptidePredictor, Panel)):
+                if isinstance(
+                        step,
+                        (ProcessingPredictor, CleavagePeptidePredictor, Panel,
+                         Class1ProcessingPredictor)):
                     options["flank_length"] = flank_length
-                # A custom scanner must retain its own input processing.
-                standard_scan = (
-                    isinstance(step, BasePredictor)
-                    and type(step).predict_proteins is BasePredictor.predict_proteins)
-                if refs and (isinstance(step, Panel) or standard_scan):
-                    raw_by_seq, cache = step.predict_proteins_with_references(
-                        sequence_dict, lengths, refs, **options)
+                if isinstance(step, Class1ProcessingPredictor):
+                    window_results_by_name = {
+                        prior_name: [
+                            prior_indexed[
+                                ctx.source_sequence_name,
+                                ctx.offset,
+                                ctx.peptide.strip().upper(),
+                            ]
+                            for ctx in contexts
+                        ]
+                        for prior_name, prior_indexed in contextual.items()
+                    }
+                    bound = bind_composite_step(
+                        name, step, prior_runs,
+                        window_results_by_name=window_results_by_name)
+                    raw_by_seq = bound.predict_proteins(
+                        sequence_dict, peptide_lengths=lengths, **options)
                 else:
-                    raw_by_seq = scan(sequence_dict, peptide_lengths=lengths, **options)
+                    # A custom scanner must retain its own input processing.
+                    standard_scan = (
+                        isinstance(step, BasePredictor)
+                        and type(step).predict_proteins is BasePredictor.predict_proteins)
+                    if refs and (isinstance(step, Panel) or standard_scan):
+                        raw_by_seq, cache = step.predict_proteins_with_references(
+                            sequence_dict, lengths, refs, **options)
+                    else:
+                        raw_by_seq = scan(sequence_dict, peptide_lengths=lengths, **options)
                 indexed = {}
                 for seq_name, windows in by_source.items():
                     results = raw_by_seq.get(seq_name, ())
@@ -1205,23 +1488,23 @@ class Panel(NewModelPredictorMixin):
                         # Empty results have no coordinates. Native scanners
                         # report them in place, e.g. NetCleave at a terminus.
                         location = res if res.preds else window
-                        indexed[(seq_name, location.offset, location.peptide)] = res
+                        indexed[(seq_name, location.offset, location.peptide.strip().upper())] = res
                     if peptide_only and flank_length:
                         # Record flanks after aligning the native batch, which
                         # may have been scored in a different window order.
                         for window in windows:
-                            key = (seq_name, window.offset, window.peptide)
+                            key = (seq_name, window.offset, window.peptide.strip().upper())
                             indexed[key] = PeptideResult(preds=tuple(
                                 replace(p, n_flank=window.n_flank, c_flank=window.c_flank)
                                 for p in indexed[key].preds))
                 if has_composites:
                     if not peptide_only and any(
-                            canonical_kind(kind) in (Kind.pMHC_affinity, Kind.pMHC_stability, Kind.foreignness)
+                            canonical_kind(kind) in _COMPOSITE_INPUT_KINDS
                             for kind in step.kind_support()):
                         contextual[name] = indexed
                     elif peptide_only:
                         for (_, _, peptide), result in indexed.items():
-                            cache[peptide.strip().upper()] = result
+                            cache[peptide] = result
             else:
                 if is_composite_step(step) and contextual:
                     by_window = predict_composite_windows(
@@ -1256,12 +1539,14 @@ class Panel(NewModelPredictorMixin):
                         )
                         for pred in base_res.preds
                     )
-                    indexed[(ctx.source_sequence_name, ctx.offset, ctx.peptide)] = (
+                    indexed[(ctx.source_sequence_name, ctx.offset, ctx.peptide.strip().upper())] = (
                         PeptideResult(preds=relocated_preds)
                     )
             per_step_by_key.append(indexed)
             if provides_affinity:
-                standalone = CachedPredictor(step, cache).predict(requested)
+                standalone = CachedPredictor(
+                    step, cache, required_kind=Kind.pMHC_affinity
+                ).predict(requested)
                 for peptide, result in zip(requested, standalone, strict=True):
                     reference_results[peptide].append(result)
             if has_composites:
@@ -1269,7 +1554,7 @@ class Panel(NewModelPredictorMixin):
 
         out: dict[str, list[PeptideResult]] = defaultdict(list)
         for ctx in contexts:
-            key = (ctx.source_sequence_name, ctx.offset, ctx.peptide)
+            key = (ctx.source_sequence_name, ctx.offset, ctx.peptide.strip().upper())
             merged = PeptideResult.merge(
                 *(step_map[key] for step_map in per_step_by_key)
             )
