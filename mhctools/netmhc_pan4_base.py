@@ -17,6 +17,7 @@ from typing import Any, Callable
 
 from .base_commandline_predictor import BaseCommandlinePredictor
 from .base_predictor import DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+from .mhcseqs_alleles import resolve_netmhcpan_allele
 from .parsing import parse_netmhcpan_to_preds
 from .pred import Kind
 
@@ -58,6 +59,12 @@ class NetMHCpan4Base(BaseCommandlinePredictor):
 
     parse_stdout_fn: Callable[..., Any] | None = None
     affinity_mode_kinds = (Kind.pMHC_affinity,)
+    supports_mhcseqs_fallback = True
+    _mhcseqs_uses_allname = True
+    _mhcseqs_tool = "netmhcpan"
+
+    def _resolve_mhcseqs_allele(self, allele: str):
+        return resolve_netmhcpan_allele(allele)
 
     def __init__(
             self,

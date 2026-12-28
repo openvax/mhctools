@@ -43,6 +43,15 @@ from .allele_normalization import (
 )
 
 from .base_predictor import BasePredictor, DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+from .mhcseqs_alleles import (
+    MHCSEQS_CLI_PREFIX,
+    MHCSEQS_HLAPSEUDO_PREFIX,
+    MHCSEQS_HLASEQ_PREFIX,
+    ResolvedMhcseqsAllele,
+    extract_threshold_dir,
+    has_threshold_files,
+    mhcseqs_cli_token,
+)
 from .optional_backend import ModelIdentity
 from .unsupported_allele import UnsupportedAllele
 from .process_helpers import (
@@ -77,6 +86,7 @@ AUTO_MAX_ALLELES_PER_COMMAND = 20
 # runs mhcgnomes on the user's handful of alleles, so the ~13k-name list is
 # never normalized for the common (human HLA) case.
 _supported_alleles_cache = {}
+_supported_alleles_header_cache = {}
 
 # _normalized_supported_cache holds the lazily-built {normalized_name: raw_name}
 # mapping, computed only when the fast path misses (a supported allele whose
@@ -190,6 +200,9 @@ class BaseCommandlinePredictor(BasePredictor):
     program and write their output to a local file.
     """
     predictor_version: str = ""
+    supports_mhcseqs_fallback: bool = False
+    _mhcseqs_uses_allname: bool = False
+    _mhcseqs_tool: str = "netmhcpan"
 
     def __init__(
             self,
@@ -376,6 +389,9 @@ class BaseCommandlinePredictor(BasePredictor):
             # Parsed genes/groups always fail the identity contract.
             keep_unparseable_alleles=self._supported_allele_names is not None)
 
+        self._mhcseqs_resolved: dict[str, ResolvedMhcseqsAllele] = {}
+        self._mhcseqs_threshold_dir_cache: str | None = None
+        self._mhcseqs_threshold_dir_checked: bool = False
         self._resolve_supported_alleles()
 
     @staticmethod
@@ -448,6 +464,10 @@ class BaseCommandlinePredictor(BasePredictor):
 
             frozen_alleles = frozenset(supported_alleles)
             _supported_alleles_cache[cache_key] = frozen_alleles
+            _supported_alleles_header_cache[cache_key] = "\n".join(
+                line for line in supported_alleles_str.splitlines()
+                if line.lstrip().startswith("#")
+            )
             return frozen_alleles
         except Exception as e:
             logger.exception(e)
@@ -500,6 +520,21 @@ class BaseCommandlinePredictor(BasePredictor):
         _normalized_supported_cache[cache_key] = mapping
         return mapping
 
+    def _resolve_mhcseqs_allele(self, allele: str) -> ResolvedMhcseqsAllele | None:
+        return None
+
+    def _mhcseqs_threshold_dir(self) -> str | None:
+        if not getattr(self, "_mhcseqs_threshold_dir_checked", False):
+            header = _supported_alleles_header_cache.get(
+                (self.program_name, self.supported_alleles_flag), "")
+            self._mhcseqs_threshold_dir_cache = extract_threshold_dir(
+                self.program_name,
+                supported_alleles_header=header,
+                tool=getattr(self, "_mhcseqs_tool", "netmhcpan"),
+            )
+            self._mhcseqs_threshold_dir_checked = True
+        return self._mhcseqs_threshold_dir_cache
+
     def _partition_supported_allele_cli_names(self, alleles):
         """
         Resolve alleles against the predictor's supported-allele list without
@@ -512,6 +547,11 @@ class BaseCommandlinePredictor(BasePredictor):
         spelling on the command line so names our normalizer rewrites (many
         non-human alleles) still round-trip.
 
+        Predictors with ``supports_mhcseqs_fallback = True`` fall back to an
+        installed :mod:`mhcseqs` catalog for uncataloged alleles, routing
+        threshold-backed pseudosequence synonyms via ``-hlapseudo`` and novel
+        pseudosequences via ``-hlaseq``.
+
         A predictor with no known supported-allele list (``raw_names is None``)
         supports everything, so ``unsupported`` is always empty for it.
         """
@@ -521,6 +561,10 @@ class BaseCommandlinePredictor(BasePredictor):
             return allele_cli_names, []
         unsupported = []
         normalized_map = None
+        mhcseqs_resolved = getattr(self, "_mhcseqs_resolved", None)
+        if mhcseqs_resolved is None:
+            mhcseqs_resolved = {}
+            self._mhcseqs_resolved = mhcseqs_resolved
         for allele in _unique_in_order(alleles):
             # Fast path: the predictor's expected spelling is printed verbatim.
             # prepare_allele_name can itself reject an allele (e.g. netMHCIIpan
@@ -542,8 +586,21 @@ class BaseCommandlinePredictor(BasePredictor):
             original = normalized_map.get(allele)
             if original is not None:
                 allele_cli_names[allele] = original
-            else:
-                unsupported.append(allele)
+                continue
+            if getattr(self, "supports_mhcseqs_fallback", False):
+                resolved = self._resolve_mhcseqs_allele(allele)
+                if resolved is not None:
+                    use_hlapseudo = has_threshold_files(
+                        self._mhcseqs_threshold_dir(),
+                        resolved.pseudosequence,
+                        mode=getattr(self, "mode", "binding_affinity"),
+                    )
+                    token = mhcseqs_cli_token(
+                        resolved, use_hlapseudo=use_hlapseudo)
+                    allele_cli_names[allele] = token
+                    mhcseqs_resolved[token] = resolved
+                    continue
+            unsupported.append(allele)
         return allele_cli_names, unsupported
 
     def _resolve_supported_allele_cli_names(self, alleles):
@@ -597,20 +654,31 @@ class BaseCommandlinePredictor(BasePredictor):
                 return native_allele_identity(raw)
         return normalize_allele_name_or_raw(name)
 
-    def _parse_output(self, parser, **kwargs):
+    def _parse_output(self, parser, allele_aliases=None, **kwargs):
         # Existing third-party parsers need only the original arguments. New
         # parsers may opt into the catalog-aware normalization callback.
         parameters = signature(parser).parameters
         if "allele_normalizer" in parameters or any(
                 p.kind == Parameter.VAR_KEYWORD for p in parameters.values()):
-            kwargs["allele_normalizer"] = self._normalize_native_output
+            if allele_aliases:
+                def normalizer(name):
+                    key = str(name).strip()
+                    if key in allele_aliases:
+                        return allele_aliases[key]
+                    return self._normalize_native_output(name)
+                kwargs["allele_normalizer"] = normalizer
+            else:
+                kwargs["allele_normalizer"] = self._normalize_native_output
         return parser(**kwargs)
 
     def _restore_requested_identities(self, predictions, alleles, allele_cli_names):
         requests = defaultdict(list)
         for allele in alleles:
             native = self._cli_allele_name(allele, allele_cli_names)
-            model_identity = self._normalize_native_output(native)
+            if native.startswith(MHCSEQS_CLI_PREFIX):
+                model_identity = native
+            else:
+                model_identity = self._normalize_native_output(native)
             if allele not in requests[model_identity]:
                 requests[model_identity].append(allele)
         restored = []
@@ -725,6 +793,97 @@ class BaseCommandlinePredictor(BasePredictor):
             args.append(input_filename)
         return args
 
+    def _build_hlapseudo_command(
+            self,
+            input_filename,
+            pseudo_filename,
+            synthetic_names,
+            allname_filename=None,
+            length=None,
+            temp_dirname=None,
+            peptide_mode=False):
+        args = [self.program_name]
+        if peptide_mode:
+            args.extend(self.peptide_mode_flags)
+        args.extend(["-hlapseudo", pseudo_filename])
+        if allname_filename is not None:
+            args.extend(["-allname", allname_filename])
+        args.extend([self.allele_flag, ",".join(synthetic_names)])
+        if length:
+            args.extend([self.length_flag, str(length)])
+        if self.tempdir_flag and temp_dirname:
+            args.extend([self.tempdir_flag, temp_dirname])
+        args.extend(self.extra_flags)
+        if self.input_file_flag:
+            args.extend([self.input_file_flag, input_filename])
+        else:
+            args.append(input_filename)
+        return args
+
+    def _build_hlaseq_command(
+            self,
+            input_filename,
+            beta_or_class1_fasta,
+            alpha_fasta=None,
+            length=None,
+            temp_dirname=None,
+            peptide_mode=False):
+        args = [self.program_name]
+        if peptide_mode:
+            args.extend(self.peptide_mode_flags)
+        if alpha_fasta is not None:
+            args.extend(["-hlaseqA", alpha_fasta])
+        args.extend(["-hlaseq", beta_or_class1_fasta])
+        if length:
+            args.extend([self.length_flag, str(length)])
+        if self.tempdir_flag and temp_dirname:
+            args.extend([self.tempdir_flag, temp_dirname])
+        args.extend(self.extra_flags)
+        if self.input_file_flag:
+            args.extend([self.input_file_flag, input_filename])
+        else:
+            args.append(input_filename)
+        return args
+
+    def _run_commands_and_parse_with_files(
+            self,
+            commands,
+            input_filenames,
+            temp_dir_list,
+            parse_one):
+        results = []
+
+        # Cleanup either when finished or if an exception gets raised by
+        # deleting the input and output files
+        filenames_to_delete = list(input_filenames) + [
+            f.name for f in commands]
+        with CleanupFiles(
+                filenames=filenames_to_delete,
+                directories=temp_dir_list):
+            try:
+                try:
+                    run_multiple_commands_redirect_stdout(
+                        commands,
+                        print_commands=True,
+                        process_limit=self.process_limit,
+                        redirect_stderr_to_stdout=True)
+                except CalledProcessError as error:
+                    outputs = _read_command_outputs(commands)
+                    raise RuntimeError(
+                        "%s\nPredictor output tail:\n%s" % (
+                            error, _output_tail(outputs))) from error
+                outputs = _read_command_outputs(commands)
+                for output_file, file_contents in zip(commands, outputs):
+                    results.extend(parse_one(file_contents, output_file))
+            finally:
+                _close_command_outputs(commands)
+
+        if len(results) == 0:
+            raise ValueError(
+                "No parseable predictions from %s. Predictor output tail:\n%s"
+                % (self.program_name, _output_tail(outputs)))
+        return results
+
     def run_commands_and_parse(
             self,
             commands,
@@ -757,38 +916,11 @@ class BaseCommandlinePredictor(BasePredictor):
         ValueError
             If no output could be parsed into predictions.
         """
-        results = []
-
-        # Cleanup either when finished or if an exception gets raised by
-        # deleting the input and output files
-        filenames_to_delete = list(input_filenames) + [
-            f.name for f in commands]
-        with CleanupFiles(
-                filenames=filenames_to_delete,
-                directories=temp_dir_list):
-            try:
-                try:
-                    run_multiple_commands_redirect_stdout(
-                        commands,
-                        print_commands=True,
-                        process_limit=self.process_limit,
-                        redirect_stderr_to_stdout=True)
-                except CalledProcessError as error:
-                    outputs = _read_command_outputs(commands)
-                    raise RuntimeError(
-                        "%s\nPredictor output tail:\n%s" % (
-                            error, _output_tail(outputs))) from error
-                outputs = _read_command_outputs(commands)
-                for file_contents in outputs:
-                    results.extend(parse_one(file_contents))
-            finally:
-                _close_command_outputs(commands)
-
-        if len(results) == 0:
-            raise ValueError(
-                "No parseable predictions from %s. Predictor output tail:\n%s"
-                % (self.program_name, _output_tail(outputs)))
-        return results
+        return self._run_commands_and_parse_with_files(
+            commands,
+            input_filenames,
+            temp_dir_list,
+            lambda file_contents, _output_file: parse_one(file_contents))
 
     def _canonical_predictor_name(self):
         """Return a short executable basename without local installation paths."""
@@ -878,12 +1010,13 @@ class BaseCommandlinePredictor(BasePredictor):
         if sequence_key_mapping is None:
             sequence_key_mapping = defaultdict(lambda: "seq")
         method_name = self._canonical_predictor_name()
-        binding_predictions = self.run_commands_and_parse(
+        binding_predictions = self._run_commands_and_parse_with_files(
             commands,
             input_filenames,
             temp_dir_list,
-            lambda stdout: self._parse_output(
+            lambda stdout, output_file: self._parse_output(
                 self.parse_output_fn,
+                allele_aliases=getattr(output_file, "allele_aliases", None),
                 stdout=stdout,
                 sequence_key_mapping=sequence_key_mapping,
                 prediction_method_name=method_name))
@@ -910,12 +1043,13 @@ class BaseCommandlinePredictor(BasePredictor):
         if sequence_key_mapping is None:
             sequence_key_mapping = defaultdict(lambda: "seq")
         predictor_name = self._canonical_predictor_name()
-        predictions = self.run_commands_and_parse(
+        predictions = self._run_commands_and_parse_with_files(
             commands,
             input_filenames,
             temp_dir_list,
-            lambda stdout: self._parse_output(
+            lambda stdout, output_file: self._parse_output(
                 self.parse_to_preds_fn,
+                allele_aliases=getattr(output_file, "allele_aliases", None),
                 stdout=stdout,
                 sequence_key_mapping=sequence_key_mapping,
                 predictor_name=predictor_name))
@@ -932,36 +1066,60 @@ class BaseCommandlinePredictor(BasePredictor):
         by_native = {}
         for allele in alleles:
             by_native.setdefault(self._cli_allele_name(allele, allele_cli_names), allele)
-        alleles = list(by_native.values())
+        unique_alleles = list(by_native.values())
         input_filenames = create_input_peptides_files(
             peptides,
             max_peptides_per_file=self.max_peptides_per_file,
             group_by_length=self.group_peptides_by_length)
         logger.debug("Created %d input files" % len(input_filenames))
+        cleanup_filenames = list(input_filenames)
         commands = {}
         dirs = []
         tempfile_program_name = os.path.basename(self.program_name)
 
+        native_alleles = []
+        hlapseudo_alleles = []
+        hlaseq_alleles = []
+        for allele in unique_alleles:
+            native = self._cli_allele_name(allele, allele_cli_names)
+            if native.startswith(MHCSEQS_HLAPSEUDO_PREFIX):
+                hlapseudo_alleles.append((allele, native))
+            elif native.startswith(MHCSEQS_HLASEQ_PREFIX):
+                hlaseq_alleles.append((allele, native))
+            else:
+                native_alleles.append(allele)
+
+        mhcseqs_resolved = getattr(self, "_mhcseqs_resolved", {})
+
+        def make_tempdir(tag):
+            if not self.tempdir_flag:
+                return None
+            temp_dirname = tempfile.mkdtemp(
+                prefix="tmp_%s_%s" % (tag, tempfile_program_name),
+                suffix="XXXXXX")
+            dirs.append(temp_dirname)
+            return temp_dirname
+
+        def write_temp_text(prefix, suffix, content):
+            fd, path = tempfile.mkstemp(prefix=prefix, suffix=suffix)
+            try:
+                with os.fdopen(fd, "w", encoding="ascii") as handle:
+                    handle.write(content)
+            except BaseException:
+                with suppress(OSError):
+                    os.remove(path)
+                raise
+            cleanup_filenames.append(path)
+            return path
+
         try:
+            # 1. Native catalog alleles (existing fast batched -a path).
             for i, input_filename in enumerate(input_filenames):
                 for j, allele_group in enumerate(
                         self._allele_groups(
                             n_input_files=len(input_filenames),
-                            alleles=alleles)):
-                    if self.tempdir_flag:
-                        temp_dirname = tempfile.mkdtemp(
-                            prefix="tmp_%d_%d_%s" % (
-                                i,
-                                j,
-                                tempfile_program_name),
-                            suffix="XXXXXX")
-                        logger.debug(
-                            "Created temporary directory %s for alleles %s",
-                            temp_dirname,
-                            allele_group)
-                        dirs.append(temp_dirname)
-                    else:
-                        temp_dirname = None
+                            alleles=native_alleles)):
+                    temp_dirname = make_tempdir(f"{i}_{j}")
                     command = self._build_command(
                         input_filename=input_filename,
                         alleles=allele_group,
@@ -972,10 +1130,95 @@ class BaseCommandlinePredictor(BasePredictor):
                         prefix="%s_output_length_%d_%d" % (
                             tempfile_program_name, i, j))
                     commands[output_file] = command
+
+            # 2. mhcseqs threshold-backed synonyms (batched -hlapseudo).
+            if hlapseudo_alleles:
+                pseudo_groups = self._allele_groups(
+                    n_input_files=len(input_filenames),
+                    alleles=hlapseudo_alleles)
+                group_files = []
+                for g_idx, group in enumerate(pseudo_groups):
+                    pseudo_lines = []
+                    allname_lines = []
+                    synthetic_names = []
+                    alias_map = {}
+                    for k, (_allele, token) in enumerate(group):
+                        resolved = mhcseqs_resolved[token]
+                        key = f"MHCSEQ_{k}"
+                        synthetic_names.append(key)
+                        alias_map[key] = token
+                        pseudo_lines.append(f"{key} {resolved.pseudosequence}\n")
+                        allname_lines.append(f"{key} {key}\n")
+                    pseudo_path = write_temp_text(
+                        f"{tempfile_program_name}_hlapseudo_{g_idx}_",
+                        ".dat",
+                        "".join(pseudo_lines),
+                    )
+                    allname_path = (
+                        write_temp_text(
+                            f"{tempfile_program_name}_allname_{g_idx}_",
+                            ".dat",
+                            "".join(allname_lines),
+                        )
+                        if getattr(self, "_mhcseqs_uses_allname", False)
+                        else None
+                    )
+                    group_files.append(
+                        (pseudo_path, allname_path, synthetic_names, alias_map))
+
+                for i, input_filename in enumerate(input_filenames):
+                    for g_idx, (pseudo_path, allname_path, synthetic_names, alias_map) in enumerate(group_files):
+                        temp_dirname = make_tempdir(f"ps_{i}_{g_idx}")
+                        command = self._build_hlapseudo_command(
+                            input_filename=input_filename,
+                            pseudo_filename=pseudo_path,
+                            synthetic_names=synthetic_names,
+                            allname_filename=allname_path,
+                            peptide_mode=True,
+                            temp_dirname=temp_dirname)
+                        output_file = DeferredOutputFile(
+                            prefix="%s_hlapseudo_%d_%d" % (
+                                tempfile_program_name, i, g_idx),
+                            allele_aliases=alias_map)
+                        commands[output_file] = command
+
+            # 3. mhcseqs novel pseudosequences (one -hlaseq FASTA per allele).
+            if hlaseq_alleles:
+                fasta_entries = []
+                for a_idx, (_allele, token) in enumerate(hlaseq_alleles):
+                    resolved = mhcseqs_resolved[token]
+                    beta_or_c1_fa = write_temp_text(
+                        f"{tempfile_program_name}_hlaseq_{a_idx}_",
+                        ".fa",
+                        f">MHCSEQ_{a_idx}\n{resolved.mature_sequence}\n",
+                    )
+                    alpha_fa = None
+                    if resolved.alpha_sequence is not None:
+                        alpha_fa = write_temp_text(
+                            f"{tempfile_program_name}_hlaseqA_{a_idx}_",
+                            ".fa",
+                            f">MHCSEQA_{a_idx}\n{resolved.alpha_sequence}\n",
+                        )
+                    fasta_entries.append((token, beta_or_c1_fa, alpha_fa))
+
+                for i, input_filename in enumerate(input_filenames):
+                    for a_idx, (token, beta_or_c1_fa, alpha_fa) in enumerate(fasta_entries):
+                        temp_dirname = make_tempdir(f"hs_{i}_{a_idx}")
+                        command = self._build_hlaseq_command(
+                            input_filename=input_filename,
+                            beta_or_class1_fasta=beta_or_c1_fa,
+                            alpha_fasta=alpha_fa,
+                            peptide_mode=True,
+                            temp_dirname=temp_dirname)
+                        output_file = DeferredOutputFile(
+                            prefix="%s_hlaseq_%d_%d" % (
+                                tempfile_program_name, i, a_idx),
+                            allele_aliases={"USER_DEF": token})
+                        commands[output_file] = command
         except BaseException:
-            _cleanup_command_artifacts(commands, input_filenames, dirs)
+            _cleanup_command_artifacts(commands, cleanup_filenames, dirs)
             raise
-        return commands, input_filenames, dirs
+        return commands, cleanup_filenames, dirs
 
     def _predict_binding_predictions_for_alleles(
             self,

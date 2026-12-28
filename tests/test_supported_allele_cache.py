@@ -288,7 +288,7 @@ def test_allelenames_header_missing_or_unexpanded_path_falls_back(
     assert supported == {"HLA-A02:01", "DLA-8850801"}
 
 
-def test_netmhcpan42_rejects_missing_allelenames_entry_upfront():
+def test_netmhcpan42_rejects_missing_allelenames_entry_upfront(monkeypatch):
     import shutil
     from mhctools import NetMHCpan42
 
@@ -297,12 +297,18 @@ def test_netmhcpan42_rejects_missing_allelenames_entry_upfront():
 
     # Clear process cache for netMHCpan-4.2 so this test exercises fresh lookup.
     bcp._supported_alleles_cache.pop(("netMHCpan-4.2", "-listMHC"), None)
+    bcp._supported_alleles_header_cache.pop(("netMHCpan-4.2", "-listMHC"), None)
     ok = NetMHCpan42(alleles=["DLA-88*034:01"], default_peptide_lengths=[9])
     assert "DLA-88*034:01" in ok.alleles
 
     # Only assert UnsupportedAllele if this NetMHCpan 4.2 build omits DLA-8850801
-    # from data/allelenames (the #681 upstream packaging bug).
+    # from data/allelenames (the #681 upstream packaging bug) and mhcseqs
+    # fallback is unavailable.
     if "DLA-8850801" not in (ok._supported_allele_names or ()):
+        monkeypatch.setattr(
+            "mhctools.netmhc_pan4_base.resolve_netmhcpan_allele",
+            lambda _allele: None,
+        )
         with pytest.raises(UnsupportedAllele):
             NetMHCpan42(alleles=["DLA-88*508:01"], default_peptide_lengths=[9])
 
