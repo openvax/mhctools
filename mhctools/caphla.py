@@ -32,6 +32,7 @@ from .allele_normalization import parse_allele
 from .base_predictor import DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 from .optional_backend import ModelIdentity
 from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
+from .rank_calibration import resolve_rank_calibrator
 from .unsupported_allele import UnsupportedAllele
 from .unsupported_residue import UnsupportedResidueError
 from .wrapper_base import NewModelPredictorMixin, scan_protein_windows
@@ -122,7 +123,8 @@ class CapHLA(NewModelPredictorMixin):
             mode="both",
             caphla_path=None,
             device="cpu",
-            batch_size=128):
+            batch_size=128,
+            rank_calibrator=None):
         alleles = split_allele_inputs(alleles)
         if not alleles:
             raise ValueError("CapHLA requires at least one allele")
@@ -137,6 +139,11 @@ class CapHLA(NewModelPredictorMixin):
         self.device = device
         self.batch_size = batch_size
         self.predictor_version = CAPHLA_REVISION
+        self.rank_calibrator = (
+            resolve_rank_calibrator("caphla_el", rank_calibrator)
+            if "el" in self._active_modes()
+            else None
+        )
         self._hla_library = self._load_hla_library()
 
         deduped = {}
@@ -345,6 +352,7 @@ class CapHLA(NewModelPredictorMixin):
         allele_cache: dict[str, tuple[str, str, str]] = {}
         canonical_alleles = []
         allele_keys = []
+        allele_classes = []
         for allele in allele_list:
             cached = allele_cache.get(allele)
             if cached is None:
@@ -352,6 +360,7 @@ class CapHLA(NewModelPredictorMixin):
                 allele_cache[allele] = cached
             canonical_alleles.append(cached[0])
             allele_keys.append(cached[1])
+            allele_classes.append(cached[2])
         self._validate_allele_keys(allele_keys)
         outputs = self._predict_raw(peptide_list, allele_keys)
 
@@ -363,14 +372,22 @@ class CapHLA(NewModelPredictorMixin):
             software_version=CAPHLA_REVISION,
             model_name="caphla_ba",
         ).identity_fields()
+        calibrator = getattr(self, "rank_calibrator", None)
         results = []
-        for index, (peptide, allele) in enumerate(zip(
-                peptide_list, canonical_alleles)):
+        for index, (peptide, allele, mhc_class) in enumerate(zip(
+                peptide_list, canonical_alleles, allele_classes)):
             predictions = []
             if "el" in outputs:
+                el_score = float(outputs["el"][index])
+                el_rank = (
+                    calibrator.percentile_rank(el_score, allele, mhc_class=mhc_class)
+                    if calibrator is not None
+                    else None
+                )
                 predictions.append(Prediction(
                     kind=Kind.pMHC_presentation,
-                    score=float(outputs["el"][index]),
+                    score=el_score,
+                    percentile_rank=el_rank,
                     peptide=peptide,
                     allele=allele,
                     predictor_name="caphla_el",
@@ -445,14 +462,16 @@ class CapHLA_EL(CapHLA):
         }
 
     def __init__(
-            self, alleles, caphla_path=None, device="cpu", batch_size=128):
+            self, alleles, caphla_path=None, device="cpu", batch_size=128,
+            rank_calibrator=None):
         CapHLA.__init__(
             self,
             alleles=alleles,
             mode="el",
             caphla_path=caphla_path,
             device=device,
-            batch_size=batch_size)
+            batch_size=batch_size,
+            rank_calibrator=rank_calibrator)
 
 
 class CapHLA_BA(CapHLA):

@@ -71,6 +71,7 @@ def test_curated_json_files_are_explicit_package_resources():
         "coagulation_cleavage_reference.json",
         "dpp4_keane2011.json",
         "dpp4_qpisa.json",
+        "el_rank_calibration.json",
         "extracellular_substrate_evidence.json",
         "fap_keane2011.json",
         "inflammatory_cleavage_reference.json",
