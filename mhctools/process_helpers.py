@@ -346,11 +346,12 @@ class DeferredOutputFile:
     and legacy callers.
     """
 
-    def __init__(self, prefix="", suffix="", dir=None):
+    def __init__(self, prefix="", suffix="", dir=None, allele_aliases=None):
         fd, path = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=dir)
         os.close(fd)
         self.name = path
         self._handle = None
+        self.allele_aliases = dict(allele_aliases) if allele_aliases else None
 
     @property
     def closed(self):

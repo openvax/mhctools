@@ -279,7 +279,8 @@ def parse_stdout(
         ic50_index=None,
         ignored_value_indices=None,
         transforms=None,
-        allele_normalizer=normalize_allele_name_or_raw):
+        allele_normalizer=normalize_allele_name_or_raw,
+        allele_override=None):
     """
     Generic function for parsing any NetMHC* output, given expected indices
     of values of interest.
@@ -317,6 +318,10 @@ def parse_stdout(
         Map from field index to a transform function to be applied to values in
         that field. See clean_fields.
 
+    allele_override : str, optional
+        Canonical allele name substituted when the predictor outputs ``USER_DEF``
+        (as happens with ``-hlaseq`` custom sequences).
+
     Returns BindingPredictionCollection
     """
 
@@ -331,7 +336,8 @@ def parse_stdout(
 
         offset = int(fields[offset_index])
         peptide = str(fields[peptide_index])
-        allele = str(fields[allele_index])
+        allele = _resolve_parsed_allele(
+            fields[allele_index], allele_normalizer, allele_override)
 
         if score_index is None:
             score = None
@@ -341,7 +347,7 @@ def parse_stdout(
         if rank_index is None:
             rank = None
         else:
-            rank = _try_float(fields[rank_index])
+            rank = _safe_rank(fields, rank_index)
 
         if ic50_index is None:
             ic50 = None
@@ -356,7 +362,7 @@ def parse_stdout(
             source_sequence_name=original_key,
             offset=offset,
             peptide=peptide,
-            allele=allele_normalizer(allele),
+            allele=allele,
             score=score,
             affinity=ic50,
             percentile_rank=rank,
@@ -516,7 +522,8 @@ def parse_netmhcpan4_stdout(
         prediction_method_name="netmhcpan",
         sequence_key_mapping=None,
         mode="binding_affinity",
-        allele_normalizer=normalize_allele_name_or_raw):
+        allele_normalizer=normalize_allele_name_or_raw,
+        allele_override=None):
     """
     # NetMHCpan version 4.0
 
@@ -550,6 +557,7 @@ def parse_netmhcpan4_stdout(
         prediction_method_name=prediction_method_name,
         sequence_key_mapping=sequence_key_mapping,
         allele_normalizer=allele_normalizer,
+        allele_override=allele_override,
         key_index=10,
         offset_index=0,
         peptide_index=2,
@@ -564,7 +572,8 @@ def parse_netmhcpan41_stdout(
         prediction_method_name="netmhcpan",
         sequence_key_mapping=None,
         mode="binding_affinity",
-        allele_normalizer=normalize_allele_name_or_raw):
+        allele_normalizer=normalize_allele_name_or_raw,
+        allele_override=None):
     """
 	NetMHCpan version 4.1b
 	# Rank Threshold for Strong binding peptides   0.500
@@ -592,6 +601,7 @@ def parse_netmhcpan41_stdout(
         prediction_method_name=prediction_method_name,
         sequence_key_mapping=sequence_key_mapping,
         allele_normalizer=allele_normalizer,
+        allele_override=allele_override,
         key_index=10,
         offset_index=0,
         peptide_index=2,
@@ -674,6 +684,27 @@ def _safe_float(fields, index):
     return float(raw)
 
 
+def _safe_rank(fields, index):
+    """Extract a percentile rank, returning None for missing, 'NA', or negative sentinels.
+
+    NetMHCpan 4.2 and NetMHCIIpan 4.3 print ``NA`` for novel ``-hlaseq``
+    alleles lacking precomputed threshold files; NetMHCpan 4.1 prints
+    ``-99.900``, and NetMHCpan 4.0 omits the ``%Rank`` column altogether.
+    """
+    rank = _safe_float(fields, index)
+    if rank is None or not math.isfinite(rank) or rank < 0:
+        return None
+    return rank
+
+
+def _resolve_parsed_allele(raw_allele, allele_normalizer, allele_override=None):
+    """Map ``USER_DEF`` to *allele_override* when given, else normalize *raw_allele*."""
+    token = str(raw_allele).strip()
+    if allele_override is not None and token.upper() == "USER_DEF":
+        return allele_normalizer(allele_override)
+    return allele_normalizer(token)
+
+
 def _affinity_score(ic50, raw_score):
     """Compute a higher-is-better score from IC50 or raw log score.
 
@@ -706,6 +737,7 @@ def _parse_netmhcpan_rows(
         predictor_version="",
         sequence_key_mapping=None,
         allele_normalizer=normalize_allele_name_or_raw,
+        allele_override=None,
         *,
         mode=None):
     """Parse NetMHCpan stdout into one tuple of Prediction(s) per data row."""
@@ -783,16 +815,17 @@ def _parse_netmhcpan_rows(
             offset -= 1
 
         peptide = str(fields[peptide_index])
-        allele = allele_normalizer(str(fields[allele_index]))
+        allele = _resolve_parsed_allele(
+            fields[allele_index], allele_normalizer, allele_override)
 
         key = resolve_sequence_key(str(fields[key_index]), sequence_key_mapping)
 
         if has_el and has_ba_separate:
             # NetMHCpan 4.1: emit BOTH affinity and presentation Preds
             el_score = _safe_float(fields, field_index.get('Score_EL'))
-            el_rank = _safe_float(fields, field_index.get('%Rank_EL'))
+            el_rank = _safe_rank(fields, field_index.get('%Rank_EL'))
             ba_score = _safe_float(fields, field_index.get('Score_BA'))
-            ba_rank = _safe_float(fields, field_index.get('%Rank_BA'))
+            ba_rank = _safe_rank(fields, field_index.get('%Rank_BA'))
             ic50 = _safe_float(fields, field_index.get('Aff(nM)'))
 
             rows.append((
@@ -818,7 +851,7 @@ def _parse_netmhcpan_rows(
         elif has_el and not has_ba_separate:
             # NetMHCpan 4.1 EL-only (no -BA flag) or 4.0 EL mode
             el_score = _safe_float(fields, field_index.get('Score_EL', field_index.get('Score')))
-            el_rank = _safe_float(fields, field_index.get('%Rank_EL', field_index.get('%Rank')))
+            el_rank = _safe_rank(fields, field_index.get('%Rank_EL', field_index.get('%Rank')))
             rows.append((make_pred(
                 kind=Kind.pMHC_presentation,
                 score=el_score if el_score is not None else 0.0,
@@ -832,7 +865,7 @@ def _parse_netmhcpan_rows(
             # NetMHCpan 2.8: 1-log50k(aff), Affinity(nM), %Rank
             raw_score = _safe_float(fields, field_index['1-log50k(aff)'])
             ic50 = _safe_float(fields, field_index.get('Affinity(nM)'))
-            rank = _safe_float(fields, field_index.get('%Rank'))
+            rank = _safe_rank(fields, field_index.get('%Rank'))
             rows.append((make_pred(
                 kind=Kind.pMHC_affinity,
                 score=_affinity_score(ic50, raw_score),
@@ -847,7 +880,7 @@ def _parse_netmhcpan_rows(
             # NetMHCpan 3.0 or 4.0 BA mode: Score, Aff(nM), %Rank
             raw_score = _safe_float(fields, field_index['Score'])
             ic50 = _safe_float(fields, field_index.get('Aff(nM)'))
-            rank = _safe_float(fields, field_index.get('%Rank'))
+            rank = _safe_rank(fields, field_index.get('%Rank'))
 
             if ic50 is not None:
                 # BA mode — has affinity
@@ -883,6 +916,7 @@ def parse_netmhcpan_to_preds(
         predictor_version="",
         sequence_key_mapping=None,
         allele_normalizer=normalize_allele_name_or_raw,
+        allele_override=None,
         *,
         mode=None):
     """
@@ -905,6 +939,9 @@ def parse_netmhcpan_to_preds(
 
     sequence_key_mapping : dict or None
 
+    allele_override : str, optional
+        Canonical allele name substituted when stdout reports ``USER_DEF``.
+
     mode : str, optional
         Require the indicated measurement but retain all available kinds.
 
@@ -918,6 +955,7 @@ def parse_netmhcpan_to_preds(
         predictor_version=predictor_version,
         sequence_key_mapping=sequence_key_mapping,
         allele_normalizer=allele_normalizer,
+        allele_override=allele_override,
         mode=mode)
     return [pred for row_preds in rows for pred in row_preds]
 
@@ -927,7 +965,8 @@ def parse_netmhcpan_stdout(
         prediction_method_name="netmhcpan",
         sequence_key_mapping=None,
         mode=None,
-        allele_normalizer=normalize_allele_name_or_raw):
+        allele_normalizer=normalize_allele_name_or_raw,
+        allele_override=None):
     """
     Auto-detecting parser for NetMHCpan output. Returns list[BindingPrediction]
     for backward compatibility.
@@ -939,6 +978,7 @@ def parse_netmhcpan_stdout(
         predictor_name=prediction_method_name,
         sequence_key_mapping=sequence_key_mapping,
         allele_normalizer=allele_normalizer,
+        allele_override=allele_override,
         mode=mode)
 
     # For compat, pick one Prediction per data row based on mode without
@@ -1062,6 +1102,7 @@ def _parse_netmhciipan_rows(
         predictor_version="",
         sequence_key_mapping=None,
         allele_normalizer=normalize_allele_name_or_raw,
+        allele_override=None,
         *,
         mode=None):
     """Parse NetMHCIIpan 3.x / 4.0 / 4.3 stdout into Prediction tuples per row."""
@@ -1130,14 +1171,15 @@ def _parse_netmhciipan_rows(
             offset -= 1
 
         peptide = str(fields[peptide_index])
-        allele = allele_normalizer(str(fields[allele_index]))
+        allele = _resolve_parsed_allele(
+            fields[allele_index], allele_normalizer, allele_override)
         key = resolve_sequence_key(str(fields[key_index]), sequence_key_mapping)
 
         if has_el and has_ba:
             el_score = _safe_float(fields, field_index.get("Score_EL"))
-            el_rank = _safe_float(fields, field_index.get("%Rank_EL"))
+            el_rank = _safe_rank(fields, field_index.get("%Rank_EL"))
             ba_score = _safe_float(fields, field_index.get("Score_BA"))
-            ba_rank = _safe_float(fields, field_index.get("%Rank_BA"))
+            ba_rank = _safe_rank(fields, field_index.get("%Rank_BA"))
             ic50 = _safe_float(fields, field_index.get("Affinity(nM)"))
             aff_score = (
                 ba_score
@@ -1165,7 +1207,7 @@ def _parse_netmhciipan_rows(
             ))
         elif has_el:
             el_score = _safe_float(fields, field_index.get("Score_EL"))
-            el_rank = _safe_float(fields, field_index.get("%Rank_EL"))
+            el_rank = _safe_rank(fields, field_index.get("%Rank_EL"))
             rows.append((make_pred(
                 kind=Kind.pMHC_presentation,
                 score=el_score if el_score is not None else 0.0,
@@ -1178,7 +1220,7 @@ def _parse_netmhciipan_rows(
             raw_score = _safe_float(
                 fields, field_index.get("1-log50k(aff)", field_index.get("Score_BA")))
             ic50 = _safe_float(fields, field_index.get("Affinity(nM)"))
-            rank = _safe_float(
+            rank = _safe_rank(
                 fields, field_index.get("%Rank", field_index.get("%Rank_BA")))
             aff_score = (
                 raw_score
@@ -1208,6 +1250,7 @@ def parse_netmhciipan_to_preds(
         predictor_version="",
         sequence_key_mapping=None,
         allele_normalizer=normalize_allele_name_or_raw,
+        allele_override=None,
         *,
         mode=None):
     """Auto-detecting parser for NetMHCIIpan 3.x / 4.0 / 4.3 output.
@@ -1223,6 +1266,7 @@ def parse_netmhciipan_to_preds(
         predictor_version=predictor_version,
         sequence_key_mapping=sequence_key_mapping,
         allele_normalizer=allele_normalizer,
+        allele_override=allele_override,
         mode=mode)
     return [pred for row_preds in rows for pred in row_preds]
 
@@ -1247,7 +1291,8 @@ def parse_netmhciipan4_stdout(
         prediction_method_name="netmhciipan",
         sequence_key_mapping=None,
         mode="elution_score",
-        allele_normalizer=normalize_allele_name_or_raw):
+        allele_normalizer=normalize_allele_name_or_raw,
+        allele_override=None):
     """Parse NetMHCIIpan 4.0 stdout into legacy ``BindingPrediction`` objects."""
     if mode not in ("elution_score", "binding_affinity"):
         raise ValueError(
@@ -1257,6 +1302,7 @@ def parse_netmhciipan4_stdout(
         predictor_name=prediction_method_name,
         sequence_key_mapping=sequence_key_mapping,
         allele_normalizer=allele_normalizer,
+        allele_override=allele_override,
         mode=mode)
     return _netmhciipan_rows_to_binding_predictions(rows, mode)
 
@@ -1312,7 +1358,8 @@ def parse_netmhciipan43_stdout(
         prediction_method_name="netmhciipan",
         sequence_key_mapping=None,
         mode="elution_score",
-        allele_normalizer=normalize_allele_name_or_raw):
+        allele_normalizer=normalize_allele_name_or_raw,
+        allele_override=None):
     """Parse NetMHCIIpan 4.3 (or 4.0) stdout into legacy ``BindingPrediction`` objects."""
     if mode not in ("elution_score", "binding_affinity"):
         raise ValueError(
@@ -1322,5 +1369,6 @@ def parse_netmhciipan43_stdout(
         predictor_name=prediction_method_name,
         sequence_key_mapping=sequence_key_mapping,
         allele_normalizer=allele_normalizer,
+        allele_override=allele_override,
         mode=mode)
     return _netmhciipan_rows_to_binding_predictions(rows, mode)

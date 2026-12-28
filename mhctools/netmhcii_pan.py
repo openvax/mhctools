@@ -20,6 +20,7 @@ from ._validation import validate_timeout
 from .allele_formats import format_allele, netmhciipan_allele_name
 
 from .base_commandline_predictor import BaseCommandlinePredictor
+from .mhcseqs_alleles import resolve_netmhciipan_allele
 from .parsing import (
     parse_netmhciipan43_stdout,
     parse_netmhciipan4_stdout,
@@ -129,6 +130,12 @@ class NetMHCIIpan4(NetMHCIIpanBase):
     both ``Kind.pMHC_affinity`` and ``Kind.pMHC_presentation`` in one run.
     """
     predictor_version = "4.0"
+    supports_mhcseqs_fallback = True
+    _mhcseqs_uses_allname = False
+    _mhcseqs_tool = "netmhciipan"
+
+    def _resolve_mhcseqs_allele(self, allele: str):
+        return resolve_netmhciipan_allele(allele)
 
     @classmethod
     def class_kind_support(cls):
@@ -314,6 +321,12 @@ class NetMHCIIpan43(NetMHCIIpanBase):
     both ``Kind.pMHC_affinity`` and ``Kind.pMHC_presentation`` in one run.
     """
     predictor_version = "4.3"
+    supports_mhcseqs_fallback = True
+    _mhcseqs_uses_allname = False
+    _mhcseqs_tool = "netmhciipan"
+
+    def _resolve_mhcseqs_allele(self, allele: str):
+        return resolve_netmhciipan_allele(allele)
 
     @classmethod
     def class_kind_support(cls):

@@ -145,6 +145,10 @@ def _is_human_dr_alpha(allele):
     return _species(allele) == "HLA" and _gene(allele) in ("DRA", "DRA1")
 
 
+def _is_dr_alpha(allele):
+    return _gene(allele) in ("DRA", "DRA1")
+
+
 # --------------------------------------------------------------------------
 # Formatters
 # --------------------------------------------------------------------------
@@ -193,10 +197,11 @@ def netmhc4_allele_name(parsed):
 
 def netmhciipan_allele_name(parsed):
     """
-    NetMHCIIpan spelling. The tool accepts only:
+    NetMHCIIpan spelling. The tool accepts:
 
     - ``DRB1_0101`` for human DR beta chains (the DR alpha chain
       is implicit in this tool and is omitted), including expression variants (``DRB5_0108N``);
+    - ``BoLA-DRB3_00101`` (``<species>-<gene>_<fields>``) for non-HLA DR beta chains;
     - ``HLA-DQA10501-DQB10636`` for other human alpha/beta pairs;
     - ``H-2-IAb`` / ``H-2-IEk`` for mouse class II.
 
@@ -212,21 +217,24 @@ def netmhciipan_allele_name(parsed):
     if mouse is not None:
         return "H-2-%s%s" % mouse
     alpha, beta = parsed.alpha, parsed.beta
+    if _is_dr_alpha(alpha) and _species(alpha) == _species(beta) and _gene(beta).startswith("DRB"):
+        return _drb_name(beta)
     if _species(alpha) != "HLA" or _species(beta) != "HLA":
         raise ParseError("NetMHCIIpan has no spelling for %s" % (parsed,))
-    if _is_human_dr_alpha(alpha):
-        return _drb_name(beta)
     return "HLA-%s-%s" % (
         _body(alpha, _fields(alpha), sep="", star=""),
         _body(beta, _fields(beta), sep="", star=""))
 
 
 def _drb_name(allele):
-    if _species(allele) != "HLA" or not _gene(allele).startswith("DRB"):
+    if not _gene(allele).startswith("DRB"):
         raise ParseError("NetMHCIIpan has no spelling for %s" % (allele,))
     fields = _fields(allele)
-    return "%s_%s%s" % (
+    body = "%s_%s%s" % (
         _gene(allele), "".join(fields), "".join(allele.annotations))
+    if _species(allele) == "HLA":
+        return body
+    return _with_species(allele, body)
 
 
 def deepimmuno_allele_name(parsed):
