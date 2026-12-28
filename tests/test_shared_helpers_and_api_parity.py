@@ -281,7 +281,17 @@ def test_caphla_predict_raw_deduplicates_duplicate_pairs(tmp_path):
 def test_checkpoint_predictor_comma_alleles_protein_scan_and_prepibind_exports(monkeypatch):
     calls = []
 
-    def fake_run(status, pairs, checkpoint="", *, python=None, data_dir=None, timeout=600):
+    def fake_run(
+        status,
+        pairs,
+        checkpoint="",
+        *,
+        python=None,
+        data_dir=None,
+        timeout=600,
+        device="cpu",
+        batch_size=None,
+    ):
         calls.append((status.name, list(pairs), checkpoint, python, data_dir))
         return [(0.8, 1.5 if status.name == "mhcprime" else None) for _ in pairs]
 

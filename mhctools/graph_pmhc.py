@@ -52,6 +52,7 @@ from ._validation import (
 )
 from .allele_normalization import parse_allele
 from .artifacts import resolve_artifact_path
+from .hardware import GIB, PredictorCapabilities, plan_execution
 from .optional_backend import ModelIdentity, sha256_file
 from .pred import (
     Kind,
@@ -654,10 +655,13 @@ class GraphPMHC(NewModelPredictorMixin):
         Manual checkout of ``Genentech/gpmhc``. Otherwise resolves
         ``GRAPH_PMHC_HOME``, ``~/gpmhc``, or the snapshot fetched by
         :meth:`fetch`.
-    device : str
-        PyTorch device (``"cpu"``, ``"mps"``, ``"cuda"``; default ``"cpu"``).
-    batch_size : int
-        Number of peptide/allele pairs per inference batch (default 64).
+    device : str, default "auto"
+        PyTorch device (``"auto"``, ``"cuda"``, ``"cuda:<idx>"``, ``"mps"``,
+        or ``"cpu"``). ``"auto"`` selects CUDA, Apple Silicon MPS, or CPU via
+        :func:`~mhctools.plan_execution`.
+    batch_size : int or "auto", default "auto"
+        Number of peptide/allele pairs per inference batch (256 on CUDA, 128 on
+        MPS, 64 on CPU).
     rank_calibrator : RankCalibrator or False or None, optional
         Optional per-allele :class:`~mhctools.RankCalibrator` for populating
         ``Prediction.percentile_rank`` (defaults to ``None``, leaving
@@ -670,6 +674,18 @@ class GraphPMHC(NewModelPredictorMixin):
     mhc_dependence = "single_allele"
     uses_flanking_sequences = True
     default_peptide_lengths: tuple[int, ...] = (15,)
+
+    @classmethod
+    def capabilities(cls) -> PredictorCapabilities:
+        """Return Graph-pMHC's hardware backend preferences and batch-size defaults."""
+        return PredictorCapabilities(
+            supported_backends=("cuda", "mps", "cpu"),
+            supports_multi_gpu=True,
+            min_vram_bytes=2 * GIB,
+            host_ram_per_worker_bytes=2 * GIB,
+            default_batch_size_by_backend=(("cuda", 256), ("mps", 128), ("cpu", 64)),
+            multi_gpu_min_workload=2_000,
+        )
 
     @classmethod
     def class_kind_support(cls):
@@ -696,15 +712,13 @@ class GraphPMHC(NewModelPredictorMixin):
             alleles,
             *,
             graph_pmhc_path=None,
-            device="cpu",
-            batch_size=64,
+            device="auto",
+            batch_size="auto",
             rank_calibrator=None,
             data_dir=None):
         alleles = split_allele_inputs(alleles)
         if not alleles:
             raise ValueError("GraphPMHC requires at least one allele")
-        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
-            raise ValueError(f"batch_size must be a positive int, got {batch_size!r}")
         if (rank_calibrator is not None
                 and rank_calibrator is not False
                 and not isinstance(rank_calibrator, RankCalibrator)):
@@ -712,12 +726,20 @@ class GraphPMHC(NewModelPredictorMixin):
                 "rank_calibrator must be a RankCalibrator, False, or None, got "
                 f"{type(rank_calibrator).__name__}"
             )
+        plan = plan_execution(
+            self.capabilities(),
+            device=device,
+            batch_size=batch_size,
+            predictor_name=type(self).__name__,
+        )
+        assert plan.batch_size is not None
 
         self.graph_pmhc_home = resolve_artifact_path(
             "graph-pmhc", explicit=graph_pmhc_path, data_dir=data_dir
         )
-        self.device = str(device)
-        self.batch_size = batch_size
+        self.execution_plan = plan
+        self.device = plan.device
+        self.batch_size: int = plan.batch_size
         self.rank_calibrator = rank_calibrator if isinstance(rank_calibrator, RankCalibrator) else None
         self.predictor_version = GRAPH_PMHC_REVISION
         self._config, self._full_seqs, self._weights_sha256 = _load_assets(

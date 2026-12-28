@@ -47,6 +47,7 @@ from ._validation import (
 from .allele_formats import netmhciipan_allele_name
 from .allele_normalization import parse_allele
 from .artifacts import artifact_status, data_path, managed_path
+from .hardware import GIB, PredictorCapabilities, plan_execution
 from .mhcseqs_alleles import load_mhcseqs_catalog, pseudoseq_spec_name
 from .model_bundles import BUNDLES
 from .optional_backend import ModelIdentity, sha256_file
@@ -554,10 +555,13 @@ class AEGIS(NewModelPredictorMixin):
         Optional custom 34-aa NetMHCIIpan pseudosequence overrides.
     pseudosequence_path : str or Path, optional
         Optional path to a 2-column ``Name\\tPseudosequence`` file.
-    device : str, default "cpu"
-        PyTorch device string (``"cpu"``, ``"mps"``, or ``"cuda"``).
-    batch_size : int, default 256
-        Number of peptide-allele pairs per forward batch.
+    device : str, default "auto"
+        PyTorch device string (``"auto"``, ``"cuda"``, ``"cuda:<idx>"``,
+        ``"mps"``, or ``"cpu"``). ``"auto"`` selects CUDA, Apple Silicon MPS,
+        or CPU via :func:`~mhctools.plan_execution`.
+    batch_size : int or "auto", default "auto"
+        Number of peptide-allele pairs per forward batch (2048 on CUDA, 1024 on
+        MPS, 256 on CPU).
     rank_calibrator : RankCalibrator or False, optional
         Optional per-allele :class:`~mhctools.RankCalibrator` to populate
         ``Prediction.percentile_rank``.
@@ -569,6 +573,18 @@ class AEGIS(NewModelPredictorMixin):
     mhc_class = "II"
     mhc_dependence = "single_allele"
     default_peptide_lengths = (15,)
+
+    @classmethod
+    def capabilities(cls) -> PredictorCapabilities:
+        """Return AEGIS's hardware backend preferences and batch-size defaults."""
+        return PredictorCapabilities(
+            supported_backends=("cuda", "mps", "cpu"),
+            supports_multi_gpu=True,
+            min_vram_bytes=1 * GIB,
+            host_ram_per_worker_bytes=2 * GIB,
+            default_batch_size_by_backend=(("cuda", 2048), ("mps", 1024), ("cpu", 256)),
+            multi_gpu_min_workload=10_000,
+        )
 
     @classmethod
     def class_kind_support(cls):
@@ -594,8 +610,8 @@ class AEGIS(NewModelPredictorMixin):
             aegis_path: str | Path | None = None,
             pseudosequences: Mapping[str, str] | None = None,
             pseudosequence_path: str | Path | None = None,
-            device: str = "cpu",
-            batch_size: int = 256,
+            device: str = "auto",
+            batch_size: int | str = "auto",
             rank_calibrator: RankCalibrator | bool | None = None,
             data_dir: str | Path | None = None):
         alleles = split_allele_inputs(alleles)
@@ -614,8 +630,6 @@ class AEGIS(NewModelPredictorMixin):
                     f"Each seed must be one of {AEGIS_VALID_SEEDS}, got {seed!r}"
                 )
         seed_tuple = tuple(dict.fromkeys(seed_tuple))
-        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
-            raise ValueError(f"batch_size must be a positive int, got {batch_size!r}")
         if (rank_calibrator is not None
                 and rank_calibrator is not False
                 and not isinstance(rank_calibrator, RankCalibrator)):
@@ -623,11 +637,19 @@ class AEGIS(NewModelPredictorMixin):
                 "rank_calibrator must be a RankCalibrator, False, or None, got "
                 f"{type(rank_calibrator).__name__}"
             )
+        plan = plan_execution(
+            self.capabilities(),
+            device=device,
+            batch_size=batch_size,
+            predictor_name=type(self).__name__,
+        )
+        assert plan.batch_size is not None
 
         self.variant = variant
         self.seeds = seed_tuple
-        self.device = str(device)
-        self.batch_size = batch_size
+        self.execution_plan = plan
+        self.device = plan.device
+        self.batch_size: int = plan.batch_size
         self.data_dir = data_dir
         self._pseudosequences = dict(pseudosequences) if pseudosequences is not None else None
         self._pseudosequence_path = pseudosequence_path

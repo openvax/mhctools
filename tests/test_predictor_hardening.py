@@ -158,7 +158,7 @@ def test_bigmhc_device_allele_dedup_empty_guard_and_predict_pairs_normalization(
         tmp_path, monkeypatch):
     home = populate_snapshot(tmp_path / "bigmhc", "bigmhc")
 
-    with pytest.raises(ValueError, match="Invalid PyTorch device"):
+    with pytest.raises(ValueError, match="Invalid .*device"):
         BigMHC(alleles=["HLA-A*02:01"], bigmhc_path=str(home), device="not-a-device:99")
 
     # Duplicate alleles are deduplicated preserving canonical order.

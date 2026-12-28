@@ -26,6 +26,7 @@ from .process_helpers import resolve_sidecar_python
 from .cleavage import (
     CleavageModel, CleavageResult, CleavageSite, QuantitativeCleavageMixin,
     coerce_peptide)
+from .hardware import MIB, PredictorCapabilities
 from .processing_predictor import score_internal_survival
 from .proteasome_predictor import ProteasomePredictor
 from .pepsickle_runtime import load_pepsickle_model, runtime_identity
@@ -236,6 +237,14 @@ class Pepsickle(ProteasomePredictor):
         Constitutive or immunoproteasome; required for digestion models.
         Must be None for the proteasome-type-agnostic epitope model.
     """
+
+    @classmethod
+    def capabilities(cls) -> PredictorCapabilities:
+        """Return Pepsickle's hardware capabilities (CPU-only)."""
+        return PredictorCapabilities(
+            supported_backends=("cpu",),
+            host_ram_per_worker_bytes=512 * MIB,
+        )
 
     def __init__(
             self,
@@ -642,6 +651,14 @@ class Pepsickle(ProteasomePredictor):
 
 class PepsickleCleavage(QuantitativeCleavageMixin):
     """Canonical facade that leaves legacy peptide-level ``predict`` intact."""
+
+    @classmethod
+    def capabilities(cls) -> PredictorCapabilities:
+        """Return Pepsickle's hardware capabilities (CPU-only)."""
+        return PredictorCapabilities(
+            supported_backends=("cpu",),
+            host_ram_per_worker_bytes=512 * MIB,
+        )
 
     def __init__(self, **kwargs):
         kwargs.setdefault("isolate_subprocess", True)
