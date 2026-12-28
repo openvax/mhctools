@@ -628,6 +628,12 @@ def netmhcpan_version_from_banner(text):
     return match.group(1) if match else ""
 
 
+def netmhciipan_version_from_banner(text):
+    """Read an explicit software version from a NetMHCIIpan version file or banner."""
+    match = re.search(r"^\s*#?\s*NetMHCIIpan\s+version\s+(\d+\.\d+[\w.-]*)", text, re.I | re.M)
+    return match.group(1) if match else ""
+
+
 def _detect_netmhcpan_version_label(stdout, header_fields):
     """
     Best-effort detection of NetMHCpan version for logging.
@@ -659,10 +665,13 @@ def _try_float(value):
 
 
 def _safe_float(fields, index):
-    """Extract a float from fields at index, or None if index is None."""
-    if index is None:
+    """Extract a float from fields at index, returning None if missing or 'NA'."""
+    if index is None or index >= len(fields):
         return None
-    return float(fields[index])
+    raw = fields[index].strip()
+    if not raw or raw.upper() == "NA":
+        return None
+    return float(raw)
 
 
 def _affinity_score(ic50, raw_score):
@@ -1032,66 +1041,224 @@ def parse_netmhciipan_stdout(
         rank_index=9,
         score_index=7)
 
+def validate_netmhciipan_mode(header_fields, mode):
+    """Reject unknown NetMHCIIpan modes and missing measurement columns."""
+    if mode is None:
+        return
+    if mode not in ("binding_affinity", "elution_score"):
+        raise ValueError(
+            "Mode is %s but must be one of: elution_score, binding_affinity"
+            % mode)
+    fields = set(header_fields or ())
+    affinity = bool({"Score_BA", "Affinity(nM)", "1-log50k(aff)"} & fields)
+    presentation = "Score_EL" in fields
+    if not (affinity if mode == "binding_affinity" else presentation):
+        raise ValueError(f"NetMHCIIpan output lacks requested {mode} columns")
+
+
+def _parse_netmhciipan_rows(
+        stdout,
+        predictor_name="netmhciipan",
+        predictor_version="",
+        sequence_key_mapping=None,
+        allele_normalizer=normalize_allele_name_or_raw,
+        *,
+        mode=None):
+    """Parse NetMHCIIpan 3.x / 4.0 / 4.3 stdout into Prediction tuples per row."""
+    check_stdout_error(stdout, "NetMHCIIpan")
+
+    header_fields = _find_header_fields(stdout)
+    if header_fields is None:
+        raise ValueError(
+            "Could not find header line in NetMHCIIpan output. "
+            "Expected a header row between lines of dashes.")
+
+    validate_netmhciipan_mode(header_fields, mode)
+    field_index = {name: i for i, name in enumerate(header_fields)}
+
+    software_version = netmhciipan_version_from_banner(stdout)
+    if not predictor_version:
+        predictor_version = software_version
+
+    # NetMHCIIpan 3.x uses 0-based `Seq` (while `Pos` is the core offset);
+    # NetMHCIIpan 4.x uses 1-based `Pos` as the peptide offset.
+    if "Seq" in field_index:
+        offset_index = field_index["Seq"]
+        offset_is_one_based = False
+    elif "Pos" in field_index:
+        offset_index = field_index["Pos"]
+        offset_is_one_based = True
+    else:
+        raise ValueError("No position column in NetMHCIIpan header: %s" % header_fields)
+
+    allele_index = field_index.get("MHC", field_index.get("Allele"))
+    if allele_index is None:
+        raise ValueError("No allele column in NetMHCIIpan header: %s" % header_fields)
+
+    peptide_index = field_index.get("Peptide", field_index.get("peptide"))
+    if peptide_index is None:
+        raise ValueError("No peptide column in NetMHCIIpan header: %s" % header_fields)
+
+    key_index = field_index.get("Identity")
+    if key_index is None:
+        raise ValueError("No Identity column in NetMHCIIpan header: %s" % header_fields)
+
+    has_el = "Score_EL" in field_index
+    has_ba = "Score_BA" in field_index or "Affinity(nM)" in field_index
+    has_log_score = "1-log50k(aff)" in field_index
+
+    def make_pred(kind, score, peptide, allele, key, offset, value=None, percentile_rank=None):
+        return Prediction(
+            kind=kind,
+            score=score,
+            value=value,
+            percentile_rank=percentile_rank,
+            peptide=peptide,
+            allele=allele,
+            source_sequence_name=key,
+            offset=offset,
+            predictor_name=predictor_name,
+            predictor_version=predictor_version,
+            software_version=software_version,
+            model_name="netmhciipan",
+        )
+
+    rows = []
+    for fields in split_stdout_lines(stdout):
+        offset = int(fields[offset_index])
+        if offset_is_one_based:
+            offset -= 1
+
+        peptide = str(fields[peptide_index])
+        allele = allele_normalizer(str(fields[allele_index]))
+        key = resolve_sequence_key(str(fields[key_index]), sequence_key_mapping)
+
+        if has_el and has_ba:
+            el_score = _safe_float(fields, field_index.get("Score_EL"))
+            el_rank = _safe_float(fields, field_index.get("%Rank_EL"))
+            ba_score = _safe_float(fields, field_index.get("Score_BA"))
+            ba_rank = _safe_float(fields, field_index.get("%Rank_BA"))
+            ic50 = _safe_float(fields, field_index.get("Affinity(nM)"))
+            aff_score = (
+                ba_score
+                if ba_score is not None and np.isfinite(ba_score)
+                else _affinity_score(ic50, ba_score)
+            )
+            rows.append((
+                make_pred(
+                    kind=Kind.pMHC_affinity,
+                    score=aff_score,
+                    peptide=peptide,
+                    allele=allele,
+                    key=key,
+                    offset=offset,
+                    value=ic50,
+                    percentile_rank=ba_rank),
+                make_pred(
+                    kind=Kind.pMHC_presentation,
+                    score=el_score if el_score is not None else 0.0,
+                    peptide=peptide,
+                    allele=allele,
+                    key=key,
+                    offset=offset,
+                    percentile_rank=el_rank),
+            ))
+        elif has_el:
+            el_score = _safe_float(fields, field_index.get("Score_EL"))
+            el_rank = _safe_float(fields, field_index.get("%Rank_EL"))
+            rows.append((make_pred(
+                kind=Kind.pMHC_presentation,
+                score=el_score if el_score is not None else 0.0,
+                peptide=peptide,
+                allele=allele,
+                key=key,
+                offset=offset,
+                percentile_rank=el_rank),))
+        elif has_log_score or has_ba:
+            raw_score = _safe_float(
+                fields, field_index.get("1-log50k(aff)", field_index.get("Score_BA")))
+            ic50 = _safe_float(fields, field_index.get("Affinity(nM)"))
+            rank = _safe_float(
+                fields, field_index.get("%Rank", field_index.get("%Rank_BA")))
+            aff_score = (
+                raw_score
+                if raw_score is not None and np.isfinite(raw_score)
+                else _affinity_score(ic50, raw_score)
+            )
+            rows.append((make_pred(
+                kind=Kind.pMHC_affinity,
+                score=aff_score,
+                peptide=peptide,
+                allele=allele,
+                key=key,
+                offset=offset,
+                value=ic50,
+                percentile_rank=rank),))
+        else:
+            raise ValueError(
+                "Could not determine score columns from NetMHCIIpan header: %s"
+                % header_fields)
+
+    return rows
+
+
+def parse_netmhciipan_to_preds(
+        stdout,
+        predictor_name="netmhciipan",
+        predictor_version="",
+        sequence_key_mapping=None,
+        allele_normalizer=normalize_allele_name_or_raw,
+        *,
+        mode=None):
+    """Auto-detecting parser for NetMHCIIpan 3.x / 4.0 / 4.3 output.
+
+    Reads the dash-delimited table header to locate columns across versions and
+    modes. When ``-BA`` columns are present alongside ``Score_EL``, emits both
+    a ``Kind.pMHC_affinity`` and a ``Kind.pMHC_presentation``
+    :class:`~mhctools.Prediction` per data row.
+    """
+    rows = _parse_netmhciipan_rows(
+        stdout=stdout,
+        predictor_name=predictor_name,
+        predictor_version=predictor_version,
+        sequence_key_mapping=sequence_key_mapping,
+        allele_normalizer=allele_normalizer,
+        mode=mode)
+    return [pred for row_preds in rows for pred in row_preds]
+
+
+def _netmhciipan_rows_to_binding_predictions(rows, mode):
+    keep_kind = (
+        Kind.pMHC_presentation
+        if mode == "elution_score"
+        else Kind.pMHC_affinity
+    )
+    results = []
+    for row_preds in rows:
+        preferred = [p for p in row_preds if p.kind == keep_kind]
+        if not preferred:
+            raise ValueError(f"NetMHCIIpan row lacks requested {mode} measurement")
+        results.append(BindingPrediction.from_pred(preferred[0]))
+    return results
+
+
 def parse_netmhciipan4_stdout(
         stdout,
         prediction_method_name="netmhciipan",
         sequence_key_mapping=None,
         mode="elution_score",
         allele_normalizer=normalize_allele_name_or_raw):
-    """
-    # Threshold for Strong binding peptides (%Rank) 2%
-    # Threshold for Weak binding peptides (%Rank)   10%
-
-    # Allele: DRB1_0101
-    --------------------------------------------------------------------------------------------------------------------------------------------
-     Pos           MHC              Peptide   Of        Core  Core_Rel        Identity      Score_EL %Rank_EL Exp_Bind      Score_BA  Affinity(nM) %Rank_BA  BindLevel
-    --------------------------------------------------------------------------------------------------------------------------------------------
-       1     DRB1_0101      PAPAPSWPLSSSVPS    4   PSWPLSSSV     0.327            test      0.000857    79.79       NA      0.327674       1442.91    54.35
-       2     DRB1_0101      APAPSWPLSSSVPSQ    3   PSWPLSSSV     0.333            test      0.001268    71.87       NA      0.346949       1171.30    50.15
-       3     DRB1_0101      PAPSWPLSSSVPSQK    4   WPLSSSVPS     0.713            test      0.002836    54.45       NA      0.412004        579.40    36.66
-       4     DRB1_0101      APSWPLSSSVPSQKT    3   WPLSSSVPS     0.773            test      0.003677    49.14       NA      0.448939        388.53    29.75
-       5     DRB1_0101      PSWPLSSSVPSQKTY    2   WPLSSSVPS     0.407            test      0.001602    66.79       NA      0.470979        306.09    25.98
-       6     DRB1_0101      SWPLSSSVPSQKTYQ    3   LSSSVPSQK     0.633            test      0.001671    65.82       NA      0.476222        289.21    25.07
-       7     DRB1_0101      WPLSSSVPSQKTYQG    3   SSSVPSQKT     0.553            test      0.001697    65.45       NA      0.447217        395.83    30.05
-
-
-    """
-    check_stdout_error(stdout, "NetMHCIIpan")
-
-    if mode not in ["elution_score", "binding_affinity"]:
-        raise ValueError("Mode is %s but must be one of: elution_score, binding affinity" % mode)
-
-    # the offset specified in "pos" (at index 0) is 1-based instead of 0-based. we adjust it to be
-    # 0-based, as in all the other netmhc predictors supported by this library.
-    transforms = {
-        0: lambda x: int(x) - 1,
-    }
-
-    # Strip optional BindLevel indicators (index 13 for v4.0 layout).
-    ignored = {
-        "<=SB": 13,
-        "<=WB": 13,
-        "<=": 13,
-        "SB": 14,
-        "WB": 14,
-    }
-
-    # we're running NetMHCIIpan 4 with -BA every time so both EL and BA are available, but only
-    # return one of them depending on the input mode
-    return parse_stdout(
+    """Parse NetMHCIIpan 4.0 stdout into legacy ``BindingPrediction`` objects."""
+    if mode not in ("elution_score", "binding_affinity"):
+        raise ValueError(
+            "Mode is %s but must be one of: elution_score, binding affinity" % mode)
+    rows = _parse_netmhciipan_rows(
         stdout=stdout,
-        prediction_method_name=prediction_method_name,
+        predictor_name=prediction_method_name,
         sequence_key_mapping=sequence_key_mapping,
         allele_normalizer=allele_normalizer,
-        key_index=6,
-        offset_index=0,
-        peptide_index=2,
-        allele_index=1,
-        ic50_index=11 if mode == "binding_affinity" else None,
-        rank_index=8 if mode == "elution_score" else 12,
-        score_index=7 if mode == "elution_score" else 10,
-        ignored_value_indices=ignored,
-        transforms=transforms)
+        mode=mode)
+    return _netmhciipan_rows_to_binding_predictions(rows, mode)
 
 def parse_netmhcstabpan(
         stdout,
@@ -1146,87 +1313,14 @@ def parse_netmhciipan43_stdout(
         sequence_key_mapping=None,
         mode="elution_score",
         allele_normalizer=normalize_allele_name_or_raw):
-    """
-    # Threshold for Strong binding peptides (%Rank)  1.00%
-    # Threshold for Weak binding peptides (%Rank)    5.00%
-
-    # DRB1_0101 : Distance to training data  0.000 (using nearest neighbor DRB1_0101)
-
-    # Allele: DRB1_0101
-    --------------------------------------------------------------------------------------------------------------------------------------------
-     Pos               MHC              Peptide   Of        Core  Core_Rel Inverted        Identity      Score_EL %Rank_EL  Exp_Bind      Score_BA %Rank_BA  Affinity(nM)  BindLevel
-    --------------------------------------------------------------------------------------------------------------------------------------------
-       1         DRB1_0101        AAAGAEAGKATTE    1   AAGAEAGKA     0.740        0        Sequence      0.000143    72.70     0.000      0.086339    95.13      19645.62
-       2         DRB1_0101      AALAAAAGVPPADKY    2   LAAAAGVPP     0.950        0        Sequence      0.030661    15.86     0.300      0.616438     7.87         63.44
-       3         DRB1_0101         EKPGNRNPYENL    3   GNRNPYENL     0.680        0        Sequence      0.000000   100.00     0.670      0.030746    98.27      35850.53
-       4         DRB1_0101      STWLLKPGAGIMIFD    2   WLLKPGAGI     0.420        0        Sequence      0.027506    16.58     0.000      0.708645     2.85         23.39
-       5         DRB1_0101      KSVPLEMLLINLTTI    4   LEMLLINLT     0.980        0        Sequence      0.007346    26.97     0.560      0.662093     4.95         38.71
-       6         DRB1_0101      KTKEDLFGKKNLIPS    5   LFGKKNLIP     0.560        0        Sequence      0.000144    72.62     0.670      0.298919    55.60       1969.51
-       7         DRB1_0101      KIYHKCDNACIGSIR    2   YHKCDNACI     0.830        0        Sequence      0.003393    34.40     0.940      0.407849    34.13        606.04
-       8         DRB1_0101      PCLFMRTVSHVILHG    3   FMRTVSHVI     0.960        0        Sequence      0.047565    13.05     0.345      0.664932     4.80         37.54
-       9         DRB1_0101      GAATVAAGAATTAAG    4   VAAGAATTA     0.920        0        Sequence      0.164981     6.81     0.000      0.514261    17.98        191.63
-  """
-    check_stdout_error(stdout, "NetMHCIIpan")
-
-    if mode not in ["elution_score", "binding_affinity"]:
-        raise ValueError("Mode is %s but must be one of: elution_score, binding affinity" % mode)
-
-    # NetMHCIIpan 4.3 introduced an extra "Inverted" column and swapped
-    # "%Rank_BA"/"Affinity(nM)" order compared to 4.0.
-    # Inspect the parsed table header (not banner comments or file paths) so
-    # this parser stays tolerant across versions without false positives.
-    header_fields = _find_header_fields(stdout)
-    uses_v43_layout = bool(header_fields and "Inverted" in header_fields)
-
-    if uses_v43_layout:
-        key_index = 7
-        el_score_index = 8
-        el_rank_index = 9
-        ba_score_index = 11
-        ba_rank_index = 12
-        ba_ic50_index = 13
-        # BindLevel (e.g. "<=SB", "<=WB") is optional at index 14
-        bind_level_index = 14
-    else:
-        key_index = 6
-        el_score_index = 7
-        el_rank_index = 8
-        ba_score_index = 10
-        ba_rank_index = 12
-        ba_ic50_index = 11
-        # BindLevel is optional at index 13
-        bind_level_index = 13
-
-    # the offset specified in "pos" (at index 0) is 1-based instead of 0-based. we adjust it to be
-    # 0-based, as in all the other netmhc predictors supported by this library.
-    transforms = {
-        0: lambda x: int(x) - 1,
-    }
-
-    # Strip optional BindLevel indicators that only appear on some rows.
-    # These are at the end of the line and may be one token ("<=SB") or
-    # two ("<=", "SB") depending on the netMHCIIpan version.
-    ignored = {
-        "<=SB": bind_level_index,
-        "<=WB": bind_level_index,
-        "<=": bind_level_index,
-        "SB": bind_level_index + 1,
-        "WB": bind_level_index + 1,
-    }
-
-    # we're running NetMHCIIpan 4.3 with -BA every time so both EL and BA are available, but only
-    # return one of them depending on the input mode
-    return parse_stdout(
+    """Parse NetMHCIIpan 4.3 (or 4.0) stdout into legacy ``BindingPrediction`` objects."""
+    if mode not in ("elution_score", "binding_affinity"):
+        raise ValueError(
+            "Mode is %s but must be one of: elution_score, binding affinity" % mode)
+    rows = _parse_netmhciipan_rows(
         stdout=stdout,
-        prediction_method_name=prediction_method_name,
+        predictor_name=prediction_method_name,
         sequence_key_mapping=sequence_key_mapping,
         allele_normalizer=allele_normalizer,
-        key_index=key_index,
-        offset_index=0,
-        peptide_index=2,
-        allele_index=1,
-        ic50_index=ba_ic50_index if mode == "binding_affinity" else None,
-        rank_index=el_rank_index if mode == "elution_score" else ba_rank_index,
-        score_index=el_score_index if mode == "elution_score" else ba_score_index,
-        ignored_value_indices=ignored,
-        transforms=transforms)
+        mode=mode)
+    return _netmhciipan_rows_to_binding_predictions(rows, mode)

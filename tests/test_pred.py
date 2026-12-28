@@ -445,9 +445,11 @@ def test_netmhciipan43_ba_kind_support_is_class_ii_affinity():
 
     support = predictor.kind_support()
 
-    assert set(support) == {Kind.pMHC_affinity}
+    assert set(support) == {Kind.pMHC_affinity, Kind.pMHC_presentation}
     assert support[Kind.pMHC_affinity]["mhc_dependence"] == "single_allele"
+    assert support[Kind.pMHC_presentation]["mhc_dependence"] == "single_allele"
     assert support[Kind.pMHC_affinity]["mhc_class"] == "II"
+    assert support[Kind.pMHC_presentation]["mhc_class"] == "II"
 
 
 def test_netmhcstabpan_kind_support_is_stability():

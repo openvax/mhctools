@@ -85,9 +85,12 @@ Like NetMHC 3.4 it needs Python 2 and a Linux x86 executable; see
 ## NetMHCIIpan
 
 `NetMHCIIpan(...)` returns `NetMHCIIpan43` for a 4.3 install and the 4.x or 3.x
-class otherwise. The `_BA` and `_EL` variants select affinity or eluted-ligand
-presentation: `NetMHCIIpan43` and `NetMHCIIpan4` default to presentation, and
-`NetMHCIIpan43_BA` / `NetMHCIIpan4_BA` / `NetMHCIIpan3` emit affinity.
+class otherwise. The `_BA` and `_EL` variants select affinity+elution or
+eluted-ligand-only runs: `NetMHCIIpan43` / `NetMHCIIpan4` / `_EL` omit `-BA` and
+emit `pMHC_presentation` only, whereas `NetMHCIIpan43_BA` / `NetMHCIIpan4_BA`
+(or `mode="binding_affinity"`) pass `-BA` and emit both `pMHC_affinity` and
+`pMHC_presentation` in a single invocation (`NetMHCIIpan3` emits `pMHC_affinity`
+only).
 
 ```python
 from mhctools import NetMHCIIpan
