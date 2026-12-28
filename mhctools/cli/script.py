@@ -85,6 +85,10 @@ SUBCOMMANDS = (
         "Report artifact location, launchability and reference reproduction",
         ".integrations", "predictors_main", aliases=("integrations",)),
     Subcommand(
+        "hardware",
+        "Report detected GPUs, MPS, CPUs, RAM, and execution overrides",
+        ".hardware", "main"),
+    Subcommand(
         "predict-table",
         "Annotate a CSV of peptides (and optional alleles) with score columns",
         ".annotate_table", "main", parser_factory="make_arg_parser"),

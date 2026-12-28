@@ -95,6 +95,16 @@ if TYPE_CHECKING:
         integration_status as integration_status,
         list_integrations as list_integrations,
     )
+    from .hardware import (
+        ExecutionPlan as ExecutionPlan,
+        GpuDevice as GpuDevice,
+        HardwareProfile as HardwareProfile,
+        PredictorCapabilities as PredictorCapabilities,
+        clear_hardware_cache as clear_hardware_cache,
+        detect_hardware as detect_hardware,
+        parse_cuda_visible_devices as parse_cuda_visible_devices,
+        plan_execution as plan_execution,
+    )
     from .peptide_input import (
         PeptideContext as PeptideContext,
         PeptideInput as PeptideInput,
@@ -608,6 +618,14 @@ _LAZY_IMPORTS = {
     "IntegrationStatus": (".integrations", "IntegrationStatus"),
     "integration_status": (".integrations", "integration_status"),
     "list_integrations": (".integrations", "list_integrations"),
+    "ExecutionPlan": (".hardware", "ExecutionPlan"),
+    "GpuDevice": (".hardware", "GpuDevice"),
+    "HardwareProfile": (".hardware", "HardwareProfile"),
+    "PredictorCapabilities": (".hardware", "PredictorCapabilities"),
+    "clear_hardware_cache": (".hardware", "clear_hardware_cache"),
+    "detect_hardware": (".hardware", "detect_hardware"),
+    "parse_cuda_visible_devices": (".hardware", "parse_cuda_visible_devices"),
+    "plan_execution": (".hardware", "plan_execution"),
     "PeptideContext": (".peptide_input", "PeptideContext"),
     "PeptideInput": (".peptide_input", "PeptideInput"),
     "format_proforma": (".proforma", "format_proforma"),
@@ -903,7 +921,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.52.17"
+__version__ = "4.52.18"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;
