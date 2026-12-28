@@ -31,7 +31,7 @@ class IedbNetMHCcons(NetMHCcons):
     """Local NetMHCcons with the historical IEDB window defaults."""
 
     def __init__(self, alleles=None, default_peptide_lengths=(8, 9, 10, 11),
-                 program_name="netMHCcons", process_limit=0):
+                 program_name="netMHCcons", process_limit=-1):
         super().__init__(alleles=alleles, default_peptide_lengths=default_peptide_lengths,
                          program_name=program_name, process_limit=process_limit)
 

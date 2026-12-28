@@ -49,8 +49,10 @@ from tempfile import mkdtemp
 
 import pandas as pd
 
+from ._validation import split_allele_inputs, validate_timeout
 from .artifacts import resolve_artifact_path
 from .cleanup_context import CleanupFiles
+from .optional_backend import ModelIdentity
 from .pred import Kind, PeptideResult, Prediction
 from .process_helpers import (
     legacy_keras_environment, legacy_keras_runtime_error, resolve_sidecar_python, run_command,
@@ -63,6 +65,7 @@ logger = logging.getLogger(__name__)
 
 # TLimmuno2 blosum-encodes each peptide into a fixed (21, 21) tensor, so a
 # peptide longer than 21 residues overflows the input — a hard model limit.
+TLIMMUNO2_REVISION = "8b02617025e6896f2a4bcd1f977ed5b4a720805b"
 TLIMMUNO2_MAX_PEPTIDE_LENGTH = 21
 
 _PSEUDOSEQ_RELPATH = join("Python", "data", "pseudosequence.2016.all.X.dat")
@@ -134,6 +137,21 @@ class TLimmuno2(NewModelPredictorMixin):
         (``sys.executable``).
     """
 
+    mhc_class = "II"
+    mhc_dependence = "single_allele"
+    uses_flanking_sequences = False
+    default_peptide_lengths = (15,)
+    predictor_version = TLIMMUNO2_REVISION
+
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.immunogenicity: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "II",
+            },
+        }
+
     @classmethod
     def fetch(cls, version=None, data_dir=None, accept_license=False):
         """Fetch the pinned TLimmuno2 snapshot.
@@ -149,14 +167,18 @@ class TLimmuno2(NewModelPredictorMixin):
             data_dir=data_dir,
             accept_license=accept_license)
 
-    def __init__(self, alleles, tlimmuno2_home=None, tlimmuno2_python=None):
-        if isinstance(alleles, str):
-            alleles = [alleles]
+    def __init__(self, alleles, tlimmuno2_home=None, tlimmuno2_python=None, timeout=None):
+        alleles = split_allele_inputs(alleles)
         if not alleles:
             raise ValueError("TLimmuno2 requires at least one allele")
-        self.alleles = [normalize_allele_name(a) for a in alleles]
+        self.alleles = list(dict.fromkeys(normalize_allele_name(a) for a in alleles))
         self.tlimmuno2_home = str(resolve_artifact_path("tlimmuno2", tlimmuno2_home))
         self.tlimmuno2_python = resolve_sidecar_python(tlimmuno2_python, "TLIMMUNO2_PYTHON")
+        self.timeout = validate_timeout(timeout, allow_none=True)
+        self.model_identity = ModelIdentity(
+            software_version=TLIMMUNO2_REVISION,
+            model_name="tlimmuno2",
+        )
         self._valid_alleles = None
 
     def __str__(self):
@@ -246,7 +268,8 @@ class TLimmuno2(NewModelPredictorMixin):
                 args,
                 suppress_stderr=False,
                 cwd=self.tlimmuno2_home,
-                env=legacy_keras_environment())
+                env=legacy_keras_environment(),
+                timeout=self.timeout)
             if not exists(output_file_path):
                 raise ValueError(
                     "TLimmuno2 produced no output file %r" % output_file_path)
@@ -264,6 +287,7 @@ class TLimmuno2(NewModelPredictorMixin):
                 "TLimmuno2 output missing %d requested (peptide, allele) "
                 "prediction(s): %s" % (len(missing), sample))
 
+        identity = self.model_identity.identity_fields()
         results = []
         for peptide in peptide_list:
             preds = []
@@ -275,7 +299,9 @@ class TLimmuno2(NewModelPredictorMixin):
                     peptide=peptide,
                     allele=allele,
                     percentile_rank=percentile_rank,
-                    predictor_name="tlimmuno2"))
+                    predictor_name="tlimmuno2",
+                    predictor_version=self.predictor_version,
+                    **identity))
             results.append(PeptideResult(preds=tuple(preds)))
         return results
 

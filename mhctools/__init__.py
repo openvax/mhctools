@@ -463,6 +463,9 @@ if TYPE_CHECKING:
         MHCPrime as MHCPrime,
         HLAIIPred as HLAIIPred,
         PREpiBind as PREpiBind,
+        prepibind_ic50_500 as prepibind_ic50_500,
+        prepibind_ic50_1000 as prepibind_ic50_1000,
+        prepibind_ms as prepibind_ms,
     )
     from .caphla import (
         CapHLA as CapHLA,
@@ -789,6 +792,9 @@ _LAZY_IMPORTS = {
     "MHCPrime": (".checkpoint_models", "MHCPrime"),
     "HLAIIPred": (".checkpoint_models", "HLAIIPred"),
     "PREpiBind": (".checkpoint_models", "PREpiBind"),
+    "prepibind_ic50_500": (".checkpoint_models", "prepibind_ic50_500"),
+    "prepibind_ic50_1000": (".checkpoint_models", "prepibind_ic50_1000"),
+    "prepibind_ms": (".checkpoint_models", "prepibind_ms"),
     "CapHLA": (".caphla", "CapHLA"),
     "CapHLA_BA": (".caphla", "CapHLA_BA"),
     "CapHLA_EL": (".caphla", "CapHLA_EL"),
@@ -837,7 +843,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.52.7"
+__version__ = "4.52.8"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

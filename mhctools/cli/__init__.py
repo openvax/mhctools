@@ -22,11 +22,9 @@ from .args import (
     make_mhc_arg_parser,
     add_mhc_args,
     predictors_from_args,
-    _cls_accepts,
 )
 
 __all__ = [
-    "_cls_accepts",
     "add_mhc_args",
     "make_mhc_arg_parser",
     "mhc_alleles_from_args",

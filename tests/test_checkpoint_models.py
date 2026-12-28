@@ -38,7 +38,7 @@ def test_unique_native_pairs_preserve_requested_identity_and_row_order(calls):
     frame = predictor.predict_pairs_dataframe([(CLIP, DQ), (CLIP, DR)])
     assert frame.allele.tolist() == [DQ, DR]
     assert predictor.predict([]) == []
-    with pytest.raises(ValueError, match="shorter"):
+    with pytest.raises(ValueError, match="length"):
         predictor.predict_pairs([CLIP, CLIP], [DR])
 
 

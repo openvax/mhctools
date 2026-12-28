@@ -29,6 +29,8 @@ class NetMHC3(BaseCommandlinePredictor):
         Default peptide lengths used when scanning protein sequences.
     """
 
+    predictor_version = "3.4"
+
     def __init__(
             self,
             alleles=None,

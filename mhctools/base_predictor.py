@@ -19,8 +19,15 @@ import warnings
 from collections import defaultdict, namedtuple
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
+from numbers import Integral
 
-from ._validation import require_items, require_type, scan_lengths, sequence_list
+from ._validation import (
+    require_items,
+    require_type,
+    scan_lengths,
+    sequence_list,
+    split_allele_inputs,
+)
 from .allele_normalization import (
     normalize_allele_name,
     normalize_allele_name_or_raw,
@@ -133,6 +140,7 @@ class BasePredictor:
     n_flank_length = None
     c_flank_length = None
     mhc_class = "I"
+    mhc_dependence = "single_allele"
 
     def __init__(
             self,
@@ -181,17 +189,10 @@ class BasePredictor:
         # alleles is optional: a predictor built without one can still score
         # explicit (peptide, allele) pairs via predict_pairs(). The
         # allele-consuming predict()/predict_peptides() path guards on empty.
-        if alleles is None:
-            alleles = []
-        # I find myself often constructing a predictor with just one allele
-        # so as a convenience, allow user to not wrap that allele as a list
-        if type(alleles) is str:
-            alleles = alleles.split(',')
+        alleles = split_allele_inputs(alleles)
         self.alleles = self._check_hla_alleles(
             alleles, valid_alleles, keep_unparseable=keep_unparseable_alleles)
 
-        if isinstance(default_peptide_lengths, int):
-            default_peptide_lengths = [default_peptide_lengths]
         if default_peptide_lengths is None:
             # Optional: a predictor that only scores explicitly supplied
             # peptides needs no defaults. The protein-scanning path still
@@ -199,8 +200,16 @@ class BasePredictor:
             # default lengths are available.
             self.default_peptide_lengths = None
         else:
-            self.default_peptide_lengths = list(default_peptide_lengths)
-            require_items(self.default_peptide_lengths, int, "default_peptide_lengths")
+            if isinstance(default_peptide_lengths, (int, Integral)):
+                raw_lengths = [default_peptide_lengths]
+            else:
+                raw_lengths = list(default_peptide_lengths)
+            for index, value in enumerate(raw_lengths):
+                if isinstance(value, bool) or not isinstance(value, Integral):
+                    raise TypeError(
+                        f"default_peptide_lengths: element at index {index} "
+                        f"must be int, got {type(value).__name__}")
+            self.default_peptide_lengths = scan_lengths(raw_lengths)
         self.min_peptide_length = min_peptide_length
         self.max_peptide_length = max_peptide_length
         self.allow_X_in_peptides = allow_X_in_peptides

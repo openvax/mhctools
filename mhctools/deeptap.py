@@ -48,6 +48,7 @@ from tempfile import mkdtemp
 
 import pandas as pd
 
+from ._validation import scan_lengths, validate_flank_length
 from .artifacts import resolve_artifact_path
 from .base_predictor import (
     DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
@@ -56,6 +57,7 @@ from .base_predictor import (
     _peptide_contexts,
 )
 from .cleanup_context import CleanupFiles
+from .optional_backend import ModelIdentity
 from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 from .process_helpers import python_import_error, resolve_sidecar_python, run_command
 from .unsupported_residue import UnsupportedResidueError
@@ -64,6 +66,7 @@ from .wrapper_base import AlleleFreePredictor
 # DeepTAP one-hot encodes the 20 standard amino acids plus "X" (unknown /
 # padding) and pads every peptide to a fixed width of 17; longer peptides
 # overflow its input tensor, so 17 is a hard model limit.
+DEEPTAP_REVISION = "d2dad5bdea146ecc245304f509e97ae8137f94fd"
 DEEPTAP_MAX_PEPTIDE_LENGTH = 17
 DEFAULT_DEEPTAP_PRECURSOR_OVERHANGS = (0, 1, 2, 3, 4)
 _VALID_AMINO_ACIDS = frozenset("ACDEFGHIKLMNPQRSTVWYX")
@@ -211,8 +214,10 @@ class DeepTAP(AlleleFreePredictor):
         from .artifacts import fetch
         return fetch("deeptap", version=version, data_dir=data_dir)
 
+    mhc_class = "I"
     uses_flanking_sequences = True
     default_peptide_lengths = DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+    predictor_version = DEEPTAP_REVISION
 
     def __init__(
             self,
@@ -441,6 +446,10 @@ class DeepTAP(AlleleFreePredictor):
 
         per_item_precursors = self.predict_precursors(peptide_list, n_flank_list)
         predictor_name = "deeptap_%s" % self.task_type
+        identity = ModelIdentity(
+            software_version=DEEPTAP_REVISION,
+            model_name=predictor_name,
+        ).identity_fields()
         results = []
         for peptide, n_flank, c_flank, precs in zip(
                 peptide_list, n_flank_list, c_flank_list, per_item_precursors):
@@ -453,6 +462,8 @@ class DeepTAP(AlleleFreePredictor):
                     n_flank=n_flank,
                     c_flank=c_flank,
                     predictor_name=predictor_name,
+                    predictor_version=DEEPTAP_REVISION,
+                    **identity,
                 ),)))
                 continue
             prec_preds = precs.values()
@@ -477,6 +488,8 @@ class DeepTAP(AlleleFreePredictor):
                 n_flank=n_flank,
                 c_flank=c_flank,
                 predictor_name=predictor_name,
+                predictor_version=DEEPTAP_REVISION,
+                **identity,
             ),)))
         return results
 
@@ -503,11 +516,10 @@ class DeepTAP(AlleleFreePredictor):
         dict mapping str -> list of PeptideResult
         """
         sequence_dict = _normalize_sequence_dict(sequence_dict)
-        lengths = (
-            DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+        lengths = scan_lengths(
+            self.default_peptide_lengths
             if peptide_lengths is None else peptide_lengths
         )
-        from ._validation import validate_flank_length
 
         max_k = max(self.precursor_overhangs)
         record_flank = max_k if flank_length is None else validate_flank_length(flank_length)
@@ -591,6 +603,10 @@ def parse_deeptap_results(filename, task_type="cla"):
             % (missing, columns))
 
     predictor_name = "deeptap_%s" % task_type
+    identity = ModelIdentity(
+        software_version=DEEPTAP_REVISION,
+        model_name=predictor_name,
+    ).identity_fields()
     results = {}
     for row in df.itertuples(index=False):
         peptide = str(getattr(row, "peptide")).strip().upper()
@@ -602,5 +618,7 @@ def parse_deeptap_results(filename, task_type="cla"):
             score=float(getattr(row, "pred_score")),
             peptide=peptide,
             value=value,
-            predictor_name=predictor_name)]
+            predictor_name=predictor_name,
+            predictor_version=DEEPTAP_REVISION,
+            **identity)]
     return results

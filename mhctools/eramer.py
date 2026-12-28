@@ -46,6 +46,7 @@ from collections import defaultdict
 from dataclasses import replace
 import importlib
 
+from ._validation import scan_lengths, validate_flank_length
 from .artifacts import resolve_artifact_path
 from .base_predictor import (
     DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
@@ -54,6 +55,7 @@ from .base_predictor import (
     _peptide_contexts,
 )
 from .deeptap import normalize_precursor_overhangs
+from .optional_backend import ModelIdentity
 from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 from .unsupported_residue import UnsupportedResidueError
 from .wrapper_base import AlleleFreePredictor
@@ -237,6 +239,7 @@ class ERAMER(AlleleFreePredictor):
     """
 
     mhc_class = "I"
+    predictor_version = "7745d5cf72d99bcda1c73f26ca746d025b46b7f3"
 
     @classmethod
     def fetch(cls, version=None, data_dir=None):
@@ -398,6 +401,9 @@ class ERAMER(AlleleFreePredictor):
                         score=float(eramer_score(seq, len(peptide), self._ensure_loaded())),
                         peptide=seq,
                         predictor_name="eramer",
+                        predictor_version=self.predictor_version,
+                        software_version=self.predictor_version,
+                        model_name="eramer",
                     )
                 row[len(seq) - len(peptide)] = predictions[key]
             rows.append(row)
@@ -433,6 +439,10 @@ class ERAMER(AlleleFreePredictor):
         if not peptide_list:
             return []
 
+        identity = ModelIdentity(
+            software_version=self.predictor_version,
+            model_name="eramer",
+        ).identity_fields()
         if raw_n_flanks is None:
             self._check_peptides(peptide_list)
             weights_by_length = self._ensure_loaded()
@@ -447,7 +457,9 @@ class ERAMER(AlleleFreePredictor):
                         peptide, self.epitope_length, weights_by_length)),
                     peptide=peptide,
                     c_flank=c_flank,
-                    predictor_name="eramer"),))
+                    predictor_name="eramer",
+                    predictor_version=self.predictor_version,
+                    **identity),))
                 for peptide, c_flank in zip(peptide_list, c_flank_list)
             ]
 
@@ -468,6 +480,8 @@ class ERAMER(AlleleFreePredictor):
                     n_flank=n_flank,
                     c_flank=c_flank,
                     predictor_name="eramer",
+                    predictor_version=self.predictor_version,
+                    **identity,
                 ),)))
                 continue
             scores = [float(pred.score) for pred in row.values() if pred.score is not None]
@@ -482,6 +496,8 @@ class ERAMER(AlleleFreePredictor):
                 n_flank=n_flank,
                 c_flank=c_flank,
                 predictor_name="eramer",
+                predictor_version=self.predictor_version,
+                **identity,
             ),)))
         return results
 
@@ -492,11 +508,10 @@ class ERAMER(AlleleFreePredictor):
             flank_length=None):
         """Predict ERAP1 trimming across epitopes scanned from protein sequences."""
         sequence_dict = _normalize_sequence_dict(sequence_dict)
-        lengths = (
-            DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+        lengths = scan_lengths(
+            self.default_peptide_lengths
             if peptide_lengths is None else peptide_lengths
         )
-        from ._validation import validate_flank_length
 
         max_k = max(self.precursor_overhangs)
         record_flank = max_k if flank_length is None else validate_flank_length(flank_length)

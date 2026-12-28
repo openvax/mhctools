@@ -14,9 +14,10 @@ import tempfile
 
 import pandas as pd
 
+from ._validation import validate_timeout
 from .optional_backend import (
-    BackendSpec, backend_inventory, inspect_artifact, prediction_cache_key,
-    run_python_sidecar,
+    BackendSpec, ModelIdentity, backend_inventory, inspect_artifact,
+    prediction_cache_key, run_python_sidecar,
 )
 from .peptide_input import coerce_peptide_inputs, sequence_only_chemistry_error
 from .peptiverse import (
@@ -98,6 +99,15 @@ class PeptiVerseCPP(AlleleFreePredictor):
     chemistry is rejected; computational capacity is not biological validity.
     """
 
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.cpp_classification: {
+                "mhc_dependence": "none",
+                "mhc_class": "none",
+            },
+        }
+
     def __init__(
             self, peptiverse_home=None, peptiverse_python=None,
             peptiverse_esm_home=None, device=None, uncertainty=False,
@@ -107,13 +117,14 @@ class PeptiVerseCPP(AlleleFreePredictor):
                 not isinstance(max_peptide_length, int) or
                 not 1 <= max_peptide_length <= PEPTIVERSE_MAX_PEPTIDE_LENGTH):
             raise ValueError("max_peptide_length must be an integer in [1, 1020]")
+        self.subprocess_timeout = validate_timeout(
+            subprocess_timeout, name="subprocess_timeout", allow_none=True)
         self.peptiverse_home, self.peptiverse_esm_home, self.artifact_inventory = (
             peptiverse_cpp_installation(
                 peptiverse_home, peptiverse_esm_home, device, uncertainty, max_peptide_length))
         self.peptiverse_python = resolve_sidecar_python(peptiverse_python, "PEPTIVERSE_PYTHON")
         self.device, self.uncertainty = device, uncertainty
         self.max_peptide_length = max_peptide_length
-        self.subprocess_timeout = subprocess_timeout
         self.artifact_inventory.require_usable(allow_unverified=allow_unverified_assets)
         self.last_qc = pd.DataFrame()
 
@@ -147,6 +158,11 @@ class PeptiVerseCPP(AlleleFreePredictor):
         sequences = [item.sequence for item, error in zip(inputs, errors) if not error]
         output = self._run_sidecar(sequences) if sequences else pd.DataFrame()
         rows = iter(output.to_dict("records"))
+        identity = ModelIdentity(
+            software_version=self.artifact_inventory.spec.developed_against,
+            model_name="peptiverse-cpp",
+            weights_sha256=self.artifact_inventory.identity_sha256,
+        ).identity_fields()
         results, qc = [], []
         for i, (item, error) in enumerate(zip(inputs, errors)):
             row = {} if error else next(rows)
@@ -166,7 +182,8 @@ class PeptiVerseCPP(AlleleFreePredictor):
                 kind=Kind.cpp_classification, peptide=item.sequence,
                 score=row.get("score"), measurement_context=context,
                 predictor_name="peptiverse-cpp", predictor_version=self.predictor_version,
-                peptide_input=item, cache_key=prediction_cache_key(item, self.artifact_inventory))
+                peptide_input=item, cache_key=prediction_cache_key(item, self.artifact_inventory),
+                **identity)
             results.append(PeptideResult(preds=(pred,)))
             qc.append({
                 **row,

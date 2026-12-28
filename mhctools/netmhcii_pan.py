@@ -14,9 +14,9 @@
 
 from functools import partial
 import logging
-import os
-from subprocess import check_output
+import subprocess
 
+from ._validation import validate_timeout
 from .allele_formats import format_allele, netmhciipan_allele_name
 
 from .base_commandline_predictor import BaseCommandlinePredictor
@@ -93,6 +93,8 @@ class NetMHCIIpan3(NetMHCIIpanBase):
     """
     Wrapper for NetMHCIIpan version 3.
     """
+    predictor_version = "3.0"
+
     def __init__(
             self,
             alleles=None,
@@ -114,6 +116,8 @@ class NetMHCIIpan4(NetMHCIIpanBase):
     """
     Wrapper for NetMHCIIpan 4.0, using a different parser.
     """
+    predictor_version = "4.0"
+
     def __init__(
             self,
             alleles=None,
@@ -192,16 +196,34 @@ def NetMHCIIpan(
         process_limit=-1,
         program_name="netMHCIIpan",
         default_peptide_lengths=(15, 16, 17, 18, 19, 20),
-        extra_flags=()):
+        extra_flags=(),
+        mode=None,
+        timeout=10):
     """
     This function wraps NetMHCIIpan4 and NetMHCIIpan3 to automatically detect which class to use.
     """
-    # convert to str since Python3 returns a "bytes" object.
+    if mode is not None and mode not in ("binding_affinity", "elution_score"):
+        raise ValueError("Unsupported mode", mode)
+    timeout = validate_timeout(timeout)
     from .dtu import predictor_command
     program_name = predictor_command(program_name)
-    with open(os.devnull, 'w') as devnull:
-        output = check_output([program_name, "-h"], stderr=devnull)
-    output_str = output.decode("ascii", "ignore")
+    try:
+        completed = subprocess.run(
+            [program_name, "-h"],
+            capture_output=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            "Probing %s -h timed out after %s seconds" % (program_name, timeout)
+        ) from exc
+    if completed.returncode != 0 and not completed.stdout and not completed.stderr:
+        raise RuntimeError(
+            "Command %s -h failed with exit code %d"
+            % (program_name, completed.returncode))
+    output_str = (
+        completed.stdout + b"\n" + completed.stderr
+    ).decode("ascii", "ignore")
     kwargs = {
         "alleles": alleles,
         "default_peptide_lengths": default_peptide_lengths,
@@ -211,12 +233,20 @@ def NetMHCIIpan(
     }
     if "NetMHCIIpan-4.0" in output_str:
         logger.info("Using NetMHCIIpan 4.0")
+        if mode is not None:
+            kwargs["mode"] = mode
         return NetMHCIIpan4(**kwargs)
     if "NetMHCIIpan-4" in output_str:
         logger.info("Using NetMHCIIpan 4.x")
+        if mode is not None:
+            kwargs["mode"] = mode
         return NetMHCIIpan43(**kwargs)
     if "NetMHCIIpan-3" in output_str:
         logger.info("Using NetMHCIIpan 3.x")
+        if mode is not None and mode != "binding_affinity":
+            raise ValueError(
+                "NetMHCIIpan3 only supports mode='binding_affinity', got %r"
+                % (mode,))
         return NetMHCIIpan3(**kwargs)
     raise ValueError("This software expects NetMHCIIpan version 3.x or 4.x")
 
@@ -225,6 +255,8 @@ class NetMHCIIpan43(NetMHCIIpanBase):
     """
     Wrapper for NetMHCIIpan 4.3, using a different parser.
     """
+    predictor_version = "4.3"
+
     def __init__(
             self,
             alleles=None,

@@ -23,6 +23,7 @@ from types import MappingProxyType
 import pandas as pd
 
 from ._resources import load_json_resource
+from .optional_backend import ModelIdentity
 from .peptide_input import coerce_peptide_inputs, sequence_only_chemistry_error
 from .pred import Kind, MeasurementContext, PeptideResult, Prediction
 from .wrapper_base import AlleleFreePredictor
@@ -98,6 +99,15 @@ class CavacoHalfLife(AlleleFreePredictor):
 
     predictor_version = MODEL_VERSION
 
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.peptide_half_life: {
+                "mhc_dependence": "none",
+                "mhc_class": "none",
+            },
+        }
+
     def __init__(self):
         _model()
         self.last_qc = pd.DataFrame()
@@ -141,6 +151,11 @@ class CavacoHalfLife(AlleleFreePredictor):
             index = next(i for i, error in enumerate(errors) if error)
             raise ValueError(f"Input {index} is unsupported: {errors[index]}")
 
+        identity = ModelIdentity(
+            model_name="cavaco_equation_1",
+            weights_version="2021-equation-1",
+            weights_sha256=MODEL_SHA256,
+        ).identity_fields()
         data = _model()
         coefficients = data["coefficients"]
         results, qc = [], []
@@ -187,7 +202,8 @@ class CavacoHalfLife(AlleleFreePredictor):
                 predictor_version=version,
                 peptide_input=item,
                 measurement_context=context,
-                cache_key=cache_key),)))
+                cache_key=cache_key,
+                **identity),)))
             qc.append(dict(
                 input_index=index, peptide=item.sequence,
                 occurrence_id=item.occurrence_id, status=context.status,

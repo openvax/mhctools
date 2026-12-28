@@ -111,7 +111,8 @@ def NetMHCpan(
         default_peptide_lengths=DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
         extra_flags=(),
         max_peptides_per_file=10 ** 4,
-        max_alleles_per_command="auto"):
+        max_alleles_per_command="auto",
+        mode="binding_affinity"):
     """
     Auto-detecting wrapper for any installed version of NetMHCpan.
 
@@ -120,6 +121,8 @@ def NetMHCpan(
     falls back to the latest known class (which uses the header-driven
     auto-detecting parser).
     """
+    if mode not in ("binding_affinity", "elution_score"):
+        raise ValueError("Unsupported mode", mode)
     if program_name == "netMHCpan":
         resolved = resolve_netmhcpan()
         if not resolved:
@@ -152,6 +155,14 @@ def NetMHCpan(
             version_str or "unknown", cls.__name__)
     else:
         logger.info("Detected NetMHCpan %s, using %s", version_str, cls.__name__)
+    if cls in (NetMHCpan28, NetMHCpan3):
+        if mode != "binding_affinity":
+            raise ValueError(
+                "%s only supports mode='binding_affinity', got %r"
+                % (cls.__name__, mode))
+    else:
+        common_kwargs["mode"] = mode
     predictor = cls(**common_kwargs)
-    predictor.predictor_version = version_str
+    if version_str:
+        predictor.predictor_version = version_str
     return predictor

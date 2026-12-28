@@ -224,7 +224,8 @@ def parse_annotation_specs(token):
             raise ValueError(
                 "Unknown output field %r in spec %r. Available: %s"
                 % (explicit_field, token, ", ".join(output_field_tokens())))
-        output_column = explicit_column or ("%s_%s" % (name, explicit_field))
+        output_column = explicit_column or _format_output_column(
+            _sanitize_column_prefix(name), explicit_field)
         return [AnnotationSpec(
             predictor=factory,
             output_column=output_column,
@@ -253,10 +254,11 @@ def parse_annotation_specs(token):
             field=default_fields[0],
         )]
 
+    col_prefix = _sanitize_column_prefix(name)
     return [
         AnnotationSpec(
             predictor=factory,
-            output_column="%s_%s" % (name, field),
+            output_column=_format_output_column(col_prefix, field),
             field=field,
         )
         for field in default_fields
@@ -409,7 +411,28 @@ def specs_for_predictor(predictor, *, prefix=None, add_best_allele=True,
     if isinstance(predictor, AnnotationSpec):
         return [predictor]
     if isinstance(predictor, str):
-        return parse_annotation_specs(predictor)
+        parsed = parse_annotation_specs(predictor)
+        parts = [p.strip() for p in predictor.split(":")]
+        has_explicit_col = len(parts) > 1 and bool(parts[1])
+        updated = []
+        for spec in parsed:
+            out_col = spec.output_column
+            if prefix is not None:
+                col_prefix = _sanitize_column_prefix(prefix)
+                out_col = (
+                    col_prefix
+                    if explicit_prefix and len(parsed) == 1
+                    else _format_output_column(col_prefix, spec.field)
+                )
+            elif not has_explicit_col and explicit_prefix and len(parsed) == 1:
+                out_col = _sanitize_column_prefix(parts[0])
+            updated.append(AnnotationSpec(
+                predictor=spec.predictor,
+                output_column=out_col,
+                field=spec.field,
+                add_best_allele=add_best_allele,
+            ))
+        return updated
 
     if inspect.isclass(predictor):
         if not callable(getattr(predictor, "predict", None)):

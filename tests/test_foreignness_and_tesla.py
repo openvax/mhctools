@@ -146,7 +146,7 @@ def test_iedb_foreignness_and_reference_loading(tmp_path, monkeypatch):
 
     predictor = IEDBForeignness(reference_fasta=fasta_path, expected_sha256=sha_plain)
     assert predictor.kind_support() == {
-        Kind.foreignness: {"mhc_dependence": "none", "mhc_class": "I"},
+        Kind.foreignness: {"mhc_dependence": "none", "mhc_class": "none"},
     }
     assert sha_plain[:12] in predictor.predictor_version
 

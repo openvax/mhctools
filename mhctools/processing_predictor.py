@@ -194,6 +194,8 @@ class ProcessingPredictor:
     """
 
     uses_flanking_sequences = True
+    mhc_class = "none"
+    mhc_dependence = "none"
 
     def __init__(
             self,
@@ -201,12 +203,10 @@ class ProcessingPredictor:
             scoring=None):
         if default_peptide_lengths is None:
             default_peptide_lengths = list(DEFAULT_CLASS_I_PEPTIDE_LENGTHS)
-        if isinstance(default_peptide_lengths, int):
-            default_peptide_lengths = [default_peptide_lengths]
         scoring = resolve_scoring(scoring)
         if scoring is None:
             scoring = score_nterm_cterm_anti_max_internal
-        self.default_peptide_lengths = list(default_peptide_lengths)
+        self.default_peptide_lengths = scan_lengths(default_peptide_lengths)
         self.scoring = scoring
 
     def __repr__(self):
@@ -295,8 +295,8 @@ class ProcessingPredictor:
         """Predictor-specific MHC context for supported prediction kinds."""
         return {
             self._pred_kind(): {
-                "mhc_dependence": "none",
-                "mhc_class": "none",
+                "mhc_dependence": self.mhc_dependence,
+                "mhc_class": self.mhc_class,
             }
         }
 

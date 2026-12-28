@@ -15,10 +15,13 @@
 import random
 
 from . import __version__
-from ._validation import sequence_list
+from ._validation import normalize_pair_inputs, sequence_list
+from .allele_normalization import normalize_allele_name
 from .base_predictor import BasePredictor, DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 from .binding_prediction import BindingPrediction
 from .binding_prediction_collection import BindingPredictionCollection
+from .optional_backend import ModelIdentity
+from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 
 
 class RandomBindingPredictor(BasePredictor):
@@ -49,6 +52,10 @@ class RandomBindingPredictor(BasePredictor):
             self,
             alleles=alleles,
             default_peptide_lengths=default_peptide_lengths)
+        self.model_identity = ModelIdentity(
+            software_version=__version__,
+            model_name="random",
+        )
 
     def predict_peptides(self, peptides):
         return BindingPredictionCollection([
@@ -62,3 +69,30 @@ class RandomBindingPredictor(BasePredictor):
             for p in sequence_list(peptides)
             for allele in self.alleles
         ])
+
+    def predict_pairs(self, peptides, alleles=None):
+        """Generate random affinity predictions for explicit ``(peptide, allele)`` pairs."""
+        peptide_list, allele_list = normalize_pair_inputs(peptides, alleles)
+        if not peptide_list:
+            return []
+        canonical_alleles = [normalize_allele_name(a) for a in allele_list]
+        identity = self.model_identity.identity_fields()
+        return [
+            PeptideResult(preds=(Prediction(
+                kind=Kind.pMHC_affinity,
+                score=random.random(),
+                value=(1.0 - random.random()) * 10000.0,
+                percentile_rank=float(random.randint(0, 99)),
+                peptide=peptide,
+                allele=allele,
+                predictor_name="random",
+                predictor_version=self.predictor_version,
+                **identity,
+            ),))
+            for peptide, allele in zip(peptide_list, canonical_alleles, strict=True)
+        ]
+
+    def predict_pairs_dataframe(self, peptides, alleles=None, sample_name=""):
+        """``predict_pairs()`` flattened to a DataFrame."""
+        return peptide_results_dataframe(
+            self.predict_pairs(peptides, alleles), sample_name)

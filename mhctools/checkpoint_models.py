@@ -9,6 +9,7 @@ import tempfile
 
 from mhcgnomes import ParseError
 
+from ._validation import normalize_pair_inputs, split_allele_inputs, validate_timeout
 from .allele_formats import checkpoint_allele_key, parse_allele
 from .artifacts import artifact_status, fetch, inference_source
 from .model_bundles import BUNDLES, SOURCES
@@ -16,7 +17,7 @@ from .optional_backend import run_python_sidecar
 from .pred import Kind, MeasurementContext, PeptideResult, Prediction, peptide_results_dataframe
 from .process_helpers import resolve_sidecar_python
 from .unsupported_residue import UnsupportedResidueError
-from .wrapper_base import NewModelPredictorMixin
+from .wrapper_base import NewModelPredictorMixin, scan_protein_windows
 
 
 PREPIBIND_CHECKPOINTS = {
@@ -29,6 +30,7 @@ PREPIBIND_CHECKPOINTS = {
 
 def run_checkpoint(status, pairs, checkpoint="", *, python=None, data_dir=None, timeout=600):
     """Run one ordered batch with verified sources and no network or persistent token cache."""
+    timeout = validate_timeout(timeout)
     name = status.name
     if status.status != "ready":
         raise ValueError(f"{status.detail} Include --runtime to install the inference source.")
@@ -86,15 +88,21 @@ class CheckpointPredictor(NewModelPredictorMixin):
 
     name: str
     mhc_class: str
+    mhc_dependence = "single_allele"
+    uses_flanking_sequences = False
     lengths: range
     semantics: str
     checkpoint = ""
     kind = Kind.pMHC_presentation
 
+    @classmethod
+    def class_kind_support(cls):
+        return {cls.kind: {"mhc_dependence": "single_allele", "mhc_class": cls.mhc_class}}
+
     def __init__(self, alleles, *, data_dir=None, python=None):
         self.data_dir = data_dir
         self.python = python
-        alleles = [alleles] if isinstance(alleles, str) else list(alleles)
+        alleles = split_allele_inputs(alleles)
         if not alleles:
             raise ValueError(f"{self.name} requires at least one allele")
         self.alleles = list(dict.fromkeys(self.allele(allele)[0] for allele in alleles))
@@ -128,16 +136,10 @@ class CheckpointPredictor(NewModelPredictorMixin):
 
     def predict_pairs(self, peptides, alleles=None):
         """Score explicit (peptide, allele) pairs or two aligned sequences, preserving duplicates."""
-        if alleles is not None:
-            peptides = self._normalize_peptides(peptides)
-            alleles = [alleles] if isinstance(alleles, str) else list(alleles)
-            pairs = zip(peptides, alleles, strict=True)
-        else:
-            pairs = peptides
+        peptide_list, allele_list = normalize_pair_inputs(peptides, alleles)
         requests = []
         identities = {}
-        for peptide, allele in pairs:
-            peptide = str(peptide).strip().upper()
+        for peptide, allele in zip(peptide_list, allele_list, strict=True):
             if len(peptide) not in self.lengths:
                 raise ValueError(f"{self.name} requires {self.lengths.start}–{self.lengths.stop - 1} "
                                  f"residues, got {len(peptide)} at pair {len(requests)}")
@@ -178,6 +180,18 @@ class CheckpointPredictor(NewModelPredictorMixin):
         n = len(self.alleles)
         return [PeptideResult(preds=tuple(row.preds[0] for row in flat[i:i+n]))
                 for i in range(0, len(flat), n)]
+
+    def predict_proteins(self, sequence_dict, peptide_lengths=None):
+        """Scan protein sequences and score all windows across configured alleles."""
+        return scan_protein_windows(self, sequence_dict, peptide_lengths=peptide_lengths)
+
+    def predict_proteins_dataframe(
+            self, sequence_dict, peptide_lengths=None, sample_name=""):
+        """``predict_proteins()`` flattened to a DataFrame."""
+        return peptide_results_dataframe(
+            self.predict_proteins(sequence_dict, peptide_lengths=peptide_lengths),
+            sample_name,
+        )
 
 
 class MHCPrime(CheckpointPredictor):
@@ -237,6 +251,7 @@ class PREpiBind(CheckpointPredictor):
 
     name = "prepibind"
     mhc_class = "II"
+    kind = Kind.pMHC_affinity
     lengths = range(15, 16)
     default_peptide_lengths = (15,)
 
@@ -256,13 +271,13 @@ class PREpiBind(CheckpointPredictor):
         return f"{self.name}-{self.mode.replace('_', '-')}"
 
 
-def prepibind_ms(alleles):
-    return PREpiBind(alleles, mode="ms")
+def prepibind_ms(alleles, *, data_dir=None, python=None):
+    return PREpiBind(alleles, mode="ms", data_dir=data_dir, python=python)
 
 
-def prepibind_ic50_500(alleles):
-    return PREpiBind(alleles, mode="ic50_500")
+def prepibind_ic50_500(alleles, *, data_dir=None, python=None):
+    return PREpiBind(alleles, mode="ic50_500", data_dir=data_dir, python=python)
 
 
-def prepibind_ic50_1000(alleles):
-    return PREpiBind(alleles, mode="ic50_1000")
+def prepibind_ic50_1000(alleles, *, data_dir=None, python=None):
+    return PREpiBind(alleles, mode="ic50_1000", data_dir=data_dir, python=python)

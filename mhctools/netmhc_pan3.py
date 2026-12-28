@@ -39,6 +39,8 @@ class NetMHCpan3(BaseCommandlinePredictor):
         Maximum alleles passed per NetMHCpan invocation.
     """
 
+    predictor_version = "3.0"
+
     def __init__(
             self,
             alleles=None,

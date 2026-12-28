@@ -333,10 +333,10 @@ def test_mhcflurry_processing_score():
         assert r.processing is not None
         assert r.processing.kind == Kind.antigen_processing
 
-    # antigen_processing is advertised as an allele-independent supported kind
+    # antigen_processing is advertised as an allele-independent Class I kind
     support = predictor.kind_support()[Kind.antigen_processing]
     eq_("none", support["mhc_dependence"])
-    eq_("none", support["mhc_class"])
+    eq_("I", support["mhc_class"])
 
 
 def test_mhcflurry_processing_score_without_flanks():

@@ -23,6 +23,7 @@ class NetMHCpan4(NetMHCpan4Base):
 
     parse_stdout_fn = staticmethod(parse_netmhcpan4_stdout)
     affinity_mode_kinds = (Kind.pMHC_affinity,)
+    predictor_version = "4.0"
 
     def __init__(
             self,

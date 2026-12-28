@@ -40,9 +40,12 @@ import pandas as pd
 
 from ._tflite_numpy import NumpyTFLiteInterpreter
 from .artifacts import resolve_artifact_path
+from .optional_backend import ModelIdentity
 from .unsupported_residue import UnsupportedResidueError
 from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 from .tcr import TCR
+
+NETTCR_REVISION = "7cead3fe6dcb539ff8e2d9121586dafca1e059c2"
 
 
 # BLOSUM50, restricted to the 20 standard amino acids, in NetTCR's column
@@ -319,6 +322,11 @@ class NetTCR:
                     "Expected mhctools.TCR instances, got %r" % type(tcr))
         scores = self._predict_raw(peptides, tcrs)
         name = self._predictor_name()
+        version = getattr(self, "predictor_version", NETTCR_REVISION)
+        identity = ModelIdentity(
+            software_version=version,
+            model_name="nettcr_2_2_pan",
+        ).identity_fields()
         results = []
         for pep, tcr, score in zip(peptides, tcrs, scores):
             results.append(PeptideResult(preds=(Prediction(
@@ -327,6 +335,8 @@ class NetTCR:
                 peptide=pep,
                 tcr=tcr.identifier,
                 predictor_name=name,
+                predictor_version=version,
+                **identity,
             ),)))
         return results
 

@@ -162,7 +162,7 @@ class IEDBForeignness(AlleleFreePredictor):
         Supported peptide length bounds (default ``8``–``11``).
     """
 
-    mhc_class = "I"
+    mhc_class = "none"
     prediction_method_name = "iedb_foreignness"
 
     def __init__(
@@ -702,7 +702,7 @@ class SelfDissimilarity(AlleleFreePredictor):
         Supported peptide length bounds (default ``8``–``14``).
     """
 
-    mhc_class = "I"
+    mhc_class = "none"
     prediction_method_name = "self_dissimilarity"
 
     def __init__(

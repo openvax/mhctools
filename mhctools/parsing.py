@@ -160,7 +160,14 @@ def parse_optional_score(value):
     return numeric if math.isfinite(numeric) else None
 
 
-def allele_score_rows(table, columns, kind, predictor_name):
+def allele_score_rows(
+        table,
+        columns,
+        kind,
+        predictor_name,
+        *,
+        predictor_version="",
+        model_identity=None):
     """Read named score and rank columns without overwriting conflicting rows.
 
     Parameters
@@ -173,6 +180,10 @@ def allele_score_rows(table, columns, kind, predictor_name):
         Measurement reported by this predictor.
     predictor_name : str
         Source of the predictions.
+    predictor_version : str, optional
+        Optional predictor version parsed from tool output headers.
+    model_identity : ModelIdentity, optional
+        Optional structured provenance attached to each prediction.
 
     Returns
     -------
@@ -188,6 +199,7 @@ def allele_score_rows(table, columns, kind, predictor_name):
                 raise ValueError(f"{predictor_name} output missing column {column!r}")
         fields.append((allele, indices[score], indices[rank]))
 
+    identity = model_identity.identity_fields() if model_identity is not None else {}
     results = {}
     for number, row in enumerate(table.itertuples(index=False, name=None), 1):
         peptide = row[indices["Peptide"]]
@@ -203,7 +215,8 @@ def allele_score_rows(table, columns, kind, predictor_name):
             score = parse_optional_score(row[score_index])
             pred = Prediction(
                 kind=kind, score=score, peptide=peptide,
-                allele=allele, percentile_rank=rank, predictor_name=predictor_name)
+                allele=allele, percentile_rank=rank, predictor_name=predictor_name,
+                predictor_version=predictor_version, **identity)
             if peptide in results and results[peptide][len(preds)] != pred:
                 raise ValueError(
                     f"{predictor_name} conflicting duplicate in row {number} "
