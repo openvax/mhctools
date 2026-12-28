@@ -94,7 +94,7 @@ def test_curated_json_files_are_explicit_package_resources():
 def test_list_includes_native_and_packaged_artifacts(no_user_installs):
     statuses = {status.name: status for status in list_artifacts()}
     assert set(statuses) == {
-        "bigmhc", "calis", "caphla", "cleavenet", "deepimmuno", "deepmhciipro", "deeptap", "eramer",
+        "aegis", "bigmhc", "calis", "caphla", "cleavenet", "deepimmuno", "deepmhciipro", "deeptap", "eramer",
         "graph-pmhc", "hlapollo", "mhcflurry", "mhcflurry-affinity", "mixmhc2pred", "mixmhcpred",
         "hlaiipred", "iedb-foreignness", "itcell", "mhcprime", "mixtcrpred",
         "neoag-gbm", "prepibind", "self-dissimilarity",
@@ -122,7 +122,7 @@ def test_alias_resolves_to_presentation_artifact():
 
 
 def test_unknown_artifact_error_lists_choices():
-    with pytest.raises(ValueError, match="Available: bigmhc, calis"):
+    with pytest.raises(ValueError, match="Available: aegis, bigmhc, calis"):
         artifact_status("unknown")
 
 

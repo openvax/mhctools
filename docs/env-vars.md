@@ -22,6 +22,7 @@ mhctools runs in.
 | `MIXMHCPRED_PATH` | [MixMHCpred](predictors/binding.md#mixmhcpred), PRIME | Checkout directory, executable path or command on `PATH`. MixMHCpred 3.0 requires an installation path without spaces. |
 | `MIXMHC2PRED_EXECUTABLE` | [MixMHC2pred](predictors/binding.md#mixmhc2pred) | Executable path or command on `PATH`. Defaults to `MixMHC2pred`, then `MixMHC2pred_unix`. |
 | `PRIME_EXECUTABLE` | [PRIME](predictors/immunogenicity.md#prime) | Executable path or command on `PATH`. |
+| `AEGIS_HOME` | [AEGIS](predictors/binding.md#aegis) | An extracted AEGIS checkpoint directory or `aegis_models.tar.gz` archive. |
 | `BIGMHC_DIR` | [BigMHC](predictors/binding.md#bigmhc) | A BigMHC clone. |
 | `CAPHLA_HOME` | [CapHLA](predictors/binding.md#caphla) | A CapHLA snapshot. |
 | `DEEPMHCIIPRO_HOME` | [DeepMHCIIpro](predictors/binding.md#deepmhciipro) | An unpacked DeepMHCIIpro directory or `.whl` archive. |
