@@ -78,8 +78,10 @@ import tempfile
 import pandas as pd
 
 from .process_helpers import resolve_sidecar_python
+from ._validation import validate_timeout
 from .optional_backend import (
     BackendSpec,
+    ModelIdentity,
     backend_inventory,
     inspect_artifact,
     prediction_cache_key,
@@ -358,6 +360,15 @@ class PeptiVerse(AlleleFreePredictor):
 
     mhc_class = "none"
 
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.peptide_half_life: {
+                "mhc_dependence": "none",
+                "mhc_class": "none",
+            },
+        }
+
     def __init__(
             self,
             peptiverse_home=None,
@@ -373,13 +384,14 @@ class PeptiVerse(AlleleFreePredictor):
                 "ESM2 accepts at most %d residues; max_peptide_length cannot "
                 "exceed that (got %d)"
                 % (PEPTIVERSE_MAX_PEPTIDE_LENGTH, max_peptide_length))
+        self.subprocess_timeout = validate_timeout(
+            subprocess_timeout, name="subprocess_timeout", allow_none=True)
         self.peptiverse_home, self.peptiverse_esm_home, self.artifact_inventory = (
             peptiverse_installation(peptiverse_home, peptiverse_esm_home, max_peptide_length, device))
         self.peptiverse_python = resolve_sidecar_python(peptiverse_python, "PEPTIVERSE_PYTHON")
         self.device = device
         self.uncertainty = uncertainty
         self.max_peptide_length = max_peptide_length
-        self.subprocess_timeout = subprocess_timeout
         self.artifact_inventory.require_usable(
             allow_unverified=allow_unverified_assets)
         self.last_qc = pd.DataFrame()
@@ -487,6 +499,11 @@ class PeptiVerse(AlleleFreePredictor):
             self.last_qc = pd.DataFrame()
             output = pd.DataFrame(columns=["hours"])
         hours = iter(output["hours"])
+        identity = ModelIdentity(
+            software_version=self.artifact_inventory.spec.developed_against,
+            model_name=self._predictor_name(),
+            weights_sha256=self.artifact_inventory.identity_sha256,
+        ).identity_fields()
         results = []
         for peptide_input, error in zip(peptide_inputs, errors):
             cache_key = prediction_cache_key(
@@ -501,7 +518,8 @@ class PeptiVerse(AlleleFreePredictor):
                     peptide_input=peptide_input,
                     measurement_context=self._measurement_context(
                         status="unsupported", detail=error),
-                    cache_key=cache_key)
+                    cache_key=cache_key,
+                    **identity)
             else:
                 value = next(hours)
                 prediction = Prediction(
@@ -513,7 +531,8 @@ class PeptiVerse(AlleleFreePredictor):
                     predictor_version=self.predictor_version,
                     peptide_input=peptide_input,
                     measurement_context=self._measurement_context(),
-                    cache_key=cache_key)
+                    cache_key=cache_key,
+                    **identity)
             results.append(PeptideResult(preds=(prediction,)))
         return results
 

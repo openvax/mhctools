@@ -43,6 +43,7 @@ from .allele_normalization import (
 )
 
 from .base_predictor import BasePredictor, DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+from .optional_backend import ModelIdentity
 from .unsupported_allele import UnsupportedAllele
 from .process_helpers import (
     DeferredOutputFile,
@@ -789,6 +790,51 @@ class BaseCommandlinePredictor(BasePredictor):
                 % (self.program_name, _output_tail(outputs)))
         return results
 
+    def _canonical_predictor_name(self):
+        """Return a short executable basename without local installation paths."""
+        name = os.path.basename(str(self.program_name).rstrip("/\\"))
+        return name or str(self.program_name)
+
+    def _resolved_predictor_version(self):
+        return getattr(self, "predictor_version", "") or ""
+
+    def _resolved_model_identity(self):
+        explicit = getattr(self, "model_identity", None)
+        if explicit is not None:
+            return explicit
+        version = self._resolved_predictor_version()
+        if not version:
+            return None
+        return ModelIdentity(
+            software_version=version,
+            model_name=self._canonical_predictor_name(),
+        )
+
+    def _stamp_pred_provenance(self, predictions):
+        version = self._resolved_predictor_version()
+        identity = self._resolved_model_identity()
+        if not version and identity is None:
+            return predictions
+        stamped = []
+        for pred in predictions:
+            if not isinstance(pred, Prediction):
+                stamped.append(pred)
+                continue
+            updates = {}
+            if not pred.predictor_version and version:
+                updates["predictor_version"] = version
+            if identity is not None:
+                if not pred.software_version and identity.software_version:
+                    updates["software_version"] = identity.software_version
+                if not pred.model_name and identity.model_name:
+                    updates["model_name"] = identity.model_name
+                if not pred.weights_version and identity.weights_version:
+                    updates["weights_version"] = identity.weights_version
+                if not pred.weights_sha256 and identity.weights_sha256:
+                    updates["weights_sha256"] = identity.weights_sha256
+            stamped.append(replace(pred, **updates) if updates else pred)
+        return stamped
+
     def run_commands_and_collect_predictions(
             self,
             commands,
@@ -831,6 +877,7 @@ class BaseCommandlinePredictor(BasePredictor):
         """
         if sequence_key_mapping is None:
             sequence_key_mapping = defaultdict(lambda: "seq")
+        method_name = self._canonical_predictor_name()
         binding_predictions = self.run_commands_and_parse(
             commands,
             input_filenames,
@@ -839,7 +886,7 @@ class BaseCommandlinePredictor(BasePredictor):
                 self.parse_output_fn,
                 stdout=stdout,
                 sequence_key_mapping=sequence_key_mapping,
-                prediction_method_name=self.program_name))
+                prediction_method_name=method_name))
         return BindingPredictionCollection(binding_predictions)
 
     def run_commands_and_collect_preds(
@@ -862,7 +909,8 @@ class BaseCommandlinePredictor(BasePredictor):
         """
         if sequence_key_mapping is None:
             sequence_key_mapping = defaultdict(lambda: "seq")
-        return self.run_commands_and_parse(
+        predictor_name = self._canonical_predictor_name()
+        predictions = self.run_commands_and_parse(
             commands,
             input_filenames,
             temp_dir_list,
@@ -870,7 +918,8 @@ class BaseCommandlinePredictor(BasePredictor):
                 self.parse_to_preds_fn,
                 stdout=stdout,
                 sequence_key_mapping=sequence_key_mapping,
-                predictor_name=self.program_name))
+                predictor_name=predictor_name))
+        return self._stamp_pred_provenance(predictions)
 
     def _build_peptide_commands(
             self,
@@ -958,7 +1007,10 @@ class BaseCommandlinePredictor(BasePredictor):
                 peptides=unique_peptides,
                 alleles=alleles,
                 allele_cli_names=allele_cli_names)
-            predictions = collection.to_preds(kind=self._default_pred_kind())
+            predictions = collection.to_preds(
+                kind=self._default_pred_kind(),
+                predictor_version=self._resolved_predictor_version(),
+                model_identity=self._resolved_model_identity())
         else:
             commands, input_filenames, dirs = self._build_peptide_commands(
                 peptides=unique_peptides,
@@ -1110,7 +1162,10 @@ class BaseCommandlinePredictor(BasePredictor):
             collection = BindingPredictionCollection(
                 self._restore_requested_identities(
                     collection, supported_alleles, allele_cli_names))
-            predictions = collection.to_preds(kind=self._default_pred_kind())
+            predictions = collection.to_preds(
+                kind=self._default_pred_kind(),
+                predictor_version=self._resolved_predictor_version(),
+                model_identity=self._resolved_model_identity())
         else:
             predictions = self.run_commands_and_collect_preds(
                 commands=all_commands,

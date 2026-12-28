@@ -43,7 +43,7 @@ from numbers import Real
 from typing import Any
 
 from ._resources import load_json_resource
-from ._validation import validate_flank_length
+from ._validation import scan_lengths, validate_flank_length
 from .base_predictor import (
     DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
     _check_flank_inputs,
@@ -58,6 +58,7 @@ from .deeptap import (
     normalize_precursor_overhangs,
 )
 from .eramer import DEFAULT_ERAMER_PRECURSOR_OVERHANGS, ERAMER
+from .optional_backend import ModelIdentity
 from .pred import Kind, PeptideResult, Prediction, aligned_peptide_results, peptide_results_dataframe
 from .processing_predictor import ProcessingPredictor
 from .wrapper_base import NewModelPredictorMixin
@@ -396,8 +397,22 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
     """
 
     mhc_class = "I"
+    mhc_dependence = "none"
     uses_flanking_sequences = True
     default_peptide_lengths = DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.antigen_processing: {
+                "mhc_dependence": "none",
+                "mhc_class": "I",
+            },
+            Kind.tap_transport: {
+                "mhc_dependence": "none",
+                "mhc_class": "I",
+            },
+        }
 
     def __init__(
             self,
@@ -745,6 +760,14 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
         tap_max_length = getattr(
             tap_source, "max_peptide_length", DEEPTAP_MAX_PEPTIDE_LENGTH)
 
+        from . import __version__ as mhctools_version
+
+        cal_version = str(cal.get("version") or mhctools_version)
+        comp_identity = ModelIdentity(
+            software_version=mhctools_version,
+            model_name=f"class1_processing_{self.mode}",
+            weights_version=cal_version,
+        ).identity_fields()
         results: list[PeptideResult] = []
         for idx, (pep, nf, cf) in enumerate(zip(peptide_list, recorded_n, recorded_c)):
             component_preds: list[Prediction] = []
@@ -814,6 +837,8 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
                     n_flank=nf,
                     c_flank=cf,
                     predictor_name="class1_processing",
+                    predictor_version=cal_version,
+                    **comp_identity,
                 ))
             else:
                 all_preds.append(Prediction(
@@ -825,6 +850,8 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
                     n_flank=nf,
                     c_flank=cf,
                     predictor_name="class1_processing",
+                    predictor_version=cal_version,
+                    **comp_identity,
                 ))
             all_preds.extend(component_preds)
             results.append(PeptideResult(preds=tuple(all_preds)))
@@ -841,7 +868,8 @@ class Class1ProcessingPredictor(NewModelPredictorMixin):
             flank_length: int | None = None) -> dict[str, list[PeptideResult]]:
         """Predict combined and per-component processing across protein sequences."""
         sequence_dict = _normalize_sequence_dict(sequence_dict)
-        lengths = self.default_peptide_lengths if peptide_lengths is None else peptide_lengths
+        lengths = scan_lengths(
+            self.default_peptide_lengths if peptide_lengths is None else peptide_lengths)
         record_flank = (
             self.flank_length
             if flank_length is None else validate_flank_length(flank_length)

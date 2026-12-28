@@ -49,6 +49,7 @@ from typing import Any
 from mhcgnomes import Species
 
 from ._resources import load_json_resource
+from ._validation import scan_lengths, validate_flank_length
 from .base_predictor import (
     DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
     _check_flank_inputs,
@@ -56,6 +57,7 @@ from .base_predictor import (
     _peptide_contexts,
 )
 from .deeptap import expand_tap_precursors, normalize_precursor_overhangs
+from .optional_backend import ModelIdentity
 from .pred import (
     Kind,
     MeasurementContext,
@@ -279,6 +281,7 @@ class TAPSMM(AlleleFreePredictor):
         ``n_term_weight == 1.0`` (default ``True``).
     """
 
+    mhc_class = "I"
     uses_flanking_sequences = True
     default_peptide_lengths = DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 
@@ -311,8 +314,14 @@ class TAPSMM(AlleleFreePredictor):
                 % (TAP_SMM_MIN_PEPTIDE_LENGTH, max_peptide_length))
 
         self.species = resolve_tap_smm_species(species)
-        entry = load_tap_smm_matrices()["species"][self.species]
+        payload = load_tap_smm_matrices()
+        entry = payload["species"][self.species]
         self.predictor_name = str(entry["predictor_name"])
+        self.predictor_version = str(payload.get("version", ""))
+        self.model_identity = ModelIdentity(
+            model_name=self.predictor_name,
+            weights_version=self.predictor_version,
+        )
         default_overhangs = tuple(int(k) for k in entry["default_precursor_overhangs"])
         self.precursor_overhangs = normalize_precursor_overhangs(
             default_overhangs if precursor_overhangs is None else precursor_overhangs,
@@ -393,7 +402,9 @@ class TAPSMM(AlleleFreePredictor):
             value=None,
             peptide=seq,
             predictor_name=self.predictor_name,
+            predictor_version=self.predictor_version,
             measurement_context=_SCORE_CONTEXT,
+            **self.model_identity.identity_fields(),
         )
 
     def predict_precursors(self, peptides, n_flanks) -> list[dict[int, Prediction]]:
@@ -493,6 +504,7 @@ class TAPSMM(AlleleFreePredictor):
 
         n_flank_list = [f.strip().upper() for f in raw_n_flanks]
         per_item_precursors = self.predict_precursors(peptide_list, n_flank_list)
+        identity = self.model_identity.identity_fields()
         results: list[PeptideResult] = []
         for peptide, n_flank, c_flank, precs in zip(
                 peptide_list, n_flank_list, c_flank_list, per_item_precursors,
@@ -506,6 +518,8 @@ class TAPSMM(AlleleFreePredictor):
                     n_flank=n_flank,
                     c_flank=c_flank,
                     predictor_name=self.predictor_name,
+                    predictor_version=self.predictor_version,
+                    **identity,
                 ),)))
                 continue
             scores = [float(pr.score) for pr in precs.values() if pr.score is not None]
@@ -521,7 +535,9 @@ class TAPSMM(AlleleFreePredictor):
                 n_flank=n_flank,
                 c_flank=c_flank,
                 predictor_name=self.predictor_name,
+                predictor_version=self.predictor_version,
                 measurement_context=_SCORE_CONTEXT,
+                **identity,
             ),)))
         return results
 
@@ -549,11 +565,10 @@ class TAPSMM(AlleleFreePredictor):
         dict mapping str -> list of PeptideResult
         """
         sequence_dict = _normalize_sequence_dict(sequence_dict)
-        lengths = (
-            DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+        lengths = scan_lengths(
+            self.default_peptide_lengths
             if peptide_lengths is None else peptide_lengths
         )
-        from ._validation import validate_flank_length
 
         max_k = max(self.precursor_overhangs)
         record_flank = max_k if flank_length is None else validate_flank_length(flank_length)

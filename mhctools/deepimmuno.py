@@ -46,10 +46,12 @@ import numpy as np
 import pandas as pd
 
 from ._tf_checkpoint import load_tf_checkpoint
+from ._validation import split_allele_inputs, validate_timeout
 from .artifacts import resolve_artifact_path
 from .allele_formats import deepimmuno_allele_name, format_allele
 from .allele_normalization import AlleleParseError, normalize_allele_name
 from .cleanup_context import CleanupFiles
+from .optional_backend import ModelIdentity
 from .pred import Kind, PeptideResult, Prediction
 from .process_helpers import (
     legacy_keras_environment, legacy_keras_runtime_available, resolve_sidecar_python, run_command,
@@ -61,6 +63,7 @@ from .wrapper_base import NewModelPredictorMixin
 # DeepImmuno's peptide encoder only handles 9- and 10-mers: a 9mer is padded to
 # 10 with a gap inserted after position 5, and any other length leaves the
 # encoding undefined. So 9 and 10 are the only lengths it can score.
+DEEPIMMUNO_REVISION = "df42ac5b6bddfe531268335e2dcb496559cd488b"
 DEEPIMMUNO_PEPTIDE_LENGTHS = (9, 10)
 
 # Amino acid order matching upstream data/after_pca.txt rows.
@@ -398,17 +401,29 @@ class DeepImmuno(NewModelPredictorMixin):
         out to upstream ``deepimmuno-cnn.py`` in that interpreter.
     """
 
+    mhc_class = "I"
+    mhc_dependence = "single_allele"
+    uses_flanking_sequences = False
+    default_peptide_lengths = DEEPIMMUNO_PEPTIDE_LENGTHS
+    predictor_version = DEEPIMMUNO_REVISION
+
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.immunogenicity: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "I",
+            },
+        }
+
     @classmethod
     def fetch(cls, version=None, data_dir=None):
         """Fetch the pinned DeepImmuno code and weights."""
         from .artifacts import fetch
         return fetch("deepimmuno", version=version, data_dir=data_dir)
 
-    def __init__(self, alleles, deepimmuno_home=None, deepimmuno_python=None):
-        if isinstance(alleles, str):
-            alleles = [alleles]
-        else:
-            alleles = list(alleles)
+    def __init__(self, alleles, deepimmuno_home=None, deepimmuno_python=None, timeout=None):
+        alleles = split_allele_inputs(alleles)
         if not alleles:
             raise ValueError("DeepImmuno requires at least one allele")
         normalized = []
@@ -422,9 +437,14 @@ class DeepImmuno(NewModelPredictorMixin):
         self.alleles = list(dict.fromkeys(normalized))
         self.deepimmuno_home = str(resolve_artifact_path("deepimmuno", deepimmuno_home))
         self.deepimmuno_python = (
-            resolve_sidecar_python(deepimmuno_python)
+            resolve_sidecar_python(deepimmuno_python, "DEEPIMMUNO_PYTHON")
             if deepimmuno_python is not None
             else None
+        )
+        self.timeout = validate_timeout(timeout, allow_none=True)
+        self.model_identity = ModelIdentity(
+            software_version=DEEPIMMUNO_REVISION,
+            model_name="deepimmuno",
         )
 
     def __str__(self):
@@ -490,7 +510,8 @@ class DeepImmuno(NewModelPredictorMixin):
                 args,
                 suppress_stderr=False,
                 cwd=self.deepimmuno_home,
-                env=legacy_keras_environment())
+                env=legacy_keras_environment(),
+                timeout=self.timeout)
             if not exists(output_file_path):
                 raise ValueError(
                     "DeepImmuno produced no output file %r" % output_file_path)
@@ -526,6 +547,7 @@ class DeepImmuno(NewModelPredictorMixin):
             model = _load_native_model(self.deepimmuno_home)
             scores = model.predict_grid(peptide_list, hla_keys)
 
+        identity = self.model_identity.identity_fields()
         # Consume scores in the same nested (peptide, allele) order.
         idx = 0
         results = []
@@ -537,7 +559,9 @@ class DeepImmuno(NewModelPredictorMixin):
                     score=scores[idx],
                     peptide=peptide,
                     allele=allele,
-                    predictor_name="deepimmuno"))
+                    predictor_name="deepimmuno",
+                    predictor_version=self.predictor_version,
+                    **identity))
                 idx += 1
             results.append(PeptideResult(preds=tuple(preds)))
         return results

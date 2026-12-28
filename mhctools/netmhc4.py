@@ -27,16 +27,19 @@ class NetMHC4(BaseCommandlinePredictor):
     program_name : str, optional
         NetMHC 4.0 executable name or path.
     process_limit : int, optional
-        Maximum number of concurrent NetMHC processes (``0`` for unlimited).
+        Maximum number of concurrent NetMHC processes (``-1`` uses all
+        available processors; ``0`` for unlimited).
     default_peptide_lengths : iterable of int, optional
         Default peptide lengths used when scanning protein sequences.
     """
+
+    predictor_version = "4.0"
 
     def __init__(
             self,
             alleles=None,
             program_name="netMHC-4.0",
-            process_limit=0,
+            process_limit=-1,
             default_peptide_lengths=(9,)):
         BaseCommandlinePredictor.__init__(
             self,

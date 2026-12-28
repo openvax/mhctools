@@ -94,8 +94,10 @@ import tempfile
 import pandas as pd
 
 from .process_helpers import resolve_sidecar_python
+from ._validation import validate_timeout
 from .optional_backend import (
     BackendSpec,
+    ModelIdentity,
     backend_inventory,
     inspect_artifact,
     prediction_cache_key,
@@ -327,6 +329,15 @@ class PlifePred2(AlleleFreePredictor):
 
     mhc_class = "none"
 
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.peptide_half_life: {
+                "mhc_dependence": "none",
+                "mhc_class": "none",
+            },
+        }
+
     def __init__(
             self,
             plifepred2_home=None,
@@ -335,11 +346,12 @@ class PlifePred2(AlleleFreePredictor):
             assume_log10_seconds=False,
             allow_unverified_assets=False,
             subprocess_timeout=300):
+        self.subprocess_timeout = validate_timeout(
+            subprocess_timeout, name="subprocess_timeout", allow_none=True)
         self.plifepred2_home, self.pfeature_home, self.artifact_inventory = (
             plifepred2_installation(plifepred2_home, pfeature_home, assume_log10_seconds))
         self.plifepred2_python = resolve_sidecar_python(plifepred2_python, "PLIFEPRED2_PYTHON")
         self.assume_log10_seconds = assume_log10_seconds
-        self.subprocess_timeout = subprocess_timeout
         self.artifact_inventory.require_usable(
             allow_unverified=allow_unverified_assets)
         self.last_qc = pd.DataFrame()
@@ -461,6 +473,11 @@ class PlifePred2(AlleleFreePredictor):
             self.last_qc = pd.DataFrame()
             output = pd.DataFrame(columns=["log10_seconds"])
         native_values = iter(output["log10_seconds"])
+        identity = ModelIdentity(
+            software_version=self.artifact_inventory.spec.developed_against,
+            model_name=self._predictor_name(),
+            weights_sha256=self.artifact_inventory.identity_sha256,
+        ).identity_fields()
         results = []
         for peptide_input, error in zip(peptide_inputs, errors):
             cache_key = prediction_cache_key(
@@ -475,7 +492,8 @@ class PlifePred2(AlleleFreePredictor):
                     peptide_input=peptide_input,
                     measurement_context=self._measurement_context(
                         status="unsupported", detail=error),
-                    cache_key=cache_key)
+                    cache_key=cache_key,
+                    **identity)
             else:
                 native = next(native_values)
                 prediction = Prediction(
@@ -488,7 +506,8 @@ class PlifePred2(AlleleFreePredictor):
                     predictor_version=self.predictor_version,
                     peptide_input=peptide_input,
                     measurement_context=self._measurement_context(),
-                    cache_key=cache_key)
+                    cache_key=cache_key,
+                    **identity)
             results.append(PeptideResult(preds=(prediction,)))
         return results
 

@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import tempfile
 
+from ._validation import validate_timeout
 from .proteasome_predictor import ProteasomePredictor
 
 logger = logging.getLogger(__name__)
@@ -140,7 +141,8 @@ class NetChop(ProteasomePredictor):
             netchop_dir=None,
             execution="auto",
             model_variant=None,
-            container_image=NETCHOP_CONTAINER_IMAGE):
+            container_image=NETCHOP_CONTAINER_IMAGE,
+            timeout=NETCHOP_TIMEOUT_SECONDS):
         ProteasomePredictor.__init__(
             self,
             default_peptide_lengths=default_peptide_lengths,
@@ -152,6 +154,7 @@ class NetChop(ProteasomePredictor):
                 % execution)
         if model_variant not in (None, 0, 1):
             raise ValueError("model_variant must be 0 (Cterm), 1 (20S), or None")
+        self.timeout = validate_timeout(timeout)
         self.program_name = program_name
         self.netchop_dir = resolve_netchop_dir(
             program_name=program_name, netchop_dir=netchop_dir)
@@ -241,14 +244,14 @@ class NetChop(ProteasomePredictor):
                 result = subprocess.run(
                     command,
                     capture_output=True,
-                    timeout=NETCHOP_TIMEOUT_SECONDS,
+                    timeout=self.timeout,
                     env=environment,
                 )
             except subprocess.TimeoutExpired as err:
                 raise RuntimeError(
-                    "%s timed out after %d seconds on a sequence of "
+                    "%s timed out after %s seconds on a sequence "
                     "collection containing %d residues"
-                    % (self.execution, NETCHOP_TIMEOUT_SECONDS,
+                    % (self.execution, self.timeout,
                        sum(map(len, sequences)))) from err
             except FileNotFoundError as err:
                 raise FileNotFoundError(

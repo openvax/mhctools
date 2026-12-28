@@ -30,6 +30,7 @@ generalizes (independent benchmarks put the field near AUC 0.5-0.65 on unseen
 neoepitopes) — a prioritization aid, not ground truth.
 """
 
+from .optional_backend import ModelIdentity
 from .pred import Kind, PeptideResult, Prediction
 from .unsupported_residue import UnsupportedResidueError
 from .wrapper_base import AlleleFreePredictor
@@ -115,6 +116,16 @@ class Calis(AlleleFreePredictor):
     """
 
     mhc_class = "I"
+    predictor_version = "calis-2013"
+
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.immunogenicity: {
+                "mhc_dependence": "none",
+                "mhc_class": "I",
+            },
+        }
 
     def __init__(self, min_peptide_length=8, max_peptide_length=11):
         if min_peptide_length < 3:
@@ -167,11 +178,17 @@ class Calis(AlleleFreePredictor):
         """
         peptide_list = self._normalize_peptides(peptides)
         self._check_peptides(peptide_list)
+        identity = ModelIdentity(
+            model_name="calis",
+            weights_version=self.predictor_version,
+        ).identity_fields()
         return [
             PeptideResult(preds=(Prediction(
                 kind=Kind.immunogenicity,
                 score=immunogenicity_score(peptide),
                 peptide=peptide,
-                predictor_name="calis"),))
+                predictor_name="calis",
+                predictor_version=self.predictor_version,
+                **identity),))
             for peptide in peptide_list
         ]

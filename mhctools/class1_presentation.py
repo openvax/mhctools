@@ -9,6 +9,8 @@ from copy import copy
 import math
 from numbers import Real
 
+from ._validation import normalize_flanks, normalize_pair_inputs
+from .allele_normalization import parse_allele
 from .base_predictor import (
     DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
     _check_flank_inputs,
@@ -18,6 +20,7 @@ from .base_predictor import (
 from .deeptap import DEEPTAP_MAX_PEPTIDE_LENGTH, DeepTAP, expand_tap_precursors
 from .mhcflurry import MHCflurry
 from .netmhc_pan42 import NetMHCpan42
+from .optional_backend import ModelIdentity
 from .pred import (
     Kind, MeasurementContext, PeptideResult, Prediction, aligned_peptide_results,
     finite_number_or_none, peptide_results_dataframe,
@@ -156,9 +159,15 @@ class Class1Presentation(MHCflurry):
             else netmhcpan_predictor)
         self.deeptap_predictor = deeptap_predictor
 
+    @classmethod
+    def class_kind_support(cls):
+        support = super().class_kind_support()
+        support[Kind.tap_transport] = {"mhc_dependence": "none", "mhc_class": "I"}
+        return support
+
     def kind_support(self):
         support = super().kind_support()
-        support[Kind.tap_transport] = {"mhc_dependence": "none", "mhc_class": "none"}
+        support[Kind.tap_transport] = {"mhc_dependence": "none", "mhc_class": "I"}
         return support
 
     def protein_flank_lengths(self):
@@ -284,6 +293,15 @@ class Class1Presentation(MHCflurry):
         tap_unique = self.precursor_predictions(unique_peps, unique_nf, unique_cf)
         tap_by_ctx = dict(zip(unique_contexts, tap_unique, strict=True))
         taps = [tap_by_ctx[key] for key in context_keys]
+        from . import __version__ as mhctools_version
+
+        comp_version = self.predictor_version or mhctools_version
+        comp_identity = ModelIdentity(
+            software_version=mhctools_version,
+            model_name="class1_presentation",
+            weights_version=self.model_identity.weights_version,
+            weights_sha256=self.model_identity.weights_sha256,
+        ).identity_fields()
         haplotype = self.presentation_allele_mode == "haplotype"
         for row, net_row, tap, tpm in zip(mf, net, taps, expression, strict=True):
             ranks = netmhcpan_ranks(net_row, self.alleles)
@@ -317,7 +335,9 @@ class Class1Presentation(MHCflurry):
                         estimate_type="ml_predicted",
                         score_semantics=("presentation_ranking_score_with_rna" if tpm is not None
                                          else "presentation_ranking_score_without_rna")),
-                    predictor_name="class1_presentation"))
+                    predictor_name="class1_presentation",
+                    predictor_version=comp_version,
+                    **comp_identity))
             if tap is None:
                 anchor = row.preds[0]
                 tap = Prediction(
@@ -330,6 +350,57 @@ class Class1Presentation(MHCflurry):
                 )
             preds.append(tap)
             yield PeptideResult(preds=tuple(preds)), evidence
+
+    def predict_pairs(
+            self,
+            peptides,
+            alleles=None,
+            n_flanks=None,
+            c_flanks=None,
+            *,
+            alt_tpm=None):
+        """Predict class I presentation ranking for explicit ``(peptide, allele)`` pairs."""
+        peptide_list, raw_alleles = normalize_pair_inputs(peptides, alleles)
+        nf = normalize_flanks(n_flanks, len(peptide_list), name="n_flanks")
+        cf = normalize_flanks(c_flanks, len(peptide_list), name="c_flanks")
+        expression = expression_values(alt_tpm, len(peptide_list))
+        if not peptide_list:
+            return []
+
+        canonical_alleles = [parse_allele(a).to_string() for a in raw_alleles]
+        by_allele: dict[str, list[int]] = defaultdict(list)
+        for index, allele in enumerate(canonical_alleles):
+            by_allele[allele].append(index)
+
+        results: list[PeptideResult | None] = [None] * len(peptide_list)
+        for allele, indices in by_allele.items():
+            view = self.for_genotype([allele])
+            view.presentation_allele_mode = "per_allele"
+            allele_results = view.predict(
+                [peptide_list[i] for i in indices],
+                n_flanks=[nf[i] for i in indices] if nf is not None else None,
+                c_flanks=[cf[i] for i in indices] if cf is not None else None,
+                alt_tpm=[expression[i] for i in indices],
+            )
+            for idx, res in zip(indices, allele_results, strict=True):
+                results[idx] = res
+        return [res for res in results if res is not None]
+
+    def predict_pairs_dataframe(
+            self,
+            peptides,
+            alleles=None,
+            sample_name="",
+            n_flanks=None,
+            c_flanks=None,
+            *,
+            alt_tpm=None):
+        """``predict_pairs()`` flattened to a DataFrame."""
+        return peptide_results_dataframe(
+            self.predict_pairs(
+                peptides, alleles, n_flanks=n_flanks, c_flanks=c_flanks, alt_tpm=alt_tpm),
+            sample_name,
+        )
 
     def predict_with_flanks(self, peptides, n_flanks, c_flanks, *, alt_tpm=None):
         return self.predict(peptides, n_flanks, c_flanks, alt_tpm=alt_tpm)
@@ -347,7 +418,10 @@ class Class1Presentation(MHCflurry):
         if isinstance(alt_tpm, Mapping):
             if alt_tpm.keys() != sources.keys():
                 raise ValueError("alt_tpm keys must match protein source names")
-            amounts = {name: measurement("alt_tpm", value) for name, value in alt_tpm.items()}
+            amounts = {
+                name: None if value is None else measurement("alt_tpm", value)
+                for name, value in alt_tpm.items()
+            }
         else:
             amount = measurement("alt_tpm", alt_tpm)
             amounts = dict.fromkeys(sources, amount)
@@ -355,14 +429,16 @@ class Class1Presentation(MHCflurry):
         windows = _peptide_contexts(
             sources, self._check_peptide_lengths(peptide_lengths),
             n_flank_length=n, c_flank_length=c)
+        results: dict[str, list[PeptideResult]] = {name: [] for name in sources}
+        if not windows:
+            return results
         rows = self.predict(
             [w.peptide for w in windows], [w.n_flank for w in windows],
             [w.c_flank for w in windows], alt_tpm=[amounts[w.source_sequence_name] for w in windows])
-        results = defaultdict(list)
         for window, row in zip(windows, rows, strict=True):
             results[window.source_sequence_name].append(PeptideResult(preds=tuple(
                 self._with_protein_location(p, window) for p in row.preds)))
-        return dict(results)
+        return results
 
     def predict_proteins_dataframe(
             self, sequence_dict, peptide_lengths=None, sample_name="", *, alt_tpm=None):

@@ -26,7 +26,8 @@ class NetMHCcons(BaseCommandlinePredictor):
     program_name : str, optional
         NetMHCcons executable name or path.
     process_limit : int, optional
-        Maximum number of concurrent NetMHCcons processes (``0`` for unlimited).
+        Maximum number of concurrent NetMHCcons processes (``-1`` uses all
+        available processors; ``0`` for unlimited).
     default_peptide_lengths : iterable of int, optional
         Default peptide lengths used when scanning protein sequences.
     """
@@ -35,7 +36,7 @@ class NetMHCcons(BaseCommandlinePredictor):
             self,
             alleles=None,
             program_name="netMHCcons",
-            process_limit=0,
+            process_limit=-1,
             default_peptide_lengths=(9,)):
         BaseCommandlinePredictor.__init__(
             self,

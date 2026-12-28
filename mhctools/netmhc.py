@@ -12,15 +12,15 @@
 
 """Auto-detecting wrapper for NetMHC 3.x and 4.0 executables."""
 
-from subprocess import check_output
-import os
+import subprocess
 
 from .netmhc3 import NetMHC3
 from .netmhc4 import NetMHC4
 
 def NetMHC(alleles=None,
            default_peptide_lengths=(9,),
-           program_name="netMHC"):
+           program_name="netMHC",
+           timeout=10):
     """
     This function wraps NetMHC3 and NetMHC4 to automatically detect which class
     to use. Currently based on running the '-h' command and looking for
@@ -28,11 +28,28 @@ def NetMHC(alleles=None,
     """
     # run NetMHC's help command and parse discriminating substrings out of
     # the resulting str output
+    from ._validation import validate_timeout
     from .dtu import predictor_command
+    timeout = validate_timeout(timeout)
     program_name = predictor_command(program_name)
-    with open(os.devnull, 'w') as devnull:
-        help_output = check_output([program_name, "-h"], stderr=devnull)
-    help_output_str = help_output.decode("ascii", "ignore")
+    try:
+        completed = subprocess.run(
+            [program_name, "-h"],
+            capture_output=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            "Probing %s -h timed out after %s seconds" % (program_name, timeout)
+        ) from exc
+    if completed.returncode != 0 and not completed.stdout:
+        stderr_text = completed.stderr.decode("ascii", "ignore").strip()
+        raise SystemError(
+            "Command %s -h failed with exit code %d: %s"
+            % (program_name, completed.returncode, stderr_text))
+    help_output_str = (
+        completed.stdout + b"\n" + completed.stderr
+    ).decode("ascii", "ignore")
 
     substring_to_netmhc_class = {
         "-listMHC": NetMHC4,

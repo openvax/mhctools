@@ -15,7 +15,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from ._validation import sequence_list
+from ._validation import sequence_list, validate_timeout
 from .allele_formats import netmhc_allele_name
 from .allele_normalization import normalize_allele_name, parse_allele
 from .base_predictor import BasePredictor
@@ -95,10 +95,8 @@ class SMM(BasePredictor):
     def __init__(self, alleles=None, default_peptide_lengths=None, program_name=None, timeout=120):
         super().__init__(alleles=alleles, default_peptide_lengths=(
             [9] if default_peptide_lengths is None else default_peptide_lengths))
-        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
-            raise ValueError("timeout must be a finite positive number")
+        self.timeout = validate_timeout(timeout)
         self.program_name = resolve_smm_executable(program_name)
-        self.timeout = timeout
 
     def predict(self, peptides, n_flanks=None, c_flanks=None):
         """Return one result per input, retaining its legacy sequence label."""
@@ -125,7 +123,14 @@ class SMM(BasePredictor):
                 alleles = [_iedb_smm_allele_name(a) for a in sorted(self.alleles)]
                 command = [self.program_name, self.prediction_method, ",".join(alleles),
                            ",".join([str(length)] * len(alleles)), str(fasta)]
-                result = subprocess.run(command, capture_output=True, text=True, timeout=self.timeout)
+                try:
+                    result = subprocess.run(
+                        command, capture_output=True, text=True, timeout=self.timeout)
+                except subprocess.TimeoutExpired as err:
+                    raise RuntimeError(
+                        "Local IEDB %s timed out after %s seconds"
+                        % (self.prediction_method, self.timeout)
+                    ) from err
                 if result.returncode:
                     raise RuntimeError("Local IEDB %s failed (%d):\n%s\n%s" % (
                         self.prediction_method, result.returncode, result.stdout, result.stderr))

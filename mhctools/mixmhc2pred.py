@@ -33,18 +33,47 @@ Cite: Racle et al., *Nat. Biotechnol.* 2019; Racle et al., bioRxiv 2022.
 
 from os.path import exists, join
 from pathlib import Path
-from subprocess import CalledProcessError
+import re
+from subprocess import CalledProcessError, TimeoutExpired
 from tempfile import TemporaryDirectory
 
 import pandas as pd
 
+from ._validation import split_allele_inputs, validate_timeout
 from .artifacts import resolve_manual_executable
 from .base_predictor import BasePredictor, _check_flank_inputs
 from .allele_normalization import parse_allele
 from mhcgnomes import Pair
+from .optional_backend import ModelIdentity
 from .parsing import allele_score_rows
 from .pred import Kind, PeptideResult
 from .process_helpers import run_command
+
+_MIXMHC2PRED_VERSION_RE = re.compile(
+    r"MixMHC2pred\s*\(?v?([0-9]+(?:\.[0-9]+)+)", re.IGNORECASE)
+
+
+def _mixmhc2pred_version_from_file(filename):
+    """Extract MixMHC2pred version from leading ``#`` banner comments, if present."""
+    def _scan(handle):
+        for line in handle:
+            stripped = line.lstrip()
+            if not stripped.startswith("#"):
+                break
+            match = _MIXMHC2PRED_VERSION_RE.search(stripped)
+            if match:
+                return match.group(1)
+        return ""
+
+    if hasattr(filename, "read"):
+        pos = filename.tell() if hasattr(filename, "tell") else None
+        try:
+            return _scan(filename)
+        finally:
+            if pos is not None and hasattr(filename, "seek"):
+                filename.seek(pos)
+    with open(filename, encoding="utf-8", errors="replace") as handle:
+        return _scan(handle)
 
 
 def to_mixmhc2pred_allele(allele):
@@ -85,24 +114,28 @@ class MixMHC2pred(BasePredictor):
     """
 
     mhc_class = "II"
+    mhc_dependence = "single_allele"
+
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.pMHC_presentation: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "II",
+            },
+        }
 
     def __init__(
             self,
             alleles,
             default_peptide_lengths=(15,),
-            program_name=None):
-        if alleles is None:
-            alleles = []
-        elif isinstance(alleles, str):
-            alleles = [part.strip() for part in alleles.split(",") if part.strip()]
-        else:
-            alleles = list(alleles)
+            program_name=None,
+            timeout=None):
+        alleles = split_allele_inputs(alleles)
         if not alleles:
             raise ValueError("MixMHC2pred requires at least one allele")
         canonical = []
         for allele in alleles:
-            if not isinstance(allele, str):
-                raise TypeError("Expected allele name string but got %s" % (type(allele),))
             # Validate human class-II compatibility upfront rather than failing
             # later inside predict().
             to_mixmhc2pred_allele(allele)
@@ -117,6 +150,7 @@ class MixMHC2pred(BasePredictor):
             allow_lowercase_in_peptides=False)
         self.program_name = (
             program_name or resolve_manual_executable("mixmhc2pred") or "MixMHC2pred")
+        self.timeout = validate_timeout(timeout, allow_none=True)
 
     def predict(self, peptides, n_flanks=None, c_flanks=None):
         """Predict class-II presentation for a list of peptides.
@@ -169,7 +203,13 @@ class MixMHC2pred(BasePredictor):
                         args,
                         suppress_stderr=False,
                         redirect_stdout_file=stdout_file,
-                        redirect_stderr_to_stdout=True)
+                        redirect_stderr_to_stdout=True,
+                        timeout=self.timeout,
+                        terminate_process_group=True)
+                except TimeoutExpired as err:
+                    raise RuntimeError(
+                        "MixMHC2pred timed out after %s seconds" % self.timeout
+                    ) from err
                 except CalledProcessError as err:
                     stdout = _read_stdout()
                     detail = f"; output: {stdout[-2000:]}" if stdout else ""
@@ -247,11 +287,18 @@ def parse_mixmhc2pred_results(filename, alleles, cli_names):
     """
     alleles = list(alleles)
     cli_names = list(cli_names)
+    version = _mixmhc2pred_version_from_file(filename)
     df = pd.read_csv(filename, comment="#", sep="\t")
     if "Peptide" not in df.columns:
         raise ValueError("Unexpected MixMHC2pred output columns: %s"
                          % list(df.columns))
     if len(alleles) != len(cli_names):
         raise ValueError("MixMHC2pred requires one column name per requested allele")
+    identity = ModelIdentity(
+        software_version=version,
+        model_name="mixmhc2pred",
+    )
     return allele_score_rows(
-        df, zip(alleles, cli_names, strict=True), Kind.pMHC_presentation, "mixmhc2pred")
+        df, zip(alleles, cli_names, strict=True), Kind.pMHC_presentation, "mixmhc2pred",
+        predictor_version=version,
+        model_identity=identity)

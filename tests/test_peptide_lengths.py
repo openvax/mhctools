@@ -225,7 +225,10 @@ def test_legacy_class1_and_class2_defaults_remain_clamped():
         default = inspect.signature(obj).parameters["default_peptide_lengths"].default
         assert tuple(default) == (8, 9, 10, 11)
 
-    assert inspect.signature(NetMHCstabpan).parameters["default_peptide_lengths"].default == ()
+    assert (
+        tuple(inspect.signature(NetMHCstabpan).parameters["default_peptide_lengths"].default)
+        == (8, 9, 10, 11, 12)
+    )
     assert Calis().max_peptide_length == 11
 
     for obj in (

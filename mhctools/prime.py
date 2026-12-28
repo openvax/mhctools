@@ -34,11 +34,13 @@ AUC 0.5-0.65) — a prioritization aid, not ground truth.
 
 from os.path import exists, join
 from pathlib import Path
+import re
 from subprocess import CalledProcessError, TimeoutExpired
 from tempfile import mkdtemp
 
 import pandas as pd
 
+from ._validation import validate_timeout
 from .allele_normalization import normalize_allele_name
 from .artifacts import resolve_manual_executable
 from .base_predictor import (
@@ -49,9 +51,35 @@ from .base_predictor import (
 from .cleanup_context import CleanupFiles
 from .mixmhcpred import mixmhcpred_version, resolve_mixmhcpred_path
 from .mixmhcpred_runtime import resolve_runtime, runtime_environment
+from .optional_backend import ModelIdentity
 from .parsing import allele_score_rows
 from .pred import Kind, PeptideResult
 from .process_helpers import run_command
+
+_PRIME_VERSION_RE = re.compile(r"PRIME\s*\(?v?([0-9]+(?:\.[0-9]+)+)", re.IGNORECASE)
+
+
+def _prime_version_from_file(filename):
+    """Extract PRIME version from leading ``#`` banner comments, if present."""
+    def _scan(handle):
+        for line in handle:
+            stripped = line.lstrip()
+            if not stripped.startswith("#"):
+                break
+            match = _PRIME_VERSION_RE.search(stripped)
+            if match:
+                return match.group(1)
+        return ""
+
+    if hasattr(filename, "read"):
+        pos = filename.tell() if hasattr(filename, "tell") else None
+        try:
+            return _scan(filename)
+        finally:
+            if pos is not None and hasattr(filename, "seek"):
+                filename.seek(pos)
+    with open(filename, encoding="utf-8", errors="replace") as handle:
+        return _scan(handle)
 
 
 class PRIME(BasePredictor):
@@ -77,6 +105,18 @@ class PRIME(BasePredictor):
         overrides ``MIXMHCPRED_PYTHON``. Host dependencies are unchanged.
     """
 
+    mhc_class = "I"
+    mhc_dependence = "single_allele"
+
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.immunogenicity: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "I",
+            },
+        }
+
     def __init__(
             self,
             alleles,
@@ -98,9 +138,7 @@ class PRIME(BasePredictor):
         self.program_name = (
             program_name or resolve_manual_executable("prime") or "PRIME")
         self.mixmhcpred_path = mixmhcpred_path
-        if timeout <= 0:
-            raise ValueError("timeout must be greater than zero")
-        self.timeout = timeout
+        self.timeout = validate_timeout(timeout)
         self._validated_mixmhcpred = None
         self.mixmhcpred_python = mixmhcpred_python
         self._mixmhcpred_runtime = None
@@ -280,6 +318,7 @@ def parse_prime_results(filename, alleles):
     dict mapping peptide -> list of Prediction (one per allele)
     """
     alleles = list(alleles)
+    version = _prime_version_from_file(filename)
     df = pd.read_csv(filename, comment="#", sep="\t")
     columns = list(df.columns)
     if "Peptide" not in columns or "BestAllele" not in columns:
@@ -309,6 +348,12 @@ def parse_prime_results(filename, alleles):
     for native in native_names.values():
         if "%RankBinding_" + native not in per_allele_columns:
             raise ValueError(f"PRIME missing binding rank for {native}")
+    identity = ModelIdentity(
+        software_version=version,
+        model_name="prime",
+    )
     return allele_score_rows(
         df, [(a, native_names[key]) for a, key in zip(alleles, requested, strict=True)],
-        Kind.immunogenicity, "prime")
+        Kind.immunogenicity, "prime",
+        predictor_version=version,
+        model_identity=identity)

@@ -258,7 +258,7 @@ def test_precursors_flanks_missing_placeholders_and_protein_scans():
     human = HumanTAPSMM(precursor_overhangs=(0, 1), n_term_weight=0.2, aggregation="mean")
     assert human.protein_input_flank_lengths() == (1, 0)
     assert human.kind_support() == {
-        Kind.tap_transport: {"mhc_dependence": "none", "mhc_class": "none"},
+        Kind.tap_transport: {"mhc_dependence": "none", "mhc_class": "I"},
     }
     assert MouseTAPSMM().precursor_overhangs == (0,)
     assert MouseTAPSMM().protein_input_flank_lengths() == (0, 0)

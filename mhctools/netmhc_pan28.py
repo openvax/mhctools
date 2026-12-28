@@ -38,6 +38,8 @@ class NetMHCpan28(BaseCommandlinePredictor):
         Maximum alleles passed per NetMHCpan invocation.
     """
 
+    predictor_version = "2.8"
+
     def __init__(
             self,
             alleles=None,

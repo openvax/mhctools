@@ -27,6 +27,8 @@ class ProteasomePredictor(ProcessingPredictor):
     Subclasses must implement :meth:`cleavage_probs`.
     """
 
+    mhc_class = "I"
+
     def __init__(self, default_peptide_lengths=None, scoring=None, **kwargs):
         scoring = resolve_scoring(scoring)
         if scoring is None:

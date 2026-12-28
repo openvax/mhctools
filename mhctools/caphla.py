@@ -20,15 +20,21 @@ Cite: Chang and Wu, Briefings in Bioinformatics 2025, bbae595.
 
 import csv
 from importlib import util
+import os
 from pathlib import Path
 import re
+import threading
 
+from ._validation import deduplicate_batch, normalize_pair_inputs, split_allele_inputs
 from .artifacts import resolve_artifact_path
 from .allele_formats import caphla_allele_key
 from .allele_normalization import parse_allele
+from .base_predictor import DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+from .optional_backend import ModelIdentity
 from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
+from .unsupported_allele import UnsupportedAllele
 from .unsupported_residue import UnsupportedResidueError
-from .wrapper_base import NewModelPredictorMixin
+from .wrapper_base import NewModelPredictorMixin, scan_protein_windows
 
 
 CAPHLA_REVISION = "33ebdd6ce6dadbbb1c66b026ce4b5d81dbf3a831"
@@ -38,6 +44,9 @@ _AMINO_ACID_INDEX = {amino_acid: i for i, amino_acid in enumerate(_AMINO_ACIDS)}
 # Upstream CapHLA HLA_library.csv lists mouse class II alleles with a slash
 # between the species prefix and locus (e.g. "H-2/IAb") alongside "H2-IAb".
 _CAPHLA_MOUSE_SLASH_RE = re.compile(r"^(H-?2)/(I[AE][A-Za-z0-9]+)$")
+_CACHE_LOCK = threading.Lock()
+_HLA_LIBRARY_CACHE: dict[tuple[str, int, int], dict[str, str]] = {}
+_MODEL_CACHE: dict[tuple[str, str, str], list] = {}
 
 
 def normalize_caphla_allele(allele):
@@ -83,6 +92,23 @@ class CapHLA(NewModelPredictorMixin):
     """
 
     VALID_MODES = ("el", "ba", "both")
+    uses_flanking_sequences = False
+    mhc_class = "both"
+    mhc_dependence = "single_allele"
+    default_peptide_lengths: tuple[int, ...] = (*DEFAULT_CLASS_I_PEPTIDE_LENGTHS, 15)
+
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.pMHC_presentation: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "both",
+            },
+            Kind.pMHC_affinity: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "both",
+            },
+        }
 
     @classmethod
     def fetch(cls, version=None, data_dir=None):
@@ -97,20 +123,20 @@ class CapHLA(NewModelPredictorMixin):
             caphla_path=None,
             device="cpu",
             batch_size=128):
-        if isinstance(alleles, str):
-            alleles = [alleles]
+        alleles = split_allele_inputs(alleles)
         if not alleles:
             raise ValueError("CapHLA requires at least one allele")
         if mode not in self.VALID_MODES:
             raise ValueError(
                 "mode must be one of %s, got %r" % (self.VALID_MODES, mode))
-        if batch_size <= 0:
+        if isinstance(batch_size, bool) or batch_size <= 0:
             raise ValueError("batch_size must be positive")
 
         self.mode = mode
         self.caphla_home = str(resolve_artifact_path("caphla", caphla_path))
         self.device = device
         self.batch_size = batch_size
+        self.predictor_version = CAPHLA_REVISION
         self._hla_library = self._load_hla_library()
 
         deduped = {}
@@ -120,6 +146,12 @@ class CapHLA(NewModelPredictorMixin):
         self.alleles = list(deduped)
         self._allele_keys = [item[0] for item in deduped.values()]
         self._mhc_classes = {item[1] for item in deduped.values()}
+        if self._mhc_classes == {"I"}:
+            self.default_peptide_lengths = DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+        elif self._mhc_classes == {"II"}:
+            self.default_peptide_lengths = (15,)
+        else:
+            self.default_peptide_lengths = (*DEFAULT_CLASS_I_PEPTIDE_LENGTHS, 15)
         self._validate_allele_keys(self._allele_keys)
 
         self._torch = None
@@ -154,18 +186,26 @@ class CapHLA(NewModelPredictorMixin):
         path = Path(self.caphla_home) / "HLA_library.csv"
         if not path.is_file():
             raise FileNotFoundError("CapHLA HLA_library.csv not found: %s" % path)
+        real_path = os.path.realpath(path)
+        st = os.stat(real_path)
+        cache_key = (real_path, st.st_mtime_ns, st.st_size)
+        with _CACHE_LOCK:
+            cached = _HLA_LIBRARY_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
         with path.open(newline="") as input_file:
             rows = csv.DictReader(input_file)
             library = {
                 row["Allele Name"]: row["MHC pseudo-seq"] for row in rows}
         if not library:
             raise ValueError("CapHLA HLA_library.csv is empty")
-        return library
+        with _CACHE_LOCK:
+            return _HLA_LIBRARY_CACHE.setdefault(cache_key, library)
 
     def _validate_allele_keys(self, allele_keys):
         unsupported = [key for key in allele_keys if key not in self._hla_library]
         if unsupported:
-            raise ValueError(
+            raise UnsupportedAllele(
                 "Allele(s) unsupported by CapHLA: %s" %
                 ", ".join(unsupported))
 
@@ -184,8 +224,15 @@ class CapHLA(NewModelPredictorMixin):
             "el": ("EL_model.py", "_mhctools_caphla_el", "CapHLA_EL"),
             "ba": ("BA_model.py", "_mhctools_caphla_ba", "CapHLA_BA"),
         }
+        real_home = os.path.realpath(self.caphla_home)
         device = torch.device(self.device)
         for mode in missing_modes:
+            cache_key = (real_home, mode, str(device))
+            with _CACHE_LOCK:
+                cached = _MODEL_CACHE.get(cache_key)
+            if cached is not None:
+                self._models[mode] = cached
+                continue
             filename, module_name, class_name = definitions[mode]
             model_class = _load_upstream_class(
                 str(Path(self.caphla_home) / filename), module_name, class_name)
@@ -205,7 +252,8 @@ class CapHLA(NewModelPredictorMixin):
                 model.load_state_dict(state)
                 model.eval()
                 models.append(model)
-            self._models[mode] = models
+            with _CACHE_LOCK:
+                self._models[mode] = _MODEL_CACHE.setdefault(cache_key, models)
         self._torch = torch
 
     def _encode(self, sequences, max_length):
@@ -239,66 +287,82 @@ class CapHLA(NewModelPredictorMixin):
 
     def _predict_raw(self, peptides, allele_keys):
         self._ensure_loaded()
-        torch = self._torch
-        assert torch is not None
-        outputs = {mode: [] for mode in self._active_modes()}
-        device = torch.device(self.device)
-        with torch.no_grad():
-            for start in range(0, len(peptides), self.batch_size):
-                stop = start + self.batch_size
-                peptide_tensor = self._encode(peptides[start:stop], 25).to(device)
-                mhc_sequences = [
-                    self._hla_library[key] for key in allele_keys[start:stop]]
-                mhc_tensor = self._encode(mhc_sequences, 34).to(device)
-                if "el" in outputs:
-                    fold_scores = [
-                        torch.softmax(
-                            model(peptide_tensor, mhc_tensor), dim=1)[:, 1]
-                        for model in self._models["el"]
-                    ]
-                    scores = torch.stack(fold_scores).mean(dim=0)
-                    outputs["el"].extend(scores.cpu().tolist())
-                if "ba" in outputs:
-                    fold_scores = [
-                        model(peptide_tensor, mhc_tensor)
-                        for model in self._models["ba"]
-                    ]
-                    scores = torch.stack(fold_scores).mean(dim=0)
-                    outputs["ba"].extend(scores.cpu().tolist())
-        return outputs
+        torch_mod = self._torch
+        assert torch_mod is not None
+        active_modes = self._active_modes()
+        if not peptides:
+            return {mode: [] for mode in active_modes}
+
+        device = torch_mod.device(self.device)
+
+        def _score_unique(unique_pairs):
+            assert torch_mod is not None
+            uniq_peps = [pair[0] for pair in unique_pairs]
+            uniq_keys = [pair[1] for pair in unique_pairs]
+            per_mode = {mode: [] for mode in active_modes}
+            with torch_mod.no_grad():
+                for start in range(0, len(uniq_peps), self.batch_size):
+                    stop = start + self.batch_size
+                    peptide_tensor = self._encode(
+                        uniq_peps[start:stop], 25).to(device)
+                    mhc_sequences = [
+                        self._hla_library[key] for key in uniq_keys[start:stop]]
+                    mhc_tensor = self._encode(mhc_sequences, 34).to(device)
+                    if "el" in per_mode:
+                        fold_scores = [
+                            torch_mod.softmax(
+                                model(peptide_tensor, mhc_tensor), dim=1)[:, 1]
+                            for model in self._models["el"]
+                        ]
+                        scores = torch_mod.stack(fold_scores).mean(dim=0)
+                        per_mode["el"].extend(scores.cpu().tolist())
+                    if "ba" in per_mode:
+                        fold_scores = [
+                            model(peptide_tensor, mhc_tensor)
+                            for model in self._models["ba"]
+                        ]
+                        scores = torch_mod.stack(fold_scores).mean(dim=0)
+                        per_mode["ba"].extend(scores.cpu().tolist())
+            return [
+                tuple(per_mode[mode][i] for mode in active_modes)
+                for i in range(len(unique_pairs))
+            ]
+
+        pair_keys = list(zip(peptides, allele_keys, strict=True))
+        expanded = deduplicate_batch(pair_keys, _score_unique)
+        return {
+            mode: [row[mode_idx] for row in expanded]
+            for mode_idx, mode in enumerate(active_modes)
+        }
 
     def predict_pairs(self, peptides, alleles=None):
         """Predict explicit peptide/allele pairs, preserving order and duplicates."""
-        if alleles is None:
-            pairs = list(peptides)
-            peptide_list = []
-            allele_list = []
-            for pair in pairs:
-                try:
-                    peptide, allele = pair
-                except (TypeError, ValueError) as err:
-                    raise ValueError(
-                        "Expected (peptide, allele) pairs, got %r" % (pair,)) from err
-                peptide_list.append(peptide)
-                allele_list.append(allele)
-        else:
-            peptide_list = self._normalize_peptides(peptides)
-            allele_list = [alleles] if isinstance(alleles, str) else list(alleles)
-            if len(peptide_list) != len(allele_list):
-                raise ValueError(
-                    "peptides length %d != alleles length %d" % (
-                        len(peptide_list), len(allele_list)))
-        peptide_list = self._normalize_peptides(peptide_list)
+        peptide_list, allele_list = normalize_pair_inputs(peptides, alleles)
         if not peptide_list:
             return []
         self._check_peptides(peptide_list)
 
-        normalized = [normalize_caphla_allele(allele) for allele in allele_list]
-        canonical_alleles = [item[0] for item in normalized]
-        allele_keys = [item[1] for item in normalized]
+        allele_cache: dict[str, tuple[str, str, str]] = {}
+        canonical_alleles = []
+        allele_keys = []
+        for allele in allele_list:
+            cached = allele_cache.get(allele)
+            if cached is None:
+                cached = normalize_caphla_allele(allele)
+                allele_cache[allele] = cached
+            canonical_alleles.append(cached[0])
+            allele_keys.append(cached[1])
         self._validate_allele_keys(allele_keys)
         outputs = self._predict_raw(peptide_list, allele_keys)
 
+        el_identity = ModelIdentity(
+            software_version=CAPHLA_REVISION,
+            model_name="caphla_el",
+        ).identity_fields()
+        ba_identity = ModelIdentity(
+            software_version=CAPHLA_REVISION,
+            model_name="caphla_ba",
+        ).identity_fields()
         results = []
         for index, (peptide, allele) in enumerate(zip(
                 peptide_list, canonical_alleles)):
@@ -311,6 +375,7 @@ class CapHLA(NewModelPredictorMixin):
                     allele=allele,
                     predictor_name="caphla_el",
                     predictor_version=CAPHLA_REVISION,
+                    **el_identity,
                 ))
             if "ba" in outputs:
                 score = float(outputs["ba"][index])
@@ -322,6 +387,7 @@ class CapHLA(NewModelPredictorMixin):
                     allele=allele,
                     predictor_name="caphla_ba",
                     predictor_version=CAPHLA_REVISION,
+                    **ba_identity,
                 ))
             results.append(PeptideResult(preds=tuple(predictions)))
         return results
@@ -353,9 +419,30 @@ class CapHLA(NewModelPredictorMixin):
             results.append(PeptideResult(preds=tuple(predictions)))
         return results
 
+    def predict_proteins(self, sequence_dict, peptide_lengths=None):
+        """Scan protein sequences and score all windows across configured alleles."""
+        return scan_protein_windows(self, sequence_dict, peptide_lengths=peptide_lengths)
+
+    def predict_proteins_dataframe(
+            self, sequence_dict, peptide_lengths=None, sample_name=""):
+        """``predict_proteins()`` flattened to a DataFrame."""
+        return peptide_results_dataframe(
+            self.predict_proteins(sequence_dict, peptide_lengths=peptide_lengths),
+            sample_name,
+        )
+
 
 class CapHLA_EL(CapHLA):
     """CapHLA presentation-only ensemble."""
+
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.pMHC_presentation: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "both",
+            }
+        }
 
     def __init__(
             self, alleles, caphla_path=None, device="cpu", batch_size=128):
@@ -370,6 +457,15 @@ class CapHLA_EL(CapHLA):
 
 class CapHLA_BA(CapHLA):
     """CapHLA binding-affinity-only ensemble."""
+
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.pMHC_affinity: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "both",
+            }
+        }
 
     def __init__(
             self, alleles, caphla_path=None, device="cpu", batch_size=128):

@@ -118,7 +118,7 @@ def test_default_kind_and_support(tmp_path):
     assert predictor._default_pred_kind() == Kind.tap_transport
     support = predictor.kind_support()[Kind.tap_transport]
     assert support["mhc_dependence"] == "none"
-    assert support["mhc_class"] == "none"
+    assert support["mhc_class"] == "I"
     assert predictor.supported_kinds == (Kind.tap_transport,)
 
 

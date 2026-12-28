@@ -15,8 +15,9 @@ from argparse import ArgumentTypeError, Namespace
 
 import pytest
 
-from mhctools.cli import mhc_predictors, make_mhc_arg_parser, predictors_from_args, _cls_accepts
+from mhctools.cli import mhc_predictors, make_mhc_arg_parser, predictors_from_args
 from mhctools.cli.args import (
+    _cls_accepts,
     _parse_predictor_names,
     _build_predictor,
     mhc_binding_predictor_from_args,

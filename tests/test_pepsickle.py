@@ -83,7 +83,7 @@ def test_kind_support_is_mhc_independent():
 
     assert set(support) == {Kind.proteasome_cleavage}
     assert support[Kind.proteasome_cleavage]["mhc_dependence"] == "none"
-    assert support[Kind.proteasome_cleavage]["mhc_class"] == "none"
+    assert support[Kind.proteasome_cleavage]["mhc_class"] == "I"
 
 
 # -- cleavage_probs --

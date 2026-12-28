@@ -32,7 +32,15 @@ from .allele_normalization import (
     AlleleIdentityError, allele_identity_provenance, parse_allele,
 )
 
-from ._validation import require_items, sequence_list, validate_flank_length
+from ._validation import (
+    deduplicate_batch,
+    normalize_flanks,
+    normalize_pair_inputs,
+    require_items,
+    scan_lengths,
+    sequence_list,
+    validate_flank_length,
+)
 from .base_predictor import (
     BasePredictor,
     DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
@@ -524,6 +532,23 @@ class MHCflurry(BasePredictor):
     allele_provenance = _allele_provenance
 
     @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.pMHC_affinity: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "I",
+            },
+            Kind.pMHC_presentation: {
+                "mhc_dependence": "haplotype",
+                "mhc_class": "I",
+            },
+            Kind.antigen_processing: {
+                "mhc_dependence": "none",
+                "mhc_class": "I",
+            },
+        }
+
+    @classmethod
     def fetch(cls, version=None):
         """Fetch MHCflurry presentation models using its native manager."""
         from .artifacts import fetch
@@ -881,6 +906,74 @@ class MHCflurry(BasePredictor):
             allele: self._allele_model_names[allele] for allele in selected}
         return view
 
+    def predict_pairs(self, peptides, alleles=None, n_flanks=None, c_flanks=None):
+        """Predict affinity, single-allele presentation, and processing for explicit pairs."""
+        peptide_list, raw_alleles = normalize_pair_inputs(peptides, alleles)
+        nf = normalize_flanks(n_flanks, len(peptide_list), name="n_flanks")
+        cf = normalize_flanks(c_flanks, len(peptide_list), name="c_flanks")
+        if not peptide_list:
+            return []
+
+        probe = copy(self)
+        _resolve_supported_alleles(
+            probe, list(dict.fromkeys(raw_alleles)), self.predictor.supported_alleles)
+        if self.include_affinity_percentile_ranks:
+            _check_affinity_percent_rank_support(
+                self.predictor.affinity_predictor,
+                list(probe._allele_model_names.values()),
+            )
+        raw_to_canonical = {}
+        for raw in dict.fromkeys(raw_alleles):
+            try:
+                raw_to_canonical[raw] = parse_allele(raw).to_string()
+            except ParseError:
+                raw_to_canonical[raw] = raw
+        canonical_alleles = [raw_to_canonical[raw] for raw in raw_alleles]
+
+        by_allele: dict[str, list[int]] = defaultdict(list)
+        for index, allele in enumerate(canonical_alleles):
+            by_allele[allele].append(index)
+
+        results: list[PeptideResult | None] = [None] * len(peptide_list)
+        for allele, indices in by_allele.items():
+            view = copy(self)
+            view.alleles = [allele]
+            view._allele_model_names = {allele: probe._allele_model_names[allele]}
+            view.presentation_allele_mode = "per_allele"
+            ctx_keys = [
+                (
+                    peptide_list[i],
+                    nf[i] if nf is not None else None,
+                    cf[i] if cf is not None else None,
+                )
+                for i in indices
+            ]
+            allele_results = deduplicate_batch(
+                ctx_keys,
+                lambda unique_ctxs, _v=view: _v.predict(
+                    [c[0] for c in unique_ctxs],
+                    n_flanks=[c[1] for c in unique_ctxs] if nf is not None else None,
+                    c_flanks=[c[2] for c in unique_ctxs] if cf is not None else None,
+                ),
+            )
+            for idx, res in zip(indices, allele_results, strict=True):
+                results[idx] = res
+        return [res for res in results if res is not None]
+
+    def predict_pairs_dataframe(
+            self,
+            peptides,
+            alleles=None,
+            sample_name="",
+            n_flanks=None,
+            c_flanks=None):
+        """``predict_pairs()`` flattened to a DataFrame."""
+        return peptide_results_dataframe(
+            self.predict_pairs(
+                peptides, alleles, n_flanks=n_flanks, c_flanks=c_flanks),
+            sample_name,
+        )
+
     def predict_with_flanks(self, peptides, n_flanks, c_flanks):
         return self.predict(
             peptides,
@@ -906,7 +999,7 @@ class MHCflurry(BasePredictor):
             },
             Kind.antigen_processing: {
                 "mhc_dependence": "none",
-                "mhc_class": "none",
+                "mhc_class": "I",
             },
         }
 
@@ -923,6 +1016,23 @@ class MHCflurry_Affinity(BasePredictor):
     _allele_model_names: dict[str, str]
     _check_hla_alleles = _resolve_supported_alleles
     allele_provenance = _allele_provenance
+
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.pMHC_affinity: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "I",
+            },
+            Kind.pMHC_presentation: {
+                "mhc_dependence": "haplotype",
+                "mhc_class": "I",
+            },
+            Kind.antigen_processing: {
+                "mhc_dependence": "none",
+                "mhc_class": "I",
+            },
+        }
 
     @classmethod
     def fetch(cls, version=None):
@@ -987,6 +1097,63 @@ class MHCflurry_Affinity(BasePredictor):
             self.predictor, peptides, self._allele_model_names,
             self.include_affinity_percentile_ranks)
 
+    def predict_pairs(self, peptides, alleles=None):
+        """Predict MHC affinity for explicit ``(peptide, allele)`` pairs."""
+        peptide_list, raw_alleles = normalize_pair_inputs(peptides, alleles)
+        if not peptide_list:
+            return []
+
+        probe = copy(self)
+        _resolve_supported_alleles(
+            probe, list(dict.fromkeys(raw_alleles)), self.predictor.supported_alleles)
+        if self.include_affinity_percentile_ranks:
+            _check_affinity_percent_rank_support(
+                self.predictor, list(probe._allele_model_names.values()))
+        raw_to_canonical = {}
+        for raw in dict.fromkeys(raw_alleles):
+            try:
+                raw_to_canonical[raw] = parse_allele(raw).to_string()
+            except ParseError:
+                raw_to_canonical[raw] = raw
+        canonical_alleles = [raw_to_canonical[raw] for raw in raw_alleles]
+
+        by_allele: dict[str, list[int]] = defaultdict(list)
+        for index, allele in enumerate(canonical_alleles):
+            by_allele[allele].append(index)
+
+        identity = self.model_identity.identity_fields()
+        results: list[PeptideResult | None] = [None] * len(peptide_list)
+        for allele, indices in by_allele.items():
+            model_key = probe._allele_model_names[allele]
+            allele_peps = [peptide_list[i] for i in indices]
+            unique_peps = list(dict.fromkeys(allele_peps))
+            by_pep: dict[str, PeptideResult] = {}
+            for row_index, canonical, value, rank, score in affinity_rows(
+                    self.predictor,
+                    unique_peps,
+                    {allele: model_key},
+                    self.include_affinity_percentile_ranks):
+                pep = unique_peps[row_index]
+                by_pep[pep] = PeptideResult(preds=(Prediction(
+                    kind=Kind.pMHC_affinity,
+                    score=score,
+                    peptide=pep,
+                    allele=canonical,
+                    value=value,
+                    percentile_rank=rank,
+                    predictor_name="mhcflurry",
+                    predictor_version=self.predictor_version,
+                    **identity,
+                ),))
+            for idx, pep in zip(indices, allele_peps, strict=True):
+                results[idx] = by_pep[pep]
+        return [res for res in results if res is not None]
+
+    def predict_pairs_dataframe(self, peptides, alleles=None, sample_name=""):
+        """``predict_pairs()`` flattened to a DataFrame."""
+        return peptide_results_dataframe(
+            self.predict_pairs(peptides, alleles), sample_name)
+
 
 class MHCflurry_Processing(AlleleFreePredictor):
     """Allele-free wrapper for MHCflurry's standalone class I processing model.
@@ -1014,6 +1181,23 @@ class MHCflurry_Processing(AlleleFreePredictor):
     uses_flanking_sequences = True
     default_peptide_lengths = DEFAULT_CLASS_I_PEPTIDE_LENGTHS
     flank_length = 15
+
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.pMHC_affinity: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "I",
+            },
+            Kind.pMHC_presentation: {
+                "mhc_dependence": "haplotype",
+                "mhc_class": "I",
+            },
+            Kind.antigen_processing: {
+                "mhc_dependence": "none",
+                "mhc_class": "I",
+            },
+        }
 
     @classmethod
     def fetch(cls, version=None):
@@ -1047,7 +1231,7 @@ class MHCflurry_Processing(AlleleFreePredictor):
             self._proc_without_flanks = getattr(
                 loaded, "processing_predictor_without_flanks", None)
             self.predictor_version = version or ""
-            self.model_identity = identity
+            self.model_identity = replace(identity, model_name="mhcflurry_processing")
 
     def __str__(self):
         return "MHCflurry_Processing(use_flanks=%r)" % (self.use_flanks,)
@@ -1162,8 +1346,8 @@ class MHCflurry_Processing(AlleleFreePredictor):
             flank_length=15):
         """Predict antigen processing across peptides scanned from full proteins."""
         sequence_dict = _normalize_sequence_dict(sequence_dict)
-        lengths = (
-            DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+        lengths = scan_lengths(
+            self.default_peptide_lengths
             if peptide_lengths is None else peptide_lengths
         )
         record_flank = validate_flank_length(flank_length)

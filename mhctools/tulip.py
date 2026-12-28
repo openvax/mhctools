@@ -55,12 +55,15 @@ import tempfile
 
 import pandas as pd
 
+from ._validation import validate_timeout
+from .optional_backend import ModelIdentity
 from .process_helpers import resolve_sidecar_python
 from .artifacts import resolve_artifact_path
 from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 from .tcr import TCR
 
 
+TULIP_REVISION = "798fab97a3b13d08dcbfc381ea643e8dc14297c2"
 # TULIP's missing-value token; used for an absent CDR3 chain or MHC allele.
 MISSING_TOKEN = "<MIS>"
 
@@ -103,13 +106,16 @@ class Tulip:
         from .artifacts import fetch
         return fetch("tulip", version=version, data_dir=data_dir)
 
+    predictor_version = TULIP_REVISION
+
     def __init__(
             self,
             tulip_home=None,
             tulip_python=None,
             model_config=None,
             weights=None,
-            batch_size=512):
+            batch_size=512,
+            timeout=None):
         self.tulip_home = str(resolve_artifact_path("tulip", tulip_home))
         self.tulip_python = resolve_sidecar_python(tulip_python, "TULIP_PYTHON")
         if model_config is None:
@@ -125,6 +131,7 @@ class Tulip:
         self.model_config = model_config
         self.weights = weights
         self.batch_size = batch_size
+        self.timeout = validate_timeout(timeout, allow_none=True)
 
     def __str__(self):
         return "Tulip(home=%s, python=%s)" % (self.tulip_home, self.tulip_python)
@@ -194,11 +201,18 @@ class Tulip:
                 "--output", output_prefix,
                 "--batch_size", str(self.batch_size),
             ]
-            proc = subprocess.run(
-                cmd,
-                cwd=self.tulip_home,   # aatok/, mhctok/, src/ resolve here
-                capture_output=True,
-                text=True)
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    cwd=self.tulip_home,   # aatok/, mhctok/, src/ resolve here
+                    capture_output=True,
+                    text=True,
+                    timeout=getattr(self, "timeout", None))
+            except subprocess.TimeoutExpired as err:
+                raise RuntimeError(
+                    "TULIP predict.py timed out after %s seconds"
+                    % getattr(self, "timeout", None)
+                ) from err
             if proc.returncode != 0:
                 raise RuntimeError(
                     "TULIP predict.py failed (exit %d).\nCommand: %s\n"
@@ -279,6 +293,11 @@ class Tulip:
         scores = self._run_predict(list(dict.fromkeys(rows)))
 
         name = self._predictor_name()
+        version = getattr(self, "predictor_version", TULIP_REVISION)
+        identity = ModelIdentity(
+            software_version=version,
+            model_name="tulip",
+        ).identity_fields()
         results = []
         for (peptide, tcr, _mhc), key in zip(items, keys):
             allele = "" if key[1] == MISSING_TOKEN else key[1]
@@ -289,6 +308,8 @@ class Tulip:
                 allele=allele,
                 tcr=tcr.identifier,
                 predictor_name=name,
+                predictor_version=version,
+                **identity,
             ),)))
         return results
 

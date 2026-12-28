@@ -22,11 +22,64 @@ allele-independent ``kind_support`` shape used by Calis, DeepTAP, and ERAMER.
 """
 
 from collections.abc import Iterable
+from dataclasses import replace
 import inspect
 from typing import TYPE_CHECKING, Any
 
-from ._validation import normalize_flanks, normalize_peptides
-from .pred import peptide_results_dataframe
+from ._validation import deduplicate_batch, normalize_flanks, normalize_peptides, scan_lengths
+from .pred import PeptideResult, peptide_results_dataframe
+
+
+def scan_protein_windows(
+        predictor: Any,
+        sequence_dict: Any,
+        peptide_lengths: Any = None) -> dict[str, list[PeptideResult]]:
+    """Scan protein sequences into fixed-length windows and score with ``predictor``.
+
+    Thin shared helper for flankless :class:`NewModelPredictorMixin` predictors
+    (such as ``BigMHC``, ``CapHLA``, and ``CheckpointPredictor``) without
+    introducing a deep inheritance hierarchy. Deduplicates unique window
+    peptides before calling ``predictor.predict()``, preserves zero-window
+    proteins as empty lists, and attaches ``source_sequence_name`` and
+    ``offset`` to every returned :class:`~mhctools.Prediction`.
+    """
+    from .base_predictor import _normalize_sequence_dict, _peptide_contexts
+
+    sources = _normalize_sequence_dict(sequence_dict)
+    raw_lengths = (
+        getattr(predictor, "default_peptide_lengths", None)
+        if peptide_lengths is None else peptide_lengths
+    )
+    if raw_lengths is None:
+        raise ValueError(
+            "Must either provide 'peptide_lengths' argument or set "
+            "'default_peptide_lengths'")
+    lengths = scan_lengths(raw_lengths)
+    contexts = _peptide_contexts(
+        sources,
+        lengths,
+        n_flank_length=0,
+        c_flank_length=0,
+    )
+    by_source: dict[str, list[PeptideResult]] = {name: [] for name in sources}
+    if not contexts:
+        return by_source
+    batch_results = deduplicate_batch(
+        [ctx.peptide for ctx in contexts],
+        lambda unique_peptides: predictor.predict(unique_peptides),
+    )
+    for ctx, result in zip(contexts, batch_results, strict=True):
+        updated_preds = tuple(
+            replace(
+                pred,
+                source_sequence_name=ctx.source_sequence_name,
+                offset=ctx.offset,
+            )
+            for pred in result.preds
+        )
+        by_source[ctx.source_sequence_name].append(
+            PeptideResult(preds=updated_preds))
+    return by_source
 
 
 class NewModelPredictorMixin:
@@ -99,6 +152,7 @@ class AlleleFreePredictor(NewModelPredictorMixin):
     """
 
     mhc_class = "none"
+    mhc_dependence = "none"
 
     if TYPE_CHECKING:
         def _default_pred_kind(self) -> Any: ...

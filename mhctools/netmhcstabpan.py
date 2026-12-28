@@ -13,6 +13,7 @@
 """Wrapper for the NetMHCstabpan peptide-MHC stability predictor."""
 
 from .base_commandline_predictor import BaseCommandlinePredictor
+from .base_predictor import DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 from .parsing import parse_netmhcstabpan
 from .pred import Kind
 
@@ -30,20 +31,24 @@ class NetMHCstabpan(BaseCommandlinePredictor):
         NetMHCstabpan executable name or path.
     process_limit : int, optional
         Maximum number of concurrent NetMHCstabpan processes.
-    flags : iterable of str, optional
+    extra_flags : iterable of str, optional
         Additional command-line flags forwarded to NetMHCstabpan.
+    flags : iterable of str, optional
+        Legacy alias for ``extra_flags``.
     """
 
     def __init__(
             self,
             alleles=None,
-            default_peptide_lengths=(),
+            default_peptide_lengths=DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
             program_name="netMHCstabpan",
             process_limit=-1,
-            flags=()):
+            flags=(),
+            extra_flags=()):
         """
         Wrapper for NetMHCstabpan.
         """
+        combined_flags = list(flags or ()) + list(extra_flags or ())
         BaseCommandlinePredictor.__init__(
             self,
             program_name=program_name,
@@ -54,7 +59,7 @@ class NetMHCstabpan(BaseCommandlinePredictor):
             input_file_flag="-f",
             length_flag="-l",
             allele_flag="-a",
-            extra_flags=flags,
+            extra_flags=combined_flags,
             process_limit=process_limit,
             group_peptides_by_length=True)
 

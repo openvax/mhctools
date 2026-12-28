@@ -34,20 +34,43 @@ import threading
 
 import torch
 
-from ._validation import require_items
+from ._validation import (
+    deduplicate_batch,
+    normalize_pair_inputs,
+    require_items,
+    split_allele_inputs,
+)
+from .allele_normalization import parse_allele
 from .artifacts import resolve_artifact_path
+from .base_predictor import DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+from .optional_backend import ModelIdentity
 from .pred import (
     Kind,
     PeptideResult,
     Prediction,
     peptide_results_dataframe,
 )
-from .wrapper_base import NewModelPredictorMixin
-from .allele_normalization import normalize_allele_name
+from .unsupported_allele import UnsupportedAllele
+from .wrapper_base import NewModelPredictorMixin, scan_protein_windows
 
 logger = logging.getLogger(__name__)
+BIGMHC_REVISION = "c7e37a249317704bf96a1e3881a7ece3c3c977a6"
 _MKLDNN_LOCK = threading.Lock()
 _IMPORT_LOCK = threading.Lock()
+_CACHE_LOCK = threading.Lock()
+_MHCENC_CACHE: dict[str, object] = {}
+_MODEL_CACHE: dict[tuple[str, str, str], tuple[list, tuple]] = {}
+
+
+def _validate_bigmhc_allele(allele):
+    """Canonicalize and require a human HLA class I allele for BigMHC."""
+    parsed = parse_allele(allele)
+    canonical = parsed.to_string()
+    if parsed.species_prefix != "HLA" or not parsed.is_class1:
+        raise UnsupportedAllele(
+            "BigMHC was trained on human HLA class I alleles only and does not "
+            "support %r" % (canonical,))
+    return canonical
 
 
 @contextmanager
@@ -172,7 +195,20 @@ class BigMHC(NewModelPredictorMixin):
     """
 
     VALID_MODES = ("el", "im")
+    uses_flanking_sequences = False
+    default_peptide_lengths = DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+    mhc_class = "I"
+    mhc_dependence = "single_allele"
     _disable_mkldnn = False
+
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.pMHC_presentation: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "I",
+            }
+        }
 
     @classmethod
     def fetch(cls, version=None, data_dir=None, accept_license=False):
@@ -186,10 +222,7 @@ class BigMHC(NewModelPredictorMixin):
 
     def __init__(self, alleles, mode="el", bigmhc_path=None, device="cpu",
                  max_batch_size=4096):
-        if isinstance(alleles, str):
-            alleles = [alleles]
-        else:
-            alleles = list(alleles)
+        alleles = split_allele_inputs(alleles)
         require_items(alleles, str, "MHC alleles")
         if mode not in self.VALID_MODES:
             raise ValueError(
@@ -198,11 +231,16 @@ class BigMHC(NewModelPredictorMixin):
             self._torch_device = torch.device(device)
         except (RuntimeError, TypeError, ValueError) as exc:
             raise ValueError(f"Invalid PyTorch device {device!r}: {exc}") from exc
-        self.alleles = list(dict.fromkeys(normalize_allele_name(a) for a in alleles))
+        self.alleles = list(dict.fromkeys(_validate_bigmhc_allele(a) for a in alleles))
         self.mode = mode
         self.bigmhc_dir = str(resolve_artifact_path("bigmhc", bigmhc_path))
         self.device = device
         self.max_batch_size = max_batch_size
+        self.predictor_version = BIGMHC_REVISION
+        self.model_identity = ModelIdentity(
+            software_version=BIGMHC_REVISION,
+            model_name=self._model_name,
+        )
 
         # Lazy-loaded state
         self._models = None
@@ -240,18 +278,33 @@ class BigMHC(NewModelPredictorMixin):
     # ------------------------------------------------------------------
 
     def _ensure_loaded(self):
-        """Load models and MHC encoder on first use."""
+        """Load models and MHC encoder on first use, sharing immutable state across instances."""
         if self._models is not None:
             return
 
-        self._modules = _import_bigmhc_modules(self.bigmhc_dir)
-        bigmhc_mod, mhcenc_mod, _ = self._modules
+        real_dir = os.path.realpath(self.bigmhc_dir)
+        target_device = getattr(self, "_torch_device", torch.device(self.device))
+        cache_key = (real_dir, self.mode, str(target_device))
 
-        # Load MHC pseudo-sequence encoder
-        pseudoseqs = os.path.join(self.bigmhc_dir, "data", "pseudoseqs.csv")
-        self._mhcenc = mhcenc_mod.MHCEncoder.read(pseudoseqs)
+        with _CACHE_LOCK:
+            cached = _MODEL_CACHE.get(cache_key)
+            cached_mhcenc = _MHCENC_CACHE.get(real_dir)
+            if cached is not None and cached_mhcenc is not None:
+                self._models, self._modules = cached
+                self._mhcenc = cached_mhcenc
+                return
 
-        # Resolve model paths (same logic as cli._parseModel)
+        modules = _import_bigmhc_modules(self.bigmhc_dir)
+        bigmhc_mod, mhcenc_mod, _ = modules
+
+        with _CACHE_LOCK:
+            mhcenc = _MHCENC_CACHE.get(real_dir)
+        if mhcenc is None:
+            pseudoseqs = os.path.join(self.bigmhc_dir, "data", "pseudoseqs.csv")
+            mhcenc = mhcenc_mod.MHCEncoder.read(pseudoseqs)
+            with _CACHE_LOCK:
+                mhcenc = _MHCENC_CACHE.setdefault(real_dir, mhcenc)
+
         models_dir = os.path.join(self.bigmhc_dir, "models")
         el_dirs = [
             os.path.join(models_dir, "bat%d" % (2 ** x))
@@ -262,14 +315,17 @@ class BigMHC(NewModelPredictorMixin):
         else:
             model_dirs = el_dirs
 
-        # Load ensemble onto the requested device
-        target_device = getattr(self, "_torch_device", torch.device(self.device))
-        self._models = []
+        models = []
         for d in model_dirs:
             model = bigmhc_mod.BigMHC.load(d)
             model.eval()
             model = model.to(target_device)
-            self._models.append(model)
+            models.append(model)
+
+        with _CACHE_LOCK:
+            cached = _MODEL_CACHE.setdefault(cache_key, (models, modules))
+        self._models, self._modules = cached
+        self._mhcenc = mhcenc
 
     # ------------------------------------------------------------------
     # Core prediction (in-process)
@@ -302,41 +358,49 @@ class BigMHC(NewModelPredictorMixin):
             return out
 
     def _predict_raw(self, peptides, alleles):
-        """Run BigMHC in-process. Returns list of float scores."""
+        """Run BigMHC in-process on deduplicated pairs. Returns list of float scores."""
         if not peptides and not alleles:
             return []
         self._ensure_loaded()
         assert self._modules is not None
         assert self._models is not None
         _, _, encseq_mod = self._modules
+        models = self._models
 
-        data = _BigMHCPairDataset(
-            peptides=peptides,
-            alleles=alleles,
-            mhcenc=self._mhcenc,
-            encpep=encseq_mod.dummy,
-            max_batch_size=self.max_batch_size,
-        )
-        loader = torch.utils.data.DataLoader(
-            data, batch_size=None, shuffle=False, num_workers=0)
+        def _score_unique(unique_pairs):
+            uniq_peps = [pair[0] for pair in unique_pairs]
+            uniq_alleles = [pair[1] for pair in unique_pairs]
+            data = _BigMHCPairDataset(
+                peptides=uniq_peps,
+                alleles=uniq_alleles,
+                mhcenc=self._mhcenc,
+                encpep=encseq_mod.dummy,
+                max_batch_size=self.max_batch_size,
+            )
+            loader = torch.utils.data.DataLoader(
+                data, batch_size=None, shuffle=False, num_workers=0)
 
-        # Run inference and scatter batch scores back to original row order
-        scores = [0.0] * len(peptides)
-        with torch.no_grad():
-            for bat in loader:
-                out_stack = []
-                for model in self._models:
-                    dev = next(model.parameters()).device
-                    out = self._forward_model(
-                        model, bat.mhc.to(dev), bat.pep.to(dev), dev
-                    )
-                    out_stack.append(torch.sigmoid(out))
-                ensemble_out = torch.mean(torch.stack(out_stack), dim=0)
-                batch_scores = ensemble_out.cpu().reshape(-1).tolist()
-                for row_idx, score in zip(bat.row_indices, batch_scores):
-                    scores[row_idx] = score
+            unique_scores = [0.0] * len(unique_pairs)
+            with torch.no_grad():
+                for bat in loader:
+                    out_stack = []
+                    for model in models:
+                        dev = next(model.parameters()).device
+                        out = self._forward_model(
+                            model, bat.mhc.to(dev), bat.pep.to(dev), dev
+                        )
+                        out_stack.append(torch.sigmoid(out))
+                    ensemble_out = torch.mean(torch.stack(out_stack), dim=0)
+                    batch_scores = ensemble_out.cpu().reshape(-1).tolist()
+                    for row_idx, score in zip(bat.row_indices, batch_scores):
+                        unique_scores[row_idx] = score
+            return unique_scores
 
-        return scores
+        pair_keys = [
+            (str(pep).upper(), allele)
+            for pep, allele in zip(peptides, alleles, strict=True)
+        ]
+        return deduplicate_batch(pair_keys, _score_unique)
 
     # ------------------------------------------------------------------
     # Public API
@@ -358,32 +422,15 @@ class BigMHC(NewModelPredictorMixin):
         list of PeptideResult
             One entry per input pair, in order; each contains one Prediction.
         """
-        if alleles is None:
-            pairs = list(peptides)
-            peptide_list = []
-            allele_list = []
-            for pair in pairs:
-                try:
-                    peptide, allele = pair
-                except (TypeError, ValueError) as err:
-                    raise ValueError(
-                        "Expected (peptide, allele) pairs, got %r" % (pair,)) from err
-                peptide_list.append(peptide)
-                allele_list.append(allele)
-            peptide_list = self._normalize_peptides(peptide_list)
-        else:
-            peptide_list = self._normalize_peptides(peptides)
-            if isinstance(alleles, str):
-                allele_list = [alleles]
-            else:
-                allele_list = list(alleles)
-            if len(peptide_list) != len(allele_list):
-                raise ValueError(
-                    "peptides length %d != alleles length %d"
-                    % (len(peptide_list), len(allele_list)))
-
-        require_items(allele_list, str, "alleles")
-        allele_list = [normalize_allele_name(allele) for allele in allele_list]
+        peptide_list, raw_alleles = normalize_pair_inputs(peptides, alleles)
+        allele_cache: dict[str, str] = {}
+        allele_list = []
+        for allele in raw_alleles:
+            canonical = allele_cache.get(allele)
+            if canonical is None:
+                canonical = _validate_bigmhc_allele(allele)
+                allele_cache[allele] = canonical
+            allele_list.append(canonical)
         if not peptide_list:
             return []
 
@@ -395,6 +442,12 @@ class BigMHC(NewModelPredictorMixin):
 
         kind = self._default_pred_kind()
         name = self._predictor_name()
+        version = getattr(self, "predictor_version", BIGMHC_REVISION)
+        identity = getattr(
+            self,
+            "model_identity",
+            ModelIdentity(software_version=version, model_name=self._model_name),
+        ).identity_fields()
         results = []
         for peptide, allele, score in zip(peptide_list, allele_list, scores):
             results.append(PeptideResult(preds=(Prediction(
@@ -403,6 +456,8 @@ class BigMHC(NewModelPredictorMixin):
                 peptide=peptide,
                 allele=allele,
                 predictor_name=name,
+                predictor_version=version,
+                **identity,
             ),)))
         return results
 
@@ -445,9 +500,22 @@ class BigMHC(NewModelPredictorMixin):
             results.append(PeptideResult(preds=tuple(preds)))
         return results
 
+    def predict_proteins(self, sequence_dict, peptide_lengths=None):
+        """Scan protein sequences and score all windows across configured alleles."""
+        return scan_protein_windows(self, sequence_dict, peptide_lengths=peptide_lengths)
+
+    def predict_proteins_dataframe(
+            self, sequence_dict, peptide_lengths=None, sample_name=""):
+        """``predict_proteins()`` flattened to a DataFrame."""
+        return peptide_results_dataframe(
+            self.predict_proteins(sequence_dict, peptide_lengths=peptide_lengths),
+            sample_name,
+        )
+
 
 class BigMHC_EL(BigMHC):
     """BigMHC in presentation (eluted-ligand) mode."""
+
     def __init__(self, alleles, bigmhc_path=None, device="cpu",
                  max_batch_size=4096):
         BigMHC.__init__(
@@ -457,6 +525,16 @@ class BigMHC_EL(BigMHC):
 
 class BigMHC_IM(BigMHC):
     """BigMHC in immunogenicity mode."""
+
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.immunogenicity: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "I",
+            }
+        }
+
     def __init__(self, alleles, bigmhc_path=None, device="cpu",
                  max_batch_size=4096):
         BigMHC.__init__(

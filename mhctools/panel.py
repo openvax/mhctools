@@ -406,21 +406,47 @@ def _step_kind_support(step: Any) -> dict[str, dict[str, str]]:
             canonical_kind(k): dict(v)
             for k, v in step.kind_support().items()
         }
-    # For uninstantiated classes, infer kinds from CLI defaults or zero-arg init
+    class_support = getattr(step, "class_kind_support", None)
+    if callable(class_support):
+        return {
+            canonical_kind(k): dict(v)
+            for k, v in class_support().items()
+        }
+    # For uninstantiated classes without an explicit class_kind_support(),
+    # infer kinds from CLI defaults or class-level declarations and honor
+    # class-level mhc_class / mhc_dependence attributes.
     from .annotate import _OUTPUT_FIELDS
+    from .cli.args import _cls_accepts
 
     specs = specs_for_predictor(step)
+    default_dep = getattr(step, "mhc_dependence", None)
+    default_cls = getattr(step, "mhc_class", None)
+    takes_alleles = _cls_accepts(step, "alleles")
     support: dict[str, dict[str, str]] = {}
     for spec in specs:
         kind, _ = _OUTPUT_FIELDS[spec.field]
         if kind is not None:
-            support[canonical_kind(kind)] = {
-                "mhc_dependence": "single_allele" if kind in (
-                    Kind.pMHC_affinity, Kind.pMHC_presentation, Kind.pMHC_stability
-                ) else "none",
-                "mhc_class": "I" if kind in (
-                    Kind.pMHC_affinity, Kind.pMHC_presentation, Kind.pMHC_stability
-                ) else "none",
+            canon = canonical_kind(kind)
+            is_allele_bound = takes_alleles or canon in (
+                Kind.pMHC_affinity, Kind.pMHC_presentation, Kind.pMHC_stability,
+            )
+            dep = default_dep if default_dep is not None else (
+                "single_allele" if is_allele_bound else "none"
+            )
+            mhc_cls = default_cls if default_cls is not None else (
+                "I" if is_allele_bound else "none"
+            )
+            support[canon] = {
+                "mhc_dependence": dep,
+                "mhc_class": mhc_cls,
+            }
+    if not support:
+        declared_kind = getattr(step, "kind", None)
+        if declared_kind is not None:
+            canon = canonical_kind(declared_kind)
+            support[canon] = {
+                "mhc_dependence": default_dep or ("single_allele" if takes_alleles else "none"),
+                "mhc_class": default_cls or ("I" if takes_alleles else "none"),
             }
     return support
 
@@ -797,12 +823,7 @@ class Panel(NewModelPredictorMixin):
     def __init__(self, steps, *, default_peptide_lengths=None):
         normalized, explicit_names = _normalize_steps(steps)
         if default_peptide_lengths is not None:
-            if isinstance(default_peptide_lengths, int):
-                default_peptide_lengths = [default_peptide_lengths]
-            else:
-                default_peptide_lengths = list(default_peptide_lengths)
-            if not default_peptide_lengths:
-                raise ValueError("default_peptide_lengths must be non-empty")
+            default_peptide_lengths = scan_lengths(default_peptide_lengths)
         self.steps = normalized
         self._explicit_names = explicit_names
         self.default_peptide_lengths = default_peptide_lengths
