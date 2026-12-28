@@ -162,7 +162,7 @@ class AnnotationSpec:
         return observed == self.matrix or observed.endswith(" " + self.matrix)
 
 
-def parse_annotation_specs(token):
+def parse_annotation_specs(token, *, device=None, num_workers=None):
     """Parse a CLI predictor spec ``NAME[:OUTPUT_COLUMN[:FIELD]]`` into specs.
 
     When ``FIELD`` is omitted, the natural output field(s) for ``NAME`` are
@@ -185,6 +185,11 @@ def parse_annotation_specs(token):
     token : str
         Spec string ``NAME``, ``NAME:OUTPUT_COLUMN``, ``NAME::FIELD``, or
         ``NAME:OUTPUT_COLUMN:FIELD``.
+    device : str, optional
+        Optional execution device forwarded to predictors that accept ``device``.
+    num_workers : int or "auto", optional
+        Optional worker count forwarded to predictors that accept ``num_workers``
+        or ``process_limit``.
 
     Returns
     -------
@@ -213,11 +218,19 @@ def parse_annotation_specs(token):
     cls = resolve_predictor(name)
 
     def factory(alleles):
+        kwargs = {}
         if alleles is not None and _cls_accepts(cls, "alleles"):
-            return cls(alleles=alleles)
-        return cls()
+            kwargs["alleles"] = alleles
+        if device is not None and _cls_accepts(cls, "device"):
+            kwargs["device"] = device
+        if num_workers is not None:
+            if _cls_accepts(cls, "num_workers"):
+                kwargs["num_workers"] = num_workers
+            elif _cls_accepts(cls, "process_limit"):
+                kwargs["process_limit"] = -1 if num_workers == "auto" else num_workers
+        return cls(**kwargs)
 
-    setattr(factory, "_mhctools_spec_key", ("cli_predictor", name, id(cls)))
+    setattr(factory, "_mhctools_spec_key", ("cli_predictor", name, id(cls), device, num_workers))
 
     if explicit_field is not None:
         if explicit_field not in _OUTPUT_FIELDS:
@@ -265,7 +278,7 @@ def parse_annotation_specs(token):
     ]
 
 
-def parse_annotation_spec(token):
+def parse_annotation_spec(token, *, device=None, num_workers=None):
     """Parse a single-output CLI predictor spec ``NAME[:OUTPUT_COLUMN[:FIELD]]``.
 
     For single-output predictors or specs with an explicit ``FIELD``, returns
@@ -278,13 +291,18 @@ def parse_annotation_spec(token):
     token : str
         Spec string ``NAME``, ``NAME:OUTPUT_COLUMN``, ``NAME::FIELD``, or
         ``NAME:OUTPUT_COLUMN:FIELD``.
+    device : str, optional
+        Optional execution device forwarded to predictors that accept ``device``.
+    num_workers : int or "auto", optional
+        Optional worker count forwarded to predictors that accept ``num_workers``
+        or ``process_limit``.
 
     Returns
     -------
     AnnotationSpec
         Parsed annotation specification.
     """
-    specs = parse_annotation_specs(token)
+    specs = parse_annotation_specs(token, device=device, num_workers=num_workers)
     if len(specs) != 1:
         fields = ", ".join(spec.field for spec in specs)
         raise ValueError(

@@ -104,6 +104,7 @@ if TYPE_CHECKING:
         detect_hardware as detect_hardware,
         parse_cuda_visible_devices as parse_cuda_visible_devices,
         plan_execution as plan_execution,
+        shard_across_devices as shard_across_devices,
     )
     from .peptide_input import (
         PeptideContext as PeptideContext,
@@ -626,6 +627,7 @@ _LAZY_IMPORTS = {
     "detect_hardware": (".hardware", "detect_hardware"),
     "parse_cuda_visible_devices": (".hardware", "parse_cuda_visible_devices"),
     "plan_execution": (".hardware", "plan_execution"),
+    "shard_across_devices": (".hardware", "shard_across_devices"),
     "PeptideContext": (".peptide_input", "PeptideContext"),
     "PeptideInput": (".peptide_input", "PeptideInput"),
     "format_proforma": (".proforma", "format_proforma"),
@@ -921,7 +923,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.52.21"
+__version__ = "4.52.22"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

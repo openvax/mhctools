@@ -85,9 +85,13 @@ Repeating it replaces the previous values and emits a warning.
 
 Use `--predictor-path` for an executable or a BigMHC, CapHLA or NetCleave
 installation. Use `--predictor-models-path` for MHCflurry, WEIRDO or
-NetCleave model files. In a mixed panel each override applies to every
-compatible predictor. If no selected predictor accepts it, the CLI fails
-before loading a model.
+NetCleave model files. Use `--device` (`auto`, `cuda`, `cuda:<idx>`, `mps`,
+`cpu`, or `cpu:<workers>`) and `--num-workers` (`auto` or a positive integer)
+to override hardware auto-detection (both also work on `mhctools predict-table`
+and honor `MHCTOOLS_DEVICE` / `MHCTOOLS_NUM_WORKERS`; run `mhctools hardware`
+to inspect detected GPUs, MPS, cgroup-aware CPUs, and host RAM). In a mixed
+panel each override applies to every compatible predictor. If no selected
+predictor accepts it, the CLI fails before loading a model.
 
 ## Predict for peptides you supply
 

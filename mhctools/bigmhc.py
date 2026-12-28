@@ -44,7 +44,7 @@ from ._validation import (
 from .allele_normalization import parse_allele
 from .artifacts import resolve_artifact_path
 from .base_predictor import DEFAULT_CLASS_I_PEPTIDE_LENGTHS
-from .hardware import GIB, PredictorCapabilities, plan_execution
+from .hardware import GIB, PredictorCapabilities, plan_execution, shard_across_devices
 from .optional_backend import ModelIdentity
 from .pred import (
     Kind,
@@ -321,7 +321,8 @@ class BigMHC(NewModelPredictorMixin):
             accept_license=accept_license)
 
     def __init__(self, alleles, mode="el", bigmhc_path=None, device="auto",
-                 max_batch_size="auto", batch_size=None, rank_calibrator=None):
+                 max_batch_size="auto", batch_size=None, num_workers="auto",
+                 rank_calibrator=None):
         alleles = split_allele_inputs(alleles)
         require_items(alleles, str, "MHC alleles")
         if mode not in self.VALID_MODES:
@@ -334,6 +335,7 @@ class BigMHC(NewModelPredictorMixin):
         plan = plan_execution(
             self.capabilities(),
             device=device,
+            num_workers=num_workers,
             batch_size=requested_batch,
             predictor_name=self._model_name,
         )
@@ -344,8 +346,11 @@ class BigMHC(NewModelPredictorMixin):
             raise ValueError(f"Invalid PyTorch device {plan.device!r}: {exc}") from exc
         self.alleles = list(dict.fromkeys(_validate_bigmhc_allele(a) for a in alleles))
         self.bigmhc_dir = str(resolve_artifact_path("bigmhc", bigmhc_path))
+        self._requested_device = device
+        self._requested_num_workers = num_workers
         self.execution_plan = plan
         self.device = plan.device
+        self.num_workers = plan.num_workers
         self.max_batch_size: int = plan.batch_size
         self.batch_size: int = plan.batch_size
         self.predictor_version = BIGMHC_REVISION
@@ -397,22 +402,25 @@ class BigMHC(NewModelPredictorMixin):
     # Model loading (lazy, cached)
     # ------------------------------------------------------------------
 
-    def _ensure_loaded(self):
-        """Load models and MHC encoder on first use, sharing immutable state across instances."""
-        if self._models is not None:
-            return
+    def _load_models_for_device(self, device_str):
+        """Load or retrieve cached BigMHC models for *device_str*."""
+        if device_str == self.device and self._models is not None:
+            assert self._modules is not None
+            return self._models, self._mhcenc, self._modules
 
         real_dir = os.path.realpath(self.bigmhc_dir)
-        target_device = getattr(self, "_torch_device", torch.device(self.device))
+        target_device = (
+            getattr(self, "_torch_device", torch.device(device_str))
+            if device_str == self.device
+            else torch.device(device_str)
+        )
         cache_key = (real_dir, self.mode, str(target_device))
 
         with _CACHE_LOCK:
             cached = _MODEL_CACHE.get(cache_key)
             cached_mhcenc = _MHCENC_CACHE.get(real_dir)
             if cached is not None and cached_mhcenc is not None:
-                self._models, self._modules = cached
-                self._mhcenc = cached_mhcenc
-                return
+                return cached[0], cached_mhcenc, cached[1]
 
         modules = _import_bigmhc_modules(self.bigmhc_dir)
         bigmhc_mod, mhcenc_mod, _ = modules
@@ -444,8 +452,16 @@ class BigMHC(NewModelPredictorMixin):
 
         with _CACHE_LOCK:
             cached = _MODEL_CACHE.setdefault(cache_key, (models, modules))
-        self._models, self._modules = cached
+        return cached[0], mhcenc, cached[1]
+
+    def _ensure_loaded(self):
+        """Load models and MHC encoder on first use, sharing immutable state across instances."""
+        if self._models is not None:
+            return
+        models, mhcenc, modules = self._load_models_for_device(self.device)
+        self._models = models
         self._mhcenc = mhcenc
+        self._modules = modules
 
     # ------------------------------------------------------------------
     # Core prediction (in-process)
@@ -477,71 +493,92 @@ class BigMHC(NewModelPredictorMixin):
                 out, _ = model(mhc=mhc, pep=pep)
             return out
 
+    def _score_unique_on_device(self, unique_pairs, device_str):
+        """Run one shard of unique ``(peptide, allele)`` pairs on *device_str*."""
+        models, mhcenc, modules = self._load_models_for_device(device_str)
+        _, _, encseq_mod = modules
+        uniq_peps = [pair[0] for pair in unique_pairs]
+        uniq_alleles = [pair[1] for pair in unique_pairs]
+        encpep_fn = getattr(encseq_mod, "dummy", None)
+        use_fast_path = (
+            encpep_fn is None
+            or getattr(encpep_fn, "__module__", "") == "encseq"
+        )
+        data = _BigMHCPairDataset(
+            peptides=uniq_peps,
+            alleles=uniq_alleles,
+            mhcenc=mhcenc,
+            encpep=None if use_fast_path else encpep_fn,
+            max_batch_size=self.max_batch_size,
+            defer_mhc=use_fast_path,
+        )
+        batches = (
+            data
+            if use_fast_path
+            else torch.utils.data.DataLoader(
+                data, batch_size=None, shuffle=False, num_workers=0
+            )
+        )
+        allele_bank_by_dev: dict[torch.device, torch.Tensor] = {}
+
+        unique_scores = [0.0] * len(unique_pairs)
+        with torch.no_grad():
+            for bat in batches:
+                dev_inputs: dict[torch.device, tuple[torch.Tensor, torch.Tensor]] = {}
+                out_stack = []
+                for model in models:
+                    dev = next(model.parameters()).device
+                    pair_tensors = dev_inputs.get(dev)
+                    if pair_tensors is None:
+                        if bat.mhc is None and data.allele_bank is not None:
+                            dev_bank = allele_bank_by_dev.get(dev)
+                            if dev_bank is None:
+                                dev_bank = data.allele_bank.to(dev)
+                                allele_bank_by_dev[dev] = dev_bank
+                            assert bat.allele_ids is not None
+                            mhc_dev = dev_bank.index_select(0, bat.allele_ids.to(dev))
+                        else:
+                            mhc_dev = bat.mhc.to(dev)
+                        pep_dev = bat.pep.to(dev)
+                        pair_tensors = (mhc_dev, pep_dev)
+                        dev_inputs[dev] = pair_tensors
+                    out = self._forward_model(
+                        model, pair_tensors[0], pair_tensors[1], dev
+                    )
+                    out_stack.append(torch.sigmoid(out))
+                ensemble_out = torch.mean(torch.stack(out_stack), dim=0)
+                batch_scores = ensemble_out.cpu().reshape(-1).tolist()
+                for row_idx, score in zip(bat.row_indices, batch_scores):
+                    unique_scores[row_idx] = score
+        return unique_scores
+
     def _predict_raw(self, peptides, alleles):
-        """Run BigMHC in-process on deduplicated pairs. Returns list of float scores."""
+        """Run BigMHC in-process on deduplicated pairs, sharding across GPUs if planned."""
         if not peptides and not alleles:
             return []
         self._ensure_loaded()
-        assert self._modules is not None
-        assert self._models is not None
-        _, _, encseq_mod = self._modules
-        models = self._models
 
         def _score_unique(unique_pairs):
-            uniq_peps = [pair[0] for pair in unique_pairs]
-            uniq_alleles = [pair[1] for pair in unique_pairs]
-            encpep_fn = getattr(encseq_mod, "dummy", None)
-            use_fast_path = (
-                encpep_fn is None
-                or getattr(encpep_fn, "__module__", "") == "encseq"
-            )
-            data = _BigMHCPairDataset(
-                peptides=uniq_peps,
-                alleles=uniq_alleles,
-                mhcenc=self._mhcenc,
-                encpep=None if use_fast_path else encpep_fn,
-                max_batch_size=self.max_batch_size,
-                defer_mhc=use_fast_path,
-            )
-            batches = (
-                data
-                if use_fast_path
-                else torch.utils.data.DataLoader(
-                    data, batch_size=None, shuffle=False, num_workers=0
+            req_dev = getattr(self, "_requested_device", None)
+            if req_dev is not None:
+                run_plan = plan_execution(
+                    self.capabilities(),
+                    device=req_dev,
+                    num_workers=getattr(self, "_requested_num_workers", "auto"),
+                    batch_size=self.max_batch_size,
+                    workload_size=len(unique_pairs),
+                    predictor_name=self._model_name,
+                    log_plan=False,
                 )
+                self.execution_plan = run_plan
+                devices = run_plan.devices
+            else:
+                devices = (self.device,)
+            return shard_across_devices(
+                unique_pairs,
+                devices,
+                lambda dev, shard: self._score_unique_on_device(shard, dev),
             )
-            allele_bank_by_dev: dict[torch.device, torch.Tensor] = {}
-
-            unique_scores = [0.0] * len(unique_pairs)
-            with torch.no_grad():
-                for bat in batches:
-                    dev_inputs: dict[torch.device, tuple[torch.Tensor, torch.Tensor]] = {}
-                    out_stack = []
-                    for model in models:
-                        dev = next(model.parameters()).device
-                        pair_tensors = dev_inputs.get(dev)
-                        if pair_tensors is None:
-                            if bat.mhc is None and data.allele_bank is not None:
-                                dev_bank = allele_bank_by_dev.get(dev)
-                                if dev_bank is None:
-                                    dev_bank = data.allele_bank.to(dev)
-                                    allele_bank_by_dev[dev] = dev_bank
-                                assert bat.allele_ids is not None
-                                mhc_dev = dev_bank.index_select(0, bat.allele_ids.to(dev))
-                            else:
-                                mhc_dev = bat.mhc.to(dev)
-                            pep_dev = bat.pep.to(dev)
-                            pair_tensors = (mhc_dev, pep_dev)
-                            dev_inputs[dev] = pair_tensors
-                        out = self._forward_model(
-                            model, pair_tensors[0], pair_tensors[1], dev
-                        )
-                        out_stack.append(torch.sigmoid(out))
-                    ensemble_out = torch.mean(torch.stack(out_stack), dim=0)
-                    batch_scores = ensemble_out.cpu().reshape(-1).tolist()
-                    for row_idx, score in zip(bat.row_indices, batch_scores):
-                        unique_scores[row_idx] = score
-            return unique_scores
 
         pair_keys = [
             (str(pep).upper(), allele)
@@ -672,11 +709,13 @@ class BigMHC_EL(BigMHC):
     """BigMHC in presentation (eluted-ligand) mode."""
 
     def __init__(self, alleles, bigmhc_path=None, device="auto",
-                 max_batch_size="auto", batch_size=None, rank_calibrator=None):
+                 max_batch_size="auto", batch_size=None, num_workers="auto",
+                 rank_calibrator=None):
         BigMHC.__init__(
             self, alleles, mode="el", bigmhc_path=bigmhc_path,
             device=device, max_batch_size=max_batch_size,
-            batch_size=batch_size, rank_calibrator=rank_calibrator)
+            batch_size=batch_size, num_workers=num_workers,
+            rank_calibrator=rank_calibrator)
 
 
 class BigMHC_IM(BigMHC):
@@ -692,8 +731,10 @@ class BigMHC_IM(BigMHC):
         }
 
     def __init__(self, alleles, bigmhc_path=None, device="auto",
-                 max_batch_size="auto", batch_size=None, rank_calibrator=None):
+                 max_batch_size="auto", batch_size=None, num_workers="auto",
+                 rank_calibrator=None):
         BigMHC.__init__(
             self, alleles, mode="im", bigmhc_path=bigmhc_path,
             device=device, max_batch_size=max_batch_size,
-            batch_size=batch_size, rank_calibrator=rank_calibrator)
+            batch_size=batch_size, num_workers=num_workers,
+            rank_calibrator=rank_calibrator)

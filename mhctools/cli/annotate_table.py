@@ -27,7 +27,7 @@ from .help import HelpArgumentParser as ArgumentParser
 
 from ..annotation_fields import output_field_tokens
 from ..logging import get_logger
-from .args import _complete_predictor_names
+from .args import _cls_accepts, _complete_predictor_names, _parse_num_workers, resolve_predictor
 from .errors import CLI_ERROR_TYPES, predictor_error_message
 
 
@@ -90,6 +90,18 @@ def make_arg_parser():
         action="store_true",
         default=False,
         help="Overwrite output columns if they already exist in the input.")
+    parser.add_argument(
+        "--device",
+        default=None,
+        help="Execution device override ('auto', 'cuda', 'cuda:<idx>', 'mps', "
+             "'cpu', or 'cpu:<workers>'). Defaults to 'auto' (or $MHCTOOLS_DEVICE).")
+    parser.add_argument(
+        "--num-workers",
+        type=_parse_num_workers,
+        default=None,
+        help="Worker count override ('auto' or positive integer) for "
+             "multi-process CPU or multi-GPU predictors. Defaults to 'auto' "
+             "(or $MHCTOOLS_NUM_WORKERS).")
     return parser
 
 
@@ -183,10 +195,35 @@ def main(args_list=None):
 
         specs = []
         raw_specs = []
+        predictor_names = []
         for token in raw_tokens:
-            expanded = parse_annotation_specs(token)
+            expanded = parse_annotation_specs(
+                token,
+                device=args.device,
+                num_workers=args.num_workers,
+            )
             specs.extend(expanded)
             raw_specs.extend([token] * len(expanded))
+            predictor_names.append(token.split(":", 1)[0].strip().lower())
+
+        resolved = {name: resolve_predictor(name) for name in dict.fromkeys(predictor_names)}
+        if args.device is not None:
+            if not str(args.device).strip():
+                raise ValueError("--device must be a non-empty string")
+            if not any(_cls_accepts(resolved[n], "device") for n in resolved):
+                raise ValueError(
+                    f"--device is not supported by selected predictor(s): "
+                    f"{', '.join(resolved)}"
+                )
+        if args.num_workers is not None and not any(
+            _cls_accepts(resolved[n], "num_workers")
+            or _cls_accepts(resolved[n], "process_limit")
+            for n in resolved
+        ):
+            raise ValueError(
+                f"--num-workers is not supported by selected predictor(s): "
+                f"{', '.join(resolved)}"
+            )
 
         inputs = df.copy(deep=False)
         from .._validation import is_missing_csv_marker

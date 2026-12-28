@@ -30,7 +30,7 @@ from .artifacts import resolve_artifact_path
 from .allele_formats import caphla_allele_key
 from .allele_normalization import parse_allele
 from .base_predictor import DEFAULT_CLASS_I_PEPTIDE_LENGTHS
-from .hardware import GIB, PredictorCapabilities, plan_execution
+from .hardware import GIB, PredictorCapabilities, plan_execution, shard_across_devices
 from .optional_backend import ModelIdentity
 from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 from .rank_calibration import resolve_rank_calibrator
@@ -141,6 +141,7 @@ class CapHLA(NewModelPredictorMixin):
             caphla_path=None,
             device="auto",
             batch_size="auto",
+            num_workers="auto",
             rank_calibrator=None):
         alleles = split_allele_inputs(alleles)
         if not alleles:
@@ -151,6 +152,7 @@ class CapHLA(NewModelPredictorMixin):
         plan = plan_execution(
             self.capabilities(),
             device=device,
+            num_workers=num_workers,
             batch_size=batch_size,
             predictor_name=type(self).__name__,
         )
@@ -158,8 +160,11 @@ class CapHLA(NewModelPredictorMixin):
 
         self.mode = mode
         self.caphla_home = str(resolve_artifact_path("caphla", caphla_path))
+        self._requested_device = device
+        self._requested_num_workers = num_workers
         self.execution_plan = plan
         self.device = plan.device
+        self.num_workers = plan.num_workers
         self.batch_size: int = plan.batch_size
         self.predictor_version = CAPHLA_REVISION
         self.rank_calibrator = (
@@ -239,11 +244,10 @@ class CapHLA(NewModelPredictorMixin):
                 "Allele(s) unsupported by CapHLA: %s" %
                 ", ".join(unsupported))
 
-    def _ensure_loaded(self):
-        missing_modes = [
-            mode for mode in self._active_modes() if mode not in self._models]
-        if not missing_modes:
-            return
+    def _load_models_for_device(self, device_str):
+        if device_str == self.device and all(
+                mode in self._models for mode in self._active_modes()):
+            return self._models
         try:
             import torch
         except ImportError as error:
@@ -255,13 +259,14 @@ class CapHLA(NewModelPredictorMixin):
             "ba": ("BA_model.py", "_mhctools_caphla_ba", "CapHLA_BA"),
         }
         real_home = os.path.realpath(self.caphla_home)
-        device = torch.device(self.device)
-        for mode in missing_modes:
+        device = torch.device(device_str)
+        loaded: dict[str, list] = {}
+        for mode in self._active_modes():
             cache_key = (real_home, mode, str(device))
             with _CACHE_LOCK:
                 cached = _MODEL_CACHE.get(cache_key)
             if cached is not None:
-                self._models[mode] = cached
+                loaded[mode] = cached
                 continue
             filename, module_name, class_name = definitions[mode]
             model_class = _load_upstream_class(
@@ -283,8 +288,16 @@ class CapHLA(NewModelPredictorMixin):
                 model.eval()
                 models.append(model)
             with _CACHE_LOCK:
-                self._models[mode] = _MODEL_CACHE.setdefault(cache_key, models)
+                loaded[mode] = _MODEL_CACHE.setdefault(cache_key, models)
         self._torch = torch
+        return loaded
+
+    def _ensure_loaded(self):
+        missing_modes = [
+            mode for mode in self._active_modes() if mode not in self._models]
+        if not missing_modes:
+            return
+        self._models = self._load_models_for_device(self.device)
 
     def _encode(self, sequences, max_length):
         torch = self._torch
@@ -315,48 +328,71 @@ class CapHLA(NewModelPredictorMixin):
                     predictor_name=self.__class__.__name__,
                 )
 
-    def _predict_raw(self, peptides, allele_keys):
-        self._ensure_loaded()
+    def _score_unique_on_device(self, unique_pairs, device_str, active_modes):
+        models_by_mode = self._load_models_for_device(device_str)
         torch_mod = self._torch
         assert torch_mod is not None
+        device = torch_mod.device(device_str)
+        uniq_peps = [pair[0] for pair in unique_pairs]
+        uniq_keys = [pair[1] for pair in unique_pairs]
+        per_mode = {mode: [] for mode in active_modes}
+        with torch_mod.no_grad():
+            for start in range(0, len(uniq_peps), self.batch_size):
+                stop = start + self.batch_size
+                peptide_tensor = self._encode(
+                    uniq_peps[start:stop], 25).to(device)
+                mhc_sequences = [
+                    self._hla_library[key] for key in uniq_keys[start:stop]]
+                mhc_tensor = self._encode(mhc_sequences, 34).to(device)
+                if "el" in per_mode:
+                    fold_scores = [
+                        torch_mod.softmax(
+                            model(peptide_tensor, mhc_tensor), dim=1)[:, 1]
+                        for model in models_by_mode["el"]
+                    ]
+                    scores = torch_mod.stack(fold_scores).mean(dim=0)
+                    per_mode["el"].extend(scores.cpu().tolist())
+                if "ba" in per_mode:
+                    fold_scores = [
+                        model(peptide_tensor, mhc_tensor)
+                        for model in models_by_mode["ba"]
+                    ]
+                    scores = torch_mod.stack(fold_scores).mean(dim=0)
+                    per_mode["ba"].extend(scores.cpu().tolist())
+        return [
+            tuple(per_mode[mode][i] for mode in active_modes)
+            for i in range(len(unique_pairs))
+        ]
+
+    def _predict_raw(self, peptides, allele_keys):
+        self._ensure_loaded()
         active_modes = self._active_modes()
         if not peptides:
             return {mode: [] for mode in active_modes}
 
-        device = torch_mod.device(self.device)
-
         def _score_unique(unique_pairs):
-            assert torch_mod is not None
-            uniq_peps = [pair[0] for pair in unique_pairs]
-            uniq_keys = [pair[1] for pair in unique_pairs]
-            per_mode = {mode: [] for mode in active_modes}
-            with torch_mod.no_grad():
-                for start in range(0, len(uniq_peps), self.batch_size):
-                    stop = start + self.batch_size
-                    peptide_tensor = self._encode(
-                        uniq_peps[start:stop], 25).to(device)
-                    mhc_sequences = [
-                        self._hla_library[key] for key in uniq_keys[start:stop]]
-                    mhc_tensor = self._encode(mhc_sequences, 34).to(device)
-                    if "el" in per_mode:
-                        fold_scores = [
-                            torch_mod.softmax(
-                                model(peptide_tensor, mhc_tensor), dim=1)[:, 1]
-                            for model in self._models["el"]
-                        ]
-                        scores = torch_mod.stack(fold_scores).mean(dim=0)
-                        per_mode["el"].extend(scores.cpu().tolist())
-                    if "ba" in per_mode:
-                        fold_scores = [
-                            model(peptide_tensor, mhc_tensor)
-                            for model in self._models["ba"]
-                        ]
-                        scores = torch_mod.stack(fold_scores).mean(dim=0)
-                        per_mode["ba"].extend(scores.cpu().tolist())
-            return [
-                tuple(per_mode[mode][i] for mode in active_modes)
-                for i in range(len(unique_pairs))
-            ]
+            req_dev = getattr(self, "_requested_device", None)
+            if req_dev is not None:
+                run_plan = plan_execution(
+                    self.capabilities(),
+                    device=req_dev,
+                    num_workers=getattr(self, "_requested_num_workers", "auto"),
+                    batch_size=self.batch_size,
+                    workload_size=len(unique_pairs),
+                    predictor_name=type(self).__name__,
+                    log_plan=False,
+                )
+                self.execution_plan = run_plan
+                devices = run_plan.devices
+            else:
+                devices = (self.device,)
+            return shard_across_devices(
+                unique_pairs,
+                devices,
+                lambda dev, shard: self._score_unique_on_device(
+                    shard, dev, active_modes
+                ),
+            )
 
         pair_keys = list(zip(peptides, allele_keys, strict=True))
         expanded = deduplicate_batch(pair_keys, _score_unique)
@@ -486,7 +522,7 @@ class CapHLA_EL(CapHLA):
 
     def __init__(
             self, alleles, caphla_path=None, device="auto", batch_size="auto",
-            rank_calibrator=None):
+            num_workers="auto", rank_calibrator=None):
         CapHLA.__init__(
             self,
             alleles=alleles,
@@ -494,6 +530,7 @@ class CapHLA_EL(CapHLA):
             caphla_path=caphla_path,
             device=device,
             batch_size=batch_size,
+            num_workers=num_workers,
             rank_calibrator=rank_calibrator)
 
 
@@ -510,11 +547,13 @@ class CapHLA_BA(CapHLA):
         }
 
     def __init__(
-            self, alleles, caphla_path=None, device="auto", batch_size="auto"):
+            self, alleles, caphla_path=None, device="auto", batch_size="auto",
+            num_workers="auto"):
         CapHLA.__init__(
             self,
             alleles=alleles,
             mode="ba",
             caphla_path=caphla_path,
             device=device,
-            batch_size=batch_size)
+            batch_size=batch_size,
+            num_workers=num_workers)

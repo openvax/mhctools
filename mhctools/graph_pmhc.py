@@ -52,7 +52,7 @@ from ._validation import (
 )
 from .allele_normalization import parse_allele
 from .artifacts import resolve_artifact_path
-from .hardware import GIB, PredictorCapabilities, plan_execution
+from .hardware import GIB, PredictorCapabilities, plan_execution, shard_across_devices
 from .optional_backend import ModelIdentity, sha256_file
 from .pred import (
     Kind,
@@ -714,6 +714,7 @@ class GraphPMHC(NewModelPredictorMixin):
             graph_pmhc_path=None,
             device="auto",
             batch_size="auto",
+            num_workers="auto",
             rank_calibrator=None,
             data_dir=None):
         alleles = split_allele_inputs(alleles)
@@ -729,6 +730,7 @@ class GraphPMHC(NewModelPredictorMixin):
         plan = plan_execution(
             self.capabilities(),
             device=device,
+            num_workers=num_workers,
             batch_size=batch_size,
             predictor_name=type(self).__name__,
         )
@@ -737,8 +739,11 @@ class GraphPMHC(NewModelPredictorMixin):
         self.graph_pmhc_home = resolve_artifact_path(
             "graph-pmhc", explicit=graph_pmhc_path, data_dir=data_dir
         )
+        self._requested_device = device
+        self._requested_num_workers = num_workers
         self.execution_plan = plan
         self.device = plan.device
+        self.num_workers = plan.num_workers
         self.batch_size: int = plan.batch_size
         self.rank_calibrator = rank_calibrator if isinstance(rank_calibrator, RankCalibrator) else None
         self.predictor_version = GRAPH_PMHC_REVISION
@@ -763,6 +768,7 @@ class GraphPMHC(NewModelPredictorMixin):
         self._allele_meta = deduped
         self._torch: Any = None
         self._model: Any = None
+        self._edge_lock = threading.Lock()
         self._edge_cache: dict[tuple[int, int, int, int, int], tuple[list[int], list[int], list[list[float]]]] = {}
         self.last_qc: pd.DataFrame | None = None
 
@@ -778,22 +784,21 @@ class GraphPMHC(NewModelPredictorMixin):
             }
         }
 
-    def _ensure_loaded(self):
-        if self._model is not None:
-            return
+    def _load_model_for_device(self, device_str: str):
+        if device_str == self.device and self._model is not None and self._torch is not None:
+            return self._torch, self._model
         try:
             import torch
         except ImportError as error:
             raise ImportError("GraphPMHC requires PyTorch; install torch") from error
 
-        device = torch.device(self.device)
+        device = torch.device(device_str)
         cache_key = (os.path.realpath(self.graph_pmhc_home), str(device))
         with _CACHE_LOCK:
             cached = _MODEL_CACHE.get(cache_key)
         if cached is not None:
-            self._model = cached
             self._torch = torch
-            return
+            return torch, cached
 
         ckpt_path = self.graph_pmhc_home / "models" / "baseline_model" / "model_final.pth"
         state_dict = _load_graph_pmhc_state_dict(ckpt_path, torch, device)
@@ -801,8 +806,16 @@ class GraphPMHC(NewModelPredictorMixin):
         model.load_state_dict(state_dict, strict=True)
         model.eval()
         with _CACHE_LOCK:
-            self._model = _MODEL_CACHE.setdefault(cache_key, model)
+            cached = _MODEL_CACHE.setdefault(cache_key, model)
         self._torch = torch
+        return torch, cached
+
+    def _ensure_loaded(self):
+        if self._model is not None:
+            return
+        torch_mod, model = self._load_model_for_device(self.device)
+        self._torch = torch_mod
+        self._model = model
 
     def _check_peptides(self, peptides: list[str]) -> None:
         for idx, peptide in enumerate(peptides):
@@ -842,9 +855,10 @@ class GraphPMHC(NewModelPredictorMixin):
             locus_idx: int,
             core_start: int):
         key = (peptide_length, nflank_length, cflank_length, locus_idx, core_start)
-        cached = self._edge_cache.get(key)
+        with self._edge_lock:
+            cached = self._edge_cache.get(key)
         if cached is None:
-            cached = _build_core_edges(
+            built = _build_core_edges(
                 self._mhc_adj,
                 self._mhc_lens,
                 peptide_length,
@@ -853,17 +867,16 @@ class GraphPMHC(NewModelPredictorMixin):
                 locus_idx,
                 core_start,
             )
-            self._edge_cache[key] = cached
+            with self._edge_lock:
+                cached = self._edge_cache.setdefault(key, built)
         return cached
 
-    def _score_unique(
+    def _score_unique_on_device(
             self,
-            unique_items: list[tuple[str, int, str, str, str]]) -> list[tuple[float, int]]:
-        self._ensure_loaded()
-        torch_mod = self._torch
-        model = self._model
-        assert torch_mod is not None and model is not None
-        device = torch_mod.device(self.device)
+            unique_items: list[tuple[str, int, str, str, str]],
+            device_str: str) -> list[tuple[float, int]]:
+        torch_mod, model = self._load_model_for_device(device_str)
+        device = torch_mod.device(device_str)
 
         results: list[tuple[float, int]] = []
         with torch_mod.no_grad():
@@ -923,6 +936,31 @@ class GraphPMHC(NewModelPredictorMixin):
                     best_core = int(np.argmax(core_logits))
                     results.append((float(core_logits[best_core]), best_core))
         return results
+
+    def _score_unique(
+            self,
+            unique_items: list[tuple[str, int, str, str, str]]) -> list[tuple[float, int]]:
+        self._ensure_loaded()
+        req_dev = getattr(self, "_requested_device", None)
+        if req_dev is not None:
+            run_plan = plan_execution(
+                self.capabilities(),
+                device=req_dev,
+                num_workers=getattr(self, "_requested_num_workers", "auto"),
+                batch_size=self.batch_size,
+                workload_size=len(unique_items),
+                predictor_name=type(self).__name__,
+                log_plan=False,
+            )
+            self.execution_plan = run_plan
+            devices = run_plan.devices
+        else:
+            devices = (self.device,)
+        return shard_across_devices(
+            unique_items,
+            devices,
+            lambda dev, shard: self._score_unique_on_device(shard, dev),
+        )
 
     def _score_pairs_detailed(
             self,

@@ -47,7 +47,7 @@ from ._validation import (
 from .allele_formats import netmhciipan_allele_name
 from .allele_normalization import parse_allele
 from .artifacts import artifact_status, data_path, managed_path
-from .hardware import GIB, PredictorCapabilities, plan_execution
+from .hardware import GIB, PredictorCapabilities, plan_execution, shard_across_devices
 from .mhcseqs_alleles import load_mhcseqs_catalog, pseudoseq_spec_name
 from .model_bundles import BUNDLES
 from .optional_backend import ModelIdentity, sha256_file
@@ -612,6 +612,7 @@ class AEGIS(NewModelPredictorMixin):
             pseudosequence_path: str | Path | None = None,
             device: str = "auto",
             batch_size: int | str = "auto",
+            num_workers: int | str = "auto",
             rank_calibrator: RankCalibrator | bool | None = None,
             data_dir: str | Path | None = None):
         alleles = split_allele_inputs(alleles)
@@ -640,6 +641,7 @@ class AEGIS(NewModelPredictorMixin):
         plan = plan_execution(
             self.capabilities(),
             device=device,
+            num_workers=num_workers,
             batch_size=batch_size,
             predictor_name=type(self).__name__,
         )
@@ -647,8 +649,11 @@ class AEGIS(NewModelPredictorMixin):
 
         self.variant = variant
         self.seeds = seed_tuple
+        self._requested_device = device
+        self._requested_num_workers = num_workers
         self.execution_plan = plan
         self.device = plan.device
+        self.num_workers = plan.num_workers
         self.batch_size: int = plan.batch_size
         self.data_dir = data_dir
         self._pseudosequences = dict(pseudosequences) if pseudosequences is not None else None
@@ -696,15 +701,15 @@ class AEGIS(NewModelPredictorMixin):
             f"alleles={self.alleles}, {loaded})"
         )
 
-    def _ensure_loaded(self) -> None:
-        if self._models is not None and self._torch is not None:
-            return
+    def _load_models_for_device(self, device_str: str) -> tuple[Any, list[Any]]:
+        if device_str == self.device and self._models is not None and self._torch is not None:
+            return self._torch, self._models
         import torch
 
         try:
-            target_device = torch.device(self.device)
+            target_device = torch.device(device_str)
         except (RuntimeError, TypeError, ValueError) as exc:
-            raise ValueError(f"Invalid PyTorch device {self.device!r}: {exc}") from exc
+            raise ValueError(f"Invalid PyTorch device {device_str!r}: {exc}") from exc
 
         ckpt_keys = tuple(os.path.realpath(path) for path in self._checkpoint_paths)
         cache_key = (ckpt_keys, str(target_device))
@@ -728,7 +733,14 @@ class AEGIS(NewModelPredictorMixin):
             with _CACHE_LOCK:
                 cached = _MODEL_CACHE.setdefault(cache_key, loaded_models)
         self._torch = torch
-        self._models = cached
+        return torch, cached
+
+    def _ensure_loaded(self) -> None:
+        if self._models is not None and self._torch is not None:
+            return
+        torch_mod, models = self._load_models_for_device(self.device)
+        self._torch = torch_mod
+        self._models = models
 
     def _validate_peptide(self, peptide: str, index: int) -> str:
         if len(peptide) < AEGIS_MIN_PEPTIDE_LENGTH or len(peptide) > AEGIS_MAX_PEPTIDE_LENGTH:
@@ -749,15 +761,11 @@ class AEGIS(NewModelPredictorMixin):
             )
         return peptide
 
-    def _score_unique_pairs(
+    def _score_unique_pairs_on_device(
             self,
-            unique_keys: list[tuple[str, str]]) -> list[tuple[float, float]]:
-        """Run batched ensemble inference over unique ``(peptide, pseudoseq)`` pairs."""
-        self._ensure_loaded()
-        assert self._torch is not None
-        assert self._models is not None
-        torch = self._torch
-        models = self._models
+            unique_keys: list[tuple[str, str]],
+            device_str: str) -> list[tuple[float, float]]:
+        torch, models = self._load_models_for_device(device_str)
         target_device = next(models[0].parameters()).device
 
         encoded = [_encode_aegis_pair(pep, pseq) for pep, pseq in unique_keys]
@@ -781,6 +789,32 @@ class AEGIS(NewModelPredictorMixin):
                 mean_scores.extend(float(x) for x in batch_mean)
                 std_scores.extend(float(x) for x in batch_std)
         return list(zip(mean_scores, std_scores, strict=True))
+
+    def _score_unique_pairs(
+            self,
+            unique_keys: list[tuple[str, str]]) -> list[tuple[float, float]]:
+        """Run batched ensemble inference over unique ``(peptide, pseudoseq)`` pairs."""
+        self._ensure_loaded()
+        req_dev = getattr(self, "_requested_device", None)
+        if req_dev is not None:
+            run_plan = plan_execution(
+                self.capabilities(),
+                device=req_dev,
+                num_workers=getattr(self, "_requested_num_workers", "auto"),
+                batch_size=self.batch_size,
+                workload_size=len(unique_keys),
+                predictor_name=type(self).__name__,
+                log_plan=False,
+            )
+            self.execution_plan = run_plan
+            devices = run_plan.devices
+        else:
+            devices = (self.device,)
+        return shard_across_devices(
+            unique_keys,
+            devices,
+            lambda dev, shard: self._score_unique_pairs_on_device(shard, dev),
+        )
 
     def _predict_pairs_internal(
             self,
