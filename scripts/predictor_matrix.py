@@ -278,7 +278,7 @@ ROWS = [
          classes=["ERAMER"], cli=["eramer"],
          kinds=["erap_trimming"], mhc_class="none (class I context)",
          inputs="9-16mer precursors, or 8-15mer epitopes + N-flanks (k=3..4)", lengths="8-15 (flanked) / 9-16 (precursors)",
-         artifact="eramer", install="`mhctools fetch eramer` + `openpyxl`",
+         artifact="eramer", install="`mhctools fetch eramer`",
          license="open", page="predictors/processing.md#eramer"),
 
     dict(family="foreignness", name="WEIRDO",

@@ -44,7 +44,9 @@ tool for prediction of ERAP1 enzyme trimming".
 
 from collections import defaultdict
 from dataclasses import replace
-import importlib
+from xml.etree import ElementTree as ET
+import posixpath
+import zipfile
 
 from ._validation import scan_lengths, validate_flank_length
 from .artifacts import resolve_artifact_path
@@ -73,21 +75,110 @@ _AGGREGATIONS = ("mean", "max")
 
 _PWM_CACHE: dict[tuple[str, int, int, int, int, int], dict[int, dict[str, tuple[float, ...]]]] = {}
 
+_MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+
+def read_xlsx_sheet_rows(xlsx_path, sheet_name):
+    """Read one worksheet of an ``.xlsx`` archive using only the stdlib.
+
+    Returns ``{row_number: {column_number: value}}`` with 1-based row and
+    column numbers (``A`` is column 1). Shared strings, inline strings and
+    numeric cells are returned as ``str`` and ``float`` respectively; blank
+    cells and formula cells without a cached value are omitted.
+
+    Parameters
+    ----------
+    xlsx_path : str or os.PathLike
+        Path to the ``.xlsx`` workbook.
+    sheet_name : str
+        Exact worksheet name as declared in ``xl/workbook.xml``.
+
+    Returns
+    -------
+    dict of int to dict of int to str or float
+        Non-empty rows keyed by row number, each mapping 1-based column
+        numbers to cell values.
+
+    Raises
+    ------
+    ValueError
+        If the named sheet or its workbook relationship is missing.
+    """
+    with zipfile.ZipFile(xlsx_path) as archive:
+        workbook = ET.fromstring(archive.read("xl/workbook.xml"))
+        sheet_ids = {
+            sheet.get("name"): sheet.get("{%s}id" % _REL_NS)
+            for sheet in workbook.findall(
+                "{%s}sheets/{%s}sheet" % (_MAIN_NS, _MAIN_NS))
+        }
+        if sheet_name not in sheet_ids:
+            raise ValueError("%s is missing sheet %r" % (xlsx_path, sheet_name))
+        rel_id = sheet_ids[sheet_name]
+        rels = ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
+        target = None
+        for rel in rels.findall("{%s}Relationship" % _PKG_REL_NS):
+            if rel.get("Id") == rel_id:
+                target = rel.get("Target")
+                break
+        if not target:
+            raise ValueError(
+                "%s has no relationship for sheet %r" % (xlsx_path, sheet_name))
+        sheet_part = (
+            target.lstrip("/") if target.startswith("/")
+            else posixpath.normpath(posixpath.join("xl", target))
+        )
+        shared = []
+        if "xl/sharedStrings.xml" in archive.namelist():
+            strings_xml = ET.fromstring(archive.read("xl/sharedStrings.xml"))
+            shared = [
+                "".join(node.text or "" for node in si.iter("{%s}t" % _MAIN_NS))
+                for si in strings_xml.findall("{%s}si" % _MAIN_NS)
+            ]
+        sheet_xml = ET.fromstring(archive.read(sheet_part))
+        rows = {}
+        for row_el in sheet_xml.findall(
+                "{%s}sheetData/{%s}row" % (_MAIN_NS, _MAIN_NS)):
+            row_ref = row_el.get("r")
+            if row_ref is None:
+                continue
+            row_number = int(row_ref)
+            values = {}
+            for cell in row_el.findall("{%s}c" % _MAIN_NS):
+                ref = cell.get("r") or ""
+                col_letters = "".join(ch for ch in ref if ch.isalpha())
+                column = 0
+                for ch in col_letters:
+                    column = column * 26 + (ord(ch) - ord("A") + 1)
+                cell_type = cell.get("t")
+                if cell_type == "inlineStr":
+                    value = "".join(
+                        node.text or "" for node in cell.iter("{%s}t" % _MAIN_NS))
+                else:
+                    v = cell.find("{%s}v" % _MAIN_NS)
+                    if v is None or v.text is None:
+                        continue
+                    if cell_type == "s":
+                        value = shared[int(v.text)]
+                    elif cell_type in ("str", "e", "b"):
+                        value = v.text
+                    else:
+                        value = float(v.text)
+                if column:
+                    values[column] = value
+            if values:
+                rows[row_number] = values
+        return rows
+
 
 def load_pwm(pwm_path):
     """Load ERAMER's PWM into ``{length: {amino_acid: [weight_per_position]}}``.
 
-    Reads the ``Length 9`` .. ``Length 16`` sheets using streaming row
-    iteration (``iter_rows(values_only=True)``) and caches parsed matrices
-    keyed by file path + stat metadata.
+    Reads the ``Length 9`` .. ``Length 16`` sheets from ``PWM.xlsx`` with the
+    standard library OOXML reader :func:`read_xlsx_sheet_rows` and caches
+    parsed matrices keyed by file path + stat metadata.
     """
-    try:
-        openpyxl = importlib.import_module("openpyxl")
-    except ImportError as e:
-        raise ImportError(
-            "Reading ERAMER's PWM.xlsx requires openpyxl (`pip install "
-            "openpyxl`).") from e
-
     import os
 
     resolved = os.path.realpath(os.path.expanduser(str(pwm_path)))
@@ -104,34 +195,33 @@ def load_pwm(pwm_path):
     except OSError:
         stat_key = None
 
-    workbook = openpyxl.load_workbook(pwm_path, data_only=True, read_only=True)
     weights_by_length = {}
-    try:
-        for length in _PWM_LENGTHS:
-            sheet_name = "Length %d" % length
-            if sheet_name not in workbook.sheetnames:
+    for length in _PWM_LENGTHS:
+        sheet_name = "Length %d" % length
+        rows = read_xlsx_sheet_rows(pwm_path, sheet_name)
+        aa_weights = {}
+        # 20 amino-acid rows: rows 2..21, letter in col 2 (B), the L
+        # per-position weights in cols 3..(2 + length) (C onwards).
+        for row_number in range(2, 22):
+            row = rows.get(row_number)
+            if not row:
+                continue
+            aa = str(row.get(2, "")).strip().upper()
+            if not aa:
+                continue
+            try:
+                aa_weights[aa] = tuple(
+                    float(row[col]) for col in range(3, 3 + length))
+            except (KeyError, TypeError, ValueError) as e:
                 raise ValueError(
-                    "ERAMER PWM.xlsx is missing sheet %r" % sheet_name)
-            worksheet = workbook[sheet_name]
-            aa_weights = {}
-            # 20 amino-acid rows: openpyxl rows 2..21, letter in col 2, the L
-            # per-position weights in cols 3..(2 + length).
-            for row_values in worksheet.iter_rows(
-                min_row=2, max_row=21, min_col=2, max_col=2 + length,
-                values_only=True,
-            ):
-                if not row_values or not row_values[0]:
-                    continue
-                aa = str(row_values[0]).strip().upper()
-                aa_weights[aa] = tuple(float(row_values[1 + pos]) for pos in range(length))
-            missing = _VALID_AMINO_ACIDS - set(aa_weights)
-            if missing:
-                raise ValueError(
-                    "ERAMER PWM sheet %r missing amino acid(s): %s"
-                    % (sheet_name, "".join(sorted(missing))))
-            weights_by_length[length] = aa_weights
-    finally:
-        workbook.close()
+                    "ERAMER PWM sheet %r has incomplete weights in row %d"
+                    % (sheet_name, row_number)) from e
+        missing = _VALID_AMINO_ACIDS - set(aa_weights)
+        if missing:
+            raise ValueError(
+                "ERAMER PWM sheet %r missing amino acid(s): %s"
+                % (sheet_name, "".join(sorted(missing))))
+        weights_by_length[length] = aa_weights
     if stat_key is not None:
         _PWM_CACHE[stat_key] = weights_by_length
     return {

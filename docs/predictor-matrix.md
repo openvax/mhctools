@@ -350,7 +350,7 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 - CLI names: `eramer`
 - Prediction kinds: `erap_trimming`
 - Default scanning lengths: 8-15 (flanked) / 9-16 (precursors)
-- Installation: `mhctools fetch eramer` + `openpyxl`
+- Installation: `mhctools fetch eramer`
 - License: open
 
 ## Immunogenicity

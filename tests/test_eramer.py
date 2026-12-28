@@ -16,7 +16,7 @@
 
 The trimming-cascade math is tested binary-free with a synthetic PWM. The
 end-to-end tests run only when an ERAMER checkout with ``PWM.xlsx`` is available
-(``ERAMER_HOME``) and openpyxl is installed.
+(``ERAMER_HOME``).
 """
 
 from pathlib import Path
@@ -91,22 +91,16 @@ def test_peptide_validation(stub_predictor):
         stub_predictor.predict(["GGGGGVVVVBX"])       # 11-mer, bad residues
 
 
-# --- end-to-end (requires an ERAMER checkout + openpyxl) --------------------
+# --- end-to-end (requires an ERAMER checkout) -------------------------------
 
 try:
     ERAMER_HOME = str(Path(resolve_artifact_path("eramer")).parent)
 except FileNotFoundError:
     ERAMER_HOME = None
-try:
-    import openpyxl  # noqa: F401
-    _has_openpyxl = True
-except ImportError:
-    _has_openpyxl = False
 
 requires_eramer = pytest.mark.skipif(
-    not (ERAMER_HOME and _has_openpyxl),
-    reason="ERAMER not installed (set ERAMER_HOME to a clone with PWM.xlsx; "
-           "needs openpyxl)")
+    not ERAMER_HOME,
+    reason="ERAMER not installed (set ERAMER_HOME to a clone with PWM.xlsx)")
 
 
 @pytest.mark.requires_external_tool
@@ -246,3 +240,179 @@ def test_eramer_end_to_end_flanked():
     assert res.erap_trimming is not None
     assert res.erap_trimming.n_flank == "SGLEQLK"
     assert -2.0 < res.erap_trimming.score < 2.0
+# --- stdlib OOXML reader (no openpyxl dependency) ---------------------------
+
+_AAS = "ACDEFGHIKLMNPQRSTVWY"
+
+
+def _col_letters(index):
+    letters = ""
+    while index:
+        index, rem = divmod(index - 1, 26)
+        letters = chr(ord("A") + rem) + letters
+    return letters
+
+
+def _write_pwm_xlsx(path, sheets, use_shared_strings=True):
+    """Write a minimal valid OOXML workbook with the given sheet cell dicts.
+
+    ``sheets`` maps sheet name to ``{row: {column: value}}`` (1-based). String
+    cells are written either as shared strings or inline strings; numeric
+    values are written as plain ``<v>`` elements.
+    """
+    import zipfile
+    from xml.sax.saxutils import escape
+
+    names = list(sheets)
+    shared = []
+    shared_index = {}
+
+    def string_cell(value, column, row):
+        ref = "%s%d" % (_col_letters(column), row)
+        text = escape(str(value))
+        if use_shared_strings:
+            if value not in shared_index:
+                shared_index[value] = len(shared)
+                shared.append(value)
+            return '<c r="%s" t="s"><v>%d</v></c>' % (ref, shared_index[value])
+        return '<c r="%s" t="inlineStr"><is><t>%s</t></is></c>' % (ref, text)
+
+    sheet_parts = []
+    for name in names:
+        rows_xml = []
+        for row, cells in sorted(sheets[name].items()):
+            cell_xml = []
+            for column, value in sorted(cells.items()):
+                if isinstance(value, str):
+                    cell_xml.append(string_cell(value, column, row))
+                else:
+                    ref = "%s%d" % (_col_letters(column), row)
+                    cell_xml.append('<c r="%s"><v>%s</v></c>' % (ref, value))
+            rows_xml.append('<row r="%d">%s</row>' % (row, "".join(cell_xml)))
+        sheet_parts.append(
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            '<sheetData>%s</sheetData></worksheet>' % "".join(rows_xml))
+
+    workbook_sheets = "".join(
+        '<sheet name="%s" sheetId="%d" r:id="rId%d"/>'
+        % (escape(name), idx, idx) for idx, name in enumerate(names, start=1))
+    workbook_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+        ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets>%s</sheets></workbook>' % workbook_sheets)
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        + "".join(
+            '<Relationship Id="rId%d"'
+            ' Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"'
+            ' Target="worksheets/sheet%d.xml"/>' % (idx, idx)
+            for idx in range(1, len(names) + 1))
+        + "</Relationships>")
+    shared_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        + "".join("<si><t>%s</t></si>" % escape(s) for s in shared) + "</sst>")
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml"'
+        ' ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        + "".join(
+            '<Override PartName="/xl/worksheets/sheet%d.xml"'
+            ' ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            % idx for idx in range(1, len(names) + 1))
+        + "</Types>")
+
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("[Content_Types].xml", content_types)
+        archive.writestr("xl/workbook.xml", workbook_xml)
+        archive.writestr("xl/_rels/workbook.xml.rels", rels_xml)
+        if use_shared_strings:
+            archive.writestr("xl/sharedStrings.xml", shared_xml)
+        for idx, part in enumerate(sheet_parts, start=1):
+            archive.writestr("xl/worksheets/sheet%d.xml" % idx, part)
+
+
+def _synthetic_pwm_sheets(weight=lambda length, aa_idx, pos: (aa_idx + pos) * 0.01):
+    sheets = {}
+    for length in range(9, 17):
+        cells = {1: {1: "index", 2: "aa"}}
+        cells[1].update({2 + pos: str(pos + 1) for pos in range(length)})
+        for aa_idx, aa in enumerate(_AAS):
+            cells[2 + aa_idx] = {1: aa_idx, 2: aa}
+            cells[2 + aa_idx].update({
+                3 + pos: weight(length, aa_idx, pos) for pos in range(length)})
+        sheets["Length %d" % length] = cells
+    return sheets
+
+
+def test_load_pwm_without_openpyxl_shared_and_inline_strings(tmp_path, monkeypatch):
+    import builtins
+    from mhctools.eramer import _PWM_CACHE, load_pwm, read_xlsx_sheet_rows
+
+    # Simulate an environment without openpyxl installed.
+    real_import = builtins.__import__
+    def blocked_import(name, *args, **kwargs):
+        if name == "openpyxl" or name.startswith("openpyxl."):
+            raise ImportError("No module named 'openpyxl'")
+        return real_import(name, *args, **kwargs)
+    monkeypatch.setattr(builtins, "__import__", blocked_import)
+
+    for shared in (True, False):
+        path = tmp_path / ("pwm_shared_%s.xlsx" % shared)
+        _write_pwm_xlsx(path, _synthetic_pwm_sheets(), use_shared_strings=shared)
+        assert read_xlsx_sheet_rows(path, "Length 9")[2][2] == "A"
+        _PWM_CACHE.clear()
+        weights = load_pwm(path)
+        assert set(weights) == set(range(9, 17))
+        assert set(weights[9]) == set(_AAS)
+        assert weights[9]["A"][0] == pytest.approx(0.0)
+        assert weights[16]["Y"][15] == pytest.approx((19 + 15) * 0.01)
+        assert load_pwm(path) == weights
+        assert len(_PWM_CACHE) == 1
+
+
+def test_load_pwm_without_openpyxl_end_to_end_prediction(tmp_path, monkeypatch):
+    import builtins
+    real_import = builtins.__import__
+    def blocked_import(name, *args, **kwargs):
+        if name == "openpyxl" or name.startswith("openpyxl."):
+            raise ImportError("No module named 'openpyxl'")
+        return real_import(name, *args, **kwargs)
+    monkeypatch.setattr(builtins, "__import__", blocked_import)
+
+    path = tmp_path / "PWM.xlsx"
+    _write_pwm_xlsx(path, _synthetic_pwm_sheets(
+        weight=lambda length, aa_idx, pos: length / 100.0))
+    predictor = ERAMER(pwm_path=str(path))
+    (result,) = predictor.predict(["A" * 10])
+    # 10mer step = 0.10, 9mer step = 0.09; cascade mean = 0.095
+    assert result.erap_trimming.score == pytest.approx(0.095)
+
+
+def test_read_xlsx_sheet_rows_sparse_cells_and_missing_sheet(tmp_path):
+    from mhctools.eramer import read_xlsx_sheet_rows
+
+    path = tmp_path / "sparse.xlsx"
+    _write_pwm_xlsx(path, {
+        "Data": {2: {2: "B2", 5: 3.5}, 4: {1: "A4"}},
+    })
+    rows = read_xlsx_sheet_rows(path, "Data")
+    assert rows == {2: {2: "B2", 5: 3.5}, 4: {1: "A4"}}
+    with pytest.raises(ValueError, match="missing sheet"):
+        read_xlsx_sheet_rows(path, "Length 9")
+
+
+def test_read_xlsx_sheet_rows_rejects_corrupt_archive(tmp_path):
+    import zipfile
+    from mhctools.eramer import read_xlsx_sheet_rows
+
+    bad = tmp_path / "corrupt.xlsx"
+    bad.write_bytes(b"not a real xlsx file at all")
+    with pytest.raises(zipfile.BadZipFile, match="zip file"):
+        read_xlsx_sheet_rows(bad, "Length 9")
