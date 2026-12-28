@@ -29,8 +29,9 @@ Both alignment-based predictors are scientifically distinct from
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 import math
-from numbers import Real
+from numbers import Integral, Real
 import os
 from pathlib import Path
 from typing import Iterable
@@ -40,16 +41,19 @@ import numpy as np
 from .allele_normalization import normalize_allele_name_or_raw
 from .local_alignment import (
     BLOSUM62_AMINO_ACIDS,
-    ProteomeSeedIndex,
     ReferenceAlignmentIndex,
+    _effective_gap_open,
     boltzmann_dissimilarity,
     boltzmann_recognition_potential,
+    get_cached_proteome_seed_index,
     load_reference_sequences,
 )
 from .model_bundles import BUNDLES
 from .pred import Kind, MeasurementContext, PeptideResult, Prediction
 from .unsupported_residue import UnsupportedResidueError
 from .wrapper_base import AlleleFreePredictor, NewModelPredictorMixin
+
+logger = logging.getLogger(__name__)
 
 CANONICAL_AMINO_ACIDS = frozenset(BLOSUM62_AMINO_ACIDS)
 
@@ -190,9 +194,14 @@ class IEDBForeignness(AlleleFreePredictor):
 
         self.k = _validate_finite_float(k, "k", min_value=0.0, min_exclusive=True)
         self.a = _validate_finite_float(a, "a")
+        _effective_gap_open(gap_open, gap_extend, gap_convention)
         self.gap_open = int(gap_open)
         self.gap_extend = int(gap_extend)
         self.gap_convention = gap_convention
+        if isinstance(min_peptide_length, bool) or not isinstance(min_peptide_length, Integral):
+            raise ValueError(f"min_peptide_length must be an integer, got {min_peptide_length!r}")
+        if isinstance(max_peptide_length, bool) or not isinstance(max_peptide_length, Integral):
+            raise ValueError(f"max_peptide_length must be an integer, got {max_peptide_length!r}")
         self.min_peptide_length = int(min_peptide_length)
         self.max_peptide_length = int(max_peptide_length)
         if self.min_peptide_length < 1 or self.max_peptide_length < self.min_peptide_length:
@@ -209,7 +218,8 @@ class IEDBForeignness(AlleleFreePredictor):
         """Exact parameters and reference-corpus SHA256 for reproducible caching."""
         return (
             f"luksza2017-R:k={self.k:g}:a={self.a:g}:"
-            f"gap={self.gap_convention}:ref={self.reference_sha256[:12]}"
+            f"gap={self.gap_convention}:go={self.gap_open}:ge={self.gap_extend}:"
+            f"ref={self.reference_sha256[:12]}"
         )
 
     def __str__(self) -> str:
@@ -444,7 +454,7 @@ class NeoantigenFitness(NewModelPredictorMixin):
         if hasattr(self.affinity_predictor, "predict"):
             results = self.affinity_predictor.predict(unique)
             affinities: dict[str, dict[str, float]] = {}
-            for pep, res in zip(unique, results):
+            for pep, res in zip(unique, results, strict=True):
                 by_allele: dict[str, list[float]] = {}
                 if hasattr(res, "preds"):
                     for pred in res.preds:
@@ -564,8 +574,15 @@ class NeoantigenFitness(NewModelPredictorMixin):
         aff_map = self._predict_affinities_by_allele(muts + refs)
         foreignness_results = self.foreignness_predictor.predict(muts)
         output: list[tuple[str, list[tuple[str, NeoantigenFitnessResult]]]] = []
-        for mut, ref, f_res in zip(muts, refs, foreignness_results):
-            foreignness = float(f_res.preds[0].score)
+        for mut, ref, f_res in zip(muts, refs, foreignness_results, strict=True):
+            foreignness_preds = [
+                pred for pred in f_res.preds
+                if pred.kind == Kind.foreignness and pred.score is not None
+            ]
+            if not foreignness_preds:
+                raise ValueError(
+                    f"foreignness_predictor did not return a Kind.foreignness score for {mut!r}")
+            foreignness = float(foreignness_preds[0].score)
             mut_by_allele = aff_map[mut]
             ref_by_allele = aff_map[ref]
             shared_alleles = [
@@ -576,6 +593,12 @@ class NeoantigenFitness(NewModelPredictorMixin):
                     f"No shared alleles between mutant {mut!r} "
                     f"({sorted(mut_by_allele)}) and reference {ref!r} "
                     f"({sorted(ref_by_allele)})")
+            dropped = sorted((set(mut_by_allele) | set(ref_by_allele)) - set(shared_alleles))
+            if dropped:
+                logger.warning(
+                    "NeoantigenFitness dropped non-overlapping allele(s) %s for "
+                    "peptide pair (%r, %r); keeping shared allele(s) %s",
+                    dropped, mut, ref, shared_alleles)
             per_allele = [
                 (
                     allele,
@@ -731,9 +754,16 @@ class SelfDissimilarity(AlleleFreePredictor):
 
         self.k = _validate_finite_float(k, "k", min_value=0.0, min_exclusive=True)
         self.a = _validate_finite_float(a, "a")
+        _effective_gap_open(gap_open, gap_extend, gap_convention)
         self.gap_open = int(gap_open)
         self.gap_extend = int(gap_extend)
         self.gap_convention = gap_convention
+        if isinstance(seed_threshold, bool) or not isinstance(seed_threshold, Integral):
+            raise ValueError(f"seed_threshold must be an integer, got {seed_threshold!r}")
+        if isinstance(min_peptide_length, bool) or not isinstance(min_peptide_length, Integral):
+            raise ValueError(f"min_peptide_length must be an integer, got {min_peptide_length!r}")
+        if isinstance(max_peptide_length, bool) or not isinstance(max_peptide_length, Integral):
+            raise ValueError(f"max_peptide_length must be an integer, got {max_peptide_length!r}")
         self.seed_threshold = int(seed_threshold)
         self.min_peptide_length = int(min_peptide_length)
         self.max_peptide_length = int(max_peptide_length)
@@ -744,15 +774,16 @@ class SelfDissimilarity(AlleleFreePredictor):
             source, expected_sha256=expected_sha256)
         self.reference_sha256 = sha256
         self.n_reference_proteins = len(sequences)
-        self._index = ProteomeSeedIndex(
-            sequences, seed_threshold=self.seed_threshold)
+        self._index = get_cached_proteome_seed_index(
+            sequences, sha256, seed_threshold=self.seed_threshold)
 
     @property
     def predictor_version(self) -> str:
         """Exact parameters and reference-proteome SHA256 for caching."""
         return (
             f"richman2019-dissimilarity:k={self.k:g}:a={self.a:g}:"
-            f"gap={self.gap_convention}:ref={self.reference_sha256[:12]}"
+            f"gap={self.gap_convention}:go={self.gap_open}:ge={self.gap_extend}:"
+            f"seed={self.seed_threshold}:ref={self.reference_sha256[:12]}"
         )
 
     def __str__(self) -> str:
@@ -878,7 +909,7 @@ def antigen_garnish_classify(
         foreignness_threshold, "foreignness_threshold",
         min_value=0.0, max_value=1.0)
 
-    if dai is None or (isinstance(dai, float) and np.isnan(dai)):
+    if dai is None or (isinstance(dai, (float, np.floating)) and np.isnan(dai)):
         return False
     dai_val = _validate_finite_float(dai, "dai", min_value=0.0)
     return bool(

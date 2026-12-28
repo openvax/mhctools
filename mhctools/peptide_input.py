@@ -441,6 +441,31 @@ def coerce_peptide_inputs(values):
     return result
 
 
+def coerce_peptide_inputs_with_errors(values):
+    """Coerce inputs, capturing per-string ``ValueError`` instead of failing early.
+
+    Non-string / non-``PeptideInput`` items still raise ``TypeError``. Each
+    returned tuple is ``(peptide_input_or_none, normalized_sequence, error_or_none)``.
+    """
+    if isinstance(values, (str, PeptideInput)):
+        values = [values]
+    records = []
+    for value in values:
+        if isinstance(value, PeptideInput):
+            records.append((value, value.sequence, None))
+        elif isinstance(value, str):
+            cleaned = value.strip().upper()
+            try:
+                item = PeptideInput(cleaned)
+            except ValueError as error:
+                records.append((None, cleaned, error))
+            else:
+                records.append((item, item.sequence, None))
+        else:
+            raise TypeError("Expected PeptideInput or peptide string")
+    return records
+
+
 def sequence_only_chemistry_error(peptide_input):
     """Reason a sequence-only natural-peptide model cannot score an input."""
     if peptide_input.n_term != "free":

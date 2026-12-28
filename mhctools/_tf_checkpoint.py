@@ -183,11 +183,17 @@ def _skip_protobuf_field(buf: bytes, pos: int, wire: int) -> int:
         _, pos = _read_varint(buf, pos)
         return pos
     if wire == 1:
+        if pos + 8 > len(buf):
+            raise ValueError("Truncated 64-bit protobuf field")
         return pos + 8
     if wire == 2:
         length, pos = _read_varint(buf, pos)
+        if length < 0 or pos + length > len(buf):
+            raise ValueError("Truncated length-delimited protobuf field")
         return pos + length
     if wire == 5:
+        if pos + 4 > len(buf):
+            raise ValueError("Truncated 32-bit protobuf field")
         return pos + 4
     raise ValueError("Unsupported protobuf wire type %d" % wire)
 
@@ -200,6 +206,8 @@ def _parse_tensor_shape(buf: bytes) -> tuple[int, ...]:
         field, wire = tag >> 3, tag & 7
         if field == 2 and wire == 2:
             dim_len, pos = _read_varint(buf, pos)
+            if dim_len < 0 or pos + dim_len > len(buf):
+                raise ValueError("Truncated TensorShapeProto dim message")
             dim_buf = buf[pos:pos + dim_len]
             pos += dim_len
             dpos = 0
@@ -244,6 +252,8 @@ def _parse_bundle_entry(buf: bytes) -> tuple[int, tuple[int, ...], int, int, int
             dtype, pos = _read_varint(buf, pos)
         elif field == 2 and wire == 2:
             sub_len, pos = _read_varint(buf, pos)
+            if sub_len < 0 or pos + sub_len > len(buf):
+                raise ValueError("Truncated BundleEntryProto shape message")
             shape = _parse_tensor_shape(buf[pos:pos + sub_len])
             pos += sub_len
         elif field == 3 and wire == 0:
@@ -302,8 +312,6 @@ def load_tf_checkpoint(prefix, keys=None) -> dict[str, np.ndarray]:
             num_shards = _parse_bundle_header(raw_val)
             continue
         name = raw_key.decode("utf-8", errors="strict")
-        if name.startswith("_"):
-            continue
         if want is not None and not want(name):
             continue
         entries[name] = _parse_bundle_entry(raw_val)

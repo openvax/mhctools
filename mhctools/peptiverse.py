@@ -88,7 +88,10 @@ from .optional_backend import (
     run_python_sidecar,
     sidecar_import_error,
 )
-from .peptide_input import coerce_peptide_inputs, sequence_only_chemistry_error
+from .peptide_input import (
+    coerce_peptide_inputs_with_errors,
+    sequence_only_chemistry_error,
+)
 from .pred import Kind, MeasurementContext, PeptideResult, Prediction
 from .unsupported_residue import UnsupportedResidueError
 from .wrapper_base import AlleleFreePredictor
@@ -379,6 +382,12 @@ class PeptiVerse(AlleleFreePredictor):
             max_peptide_length=PEPTIVERSE_MAX_PEPTIDE_LENGTH,
             allow_unverified_assets=False,
             subprocess_timeout=3600):
+        if (isinstance(max_peptide_length, bool)
+                or not isinstance(max_peptide_length, int)
+                or max_peptide_length < 1):
+            raise ValueError(
+                "max_peptide_length must be an integer in [1, %d] (got %r)"
+                % (PEPTIVERSE_MAX_PEPTIDE_LENGTH, max_peptide_length))
         if max_peptide_length > PEPTIVERSE_MAX_PEPTIDE_LENGTH:
             raise ValueError(
                 "ESM2 accepts at most %d residues; max_peptide_length cannot "
@@ -481,37 +490,49 @@ class PeptiVerse(AlleleFreePredictor):
         """
         if on_unsupported not in ("raise", "record"):
             raise ValueError("on_unsupported must be 'raise' or 'record'")
-        peptide_inputs = coerce_peptide_inputs(peptides)
-        errors = [self._input_error(item) for item in peptide_inputs]
-        if on_unsupported == "raise" and any(errors):
-            index = next(i for i, error in enumerate(errors) if error)
-            raise ValueError(f"Input {index} is unsupported: {errors[index]}")
-        supported = [
-            item for item, error in zip(peptide_inputs, errors) if not error]
-        if not peptide_inputs:
+        records = coerce_peptide_inputs_with_errors(peptides)
+        if not records:
             self.last_qc = pd.DataFrame()
             return []
 
-        if supported:
-            output = self._run_sidecar(
-                [item.sequence for item in supported])
+        errors = []
+        for item, _, coercion_error in records:
+            if coercion_error is not None:
+                errors.append(str(coercion_error))
+            else:
+                errors.append(self._input_error(item))
+
+        if on_unsupported == "raise" and any(errors):
+            index = next(i for i, error in enumerate(errors) if error)
+            coercion_error = records[index][2]
+            if coercion_error is not None:
+                raise coercion_error
+            raise ValueError(f"Input {index} is unsupported: {errors[index]}")
+
+        unique_supported = list(dict.fromkeys(
+            seq for (_, seq, _), error in zip(records, errors) if not error))
+        if unique_supported:
+            output = self._run_sidecar(unique_supported)
+            by_seq = {
+                row["peptide"]: row for row in output.to_dict("records")}
         else:
-            self.last_qc = pd.DataFrame()
-            output = pd.DataFrame(columns=["hours"])
-        hours = iter(output["hours"])
+            by_seq = {}
+
         identity = ModelIdentity(
             software_version=self.artifact_inventory.spec.developed_against,
             model_name=self._predictor_name(),
             weights_sha256=self.artifact_inventory.identity_sha256,
         ).identity_fields()
-        results = []
-        for peptide_input, error in zip(peptide_inputs, errors):
-            cache_key = prediction_cache_key(
-                peptide_input, self.artifact_inventory)
+        results, qc = [], []
+        for index, ((peptide_input, seq, _), error) in enumerate(
+                zip(records, errors)):
+            cache_key = (
+                prediction_cache_key(peptide_input, self.artifact_inventory)
+                if peptide_input is not None else None)
             if error:
                 prediction = Prediction(
                     kind=Kind.peptide_half_life,
-                    peptide=peptide_input.sequence,
+                    peptide=seq,
                     score=None,
                     predictor_name=self._predictor_name(),
                     predictor_version=self.predictor_version,
@@ -520,11 +541,25 @@ class PeptiVerse(AlleleFreePredictor):
                         status="unsupported", detail=error),
                     cache_key=cache_key,
                     **identity)
+                qc.append({
+                    "__mhctools_id": index,
+                    "input_index": index,
+                    "peptide": seq,
+                    "occurrence_id": (
+                        peptide_input.occurrence_id
+                        if peptide_input is not None else None),
+                    "status": "unsupported",
+                    "emb_tag": None,
+                    "uncertainty": None,
+                    "uncertainty_type": None,
+                    "reason": error,
+                })
             else:
-                value = next(hours)
+                row = by_seq[seq]
+                value = row["hours"]
                 prediction = Prediction(
                     kind=Kind.peptide_half_life,
-                    peptide=peptide_input.sequence,
+                    peptide=seq,
                     score=value,
                     value=value,
                     predictor_name=self._predictor_name(),
@@ -533,7 +568,21 @@ class PeptiVerse(AlleleFreePredictor):
                     measurement_context=self._measurement_context(),
                     cache_key=cache_key,
                     **identity)
+                qc.append({
+                    "__mhctools_id": index,
+                    "input_index": index,
+                    "peptide": seq,
+                    "occurrence_id": (
+                        peptide_input.occurrence_id
+                        if peptide_input is not None else None),
+                    "status": "available",
+                    "emb_tag": row.get("emb_tag"),
+                    "uncertainty": row.get("uncertainty"),
+                    "uncertainty_type": row.get("uncertainty_type"),
+                    "reason": None,
+                })
             results.append(PeptideResult(preds=(prediction,)))
+        self.last_qc = pd.DataFrame(qc)
         return results
 
     def _run_sidecar(self, peptide_list):
@@ -572,7 +621,6 @@ class PeptiVerse(AlleleFreePredictor):
 
         self.artifact_inventory = (
             self.artifact_inventory.with_inference_reproduced())
-        self.last_qc = output.drop(columns=["hours"])
         return output
 
 

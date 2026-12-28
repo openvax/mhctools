@@ -323,6 +323,17 @@ class NeoAgGBM(AlleleFreePredictor):
     def _default_pred_kind(self):
         return Kind.immunogenicity
 
+    @staticmethod
+    def _coerce_variant_positions(variant_positions, n_items: int):
+        if variant_positions is None:
+            return [None] * n_items
+        if isinstance(variant_positions, bool):
+            raise ValueError(
+                f"variant_positions must be an integer or sequence of integers, got {variant_positions!r}")
+        if isinstance(variant_positions, Integral):
+            return [int(variant_positions)] * n_items
+        return list(variant_positions)
+
     def _coerce_inputs(self, peptides, reference_peptides=None, variant_positions=None):
         if isinstance(peptides, str):
             if reference_peptides is None:
@@ -334,29 +345,38 @@ class NeoAgGBM(AlleleFreePredictor):
                 ref_list = [reference_peptides]
             else:
                 ref_list = list(reference_peptides)
-            if variant_positions is None:
-                pos_list = [None] * len(mut_list)
-            elif isinstance(variant_positions, Integral) and not isinstance(
-                    variant_positions, bool):
-                pos_list = [int(variant_positions)]
-            else:
-                pos_list = list(variant_positions)
+            pos_list = self._coerce_variant_positions(variant_positions, len(mut_list))
         else:
             items = list(peptides)
             if not items:
-                if reference_peptides is not None and len(list(reference_peptides)) != 0:
-                    raise ValueError(
-                        "reference_peptides length must match peptides length")
-                if variant_positions is not None and len(list(variant_positions)) != 0:
-                    raise ValueError(
-                        "variant_positions length must match peptides length")
+                if reference_peptides is not None:
+                    ref_items = (
+                        [reference_peptides]
+                        if isinstance(reference_peptides, str)
+                        else list(reference_peptides)
+                    )
+                    if len(ref_items) != 0:
+                        raise ValueError(
+                            "reference_peptides length must match peptides length")
+                if variant_positions is not None:
+                    if isinstance(variant_positions, bool):
+                        raise ValueError(
+                            f"variant_positions must be an integer or sequence of integers, got {variant_positions!r}")
+                    pos_items = (
+                        [int(variant_positions)]
+                        if isinstance(variant_positions, Integral)
+                        else list(variant_positions)
+                    )
+                    if len(pos_items) != 0:
+                        raise ValueError(
+                            "variant_positions length must match peptides length")
                 return []
             if reference_peptides is None:
                 # Expect tuples of (mut_peptide, ref_peptide) or
                 # (mut_peptide, ref_peptide, variant_position).
                 records = []
                 explicit_pos = (
-                    list(variant_positions)
+                    self._coerce_variant_positions(variant_positions, len(items))
                     if variant_positions is not None else None)
                 if explicit_pos is not None and len(explicit_pos) != len(items):
                     raise ValueError(
@@ -388,11 +408,7 @@ class NeoAgGBM(AlleleFreePredictor):
                 if isinstance(reference_peptides, str)
                 else list(reference_peptides)
             )
-            pos_list = (
-                [None] * len(mut_list)
-                if variant_positions is None
-                else list(variant_positions)
-            )
+            pos_list = self._coerce_variant_positions(variant_positions, len(mut_list))
 
         if len(mut_list) != len(ref_list):
             raise ValueError(

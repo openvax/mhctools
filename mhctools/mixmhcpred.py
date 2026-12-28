@@ -30,6 +30,7 @@ Upstream: https://github.com/GfellerLab/MixMHCpred
 
 from __future__ import annotations
 
+from contextlib import suppress
 import math
 from numbers import Real
 import os
@@ -606,10 +607,11 @@ class MixMHCpred(BasePredictor):
     def predict_detailed(self, peptides, output_dir=None, output_motifs=False):
         """Run allele-based prediction and retain every MixMHCpred output.
 
-        Set ``output_motifs=True`` and provide a new ``output_dir`` to retain
-        v3.0's motif matrices/images, peptide-length distributions, HTML, and
-        binding-prediction table. The method refuses an existing output path
-        because upstream deletes its output directory.
+        Provide a new ``output_dir`` to retain ``Binding_predictions.txt`` and
+        populate ``result.artifacts``. Set ``output_motifs=True`` alongside
+        ``output_dir`` to additionally retain v3.0's motif matrices/images,
+        peptide-length distributions, and HTML overview. The method refuses an
+        existing output path because upstream deletes its output directory.
         """
         peptide_list, _, _ = _check_flank_inputs(peptides)
         self._check_peptide_inputs(peptide_list)
@@ -628,14 +630,25 @@ class MixMHCpred(BasePredictor):
             self._require_v3("Motif generation")
 
         persistent_dir = (
-            self._validate_output_dir(output_dir) if output_motifs else None)
+            self._validate_output_dir(output_dir)
+            if output_dir is not None else None)
+        created_persistent_dir = False
         with TemporaryDirectory(prefix="mhctools-mixmhcpred-") as temp_dir:
             input_path = Path(temp_dir) / "peptides.txt"
             stdout_path = Path(temp_dir) / "stdout.txt"
             input_path.write_text("\n".join(peptide_list) + "\n")
-            output_path = (
-                Path(persistent_dir) if persistent_dir is not None
-                else Path(temp_dir) / "predictions.txt")
+            if output_motifs:
+                assert persistent_dir is not None
+                output_path = Path(persistent_dir)
+                prediction_path = output_path / "Binding_predictions.txt"
+            elif persistent_dir is not None:
+                Path(persistent_dir).mkdir(parents=True)
+                created_persistent_dir = True
+                output_path = Path(persistent_dir) / "Binding_predictions.txt"
+                prediction_path = output_path
+            else:
+                output_path = Path(temp_dir) / "predictions.txt"
+                prediction_path = output_path
             args = [
                 self.executable,
                 "-i", str(input_path),
@@ -644,16 +657,20 @@ class MixMHCpred(BasePredictor):
             ]
             if output_motifs:
                 args.extend(("-m", "1"))
-            stdout = self._run_command(args, stdout_path)
-            prediction_path = (
-                output_path / "Binding_predictions.txt"
-                if output_motifs else output_path)
+            try:
+                stdout = self._run_command(args, stdout_path)
+            except Exception:
+                if created_persistent_dir and persistent_dir is not None:
+                    with suppress(OSError):
+                        Path(persistent_dir).rmdir()
+                raise
             if not prediction_path.is_file():
                 raise RuntimeError(
                     "MixMHCpred exited without creating predictions at "
                     f"{prediction_path}. stdout: {stdout.strip()}")
             artifacts = (
-                _collect_artifacts(persistent_dir) if output_motifs else None)
+                _collect_artifacts(persistent_dir)
+                if persistent_dir is not None else None)
             result = parse_mixmhcpred_output(
                 prediction_path,
                 alleles=self.alleles,

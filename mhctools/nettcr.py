@@ -39,6 +39,7 @@ import numpy as np
 import pandas as pd
 
 from ._tflite_numpy import NumpyTFLiteInterpreter
+from ._validation import deduplicate_batch
 from .artifacts import resolve_artifact_path
 from .optional_backend import ModelIdentity
 from .unsupported_residue import UnsupportedResidueError
@@ -80,6 +81,19 @@ _BLOSUM50 = {aa: np.array(vec, dtype=np.float32) for aa, vec in _BLOSUM50_20AA.i
 # BLOSUM50/5 and padded positions become -1 (= -5 / 5).
 _PAD_VALUE = -5.0
 _NORM_FACTOR = 5.0
+_BLOSUM50_SCALED = {
+    aa: (vec / np.float32(_NORM_FACTOR)).astype(np.float32)
+    for aa, vec in _BLOSUM50.items()
+}
+_PAD_ROW_SCALED = np.full(20, _PAD_VALUE / _NORM_FACTOR, dtype=np.float32)
+_ASCII_TO_ROW = np.full(128, -1, dtype=np.int16)
+_SCALED_TABLE = np.vstack([
+    _BLOSUM50_SCALED[aa] for aa in _BLOSUM50_20AA
+] + [_PAD_ROW_SCALED]).astype(np.float32)
+_PAD_TABLE_INDEX = len(_BLOSUM50_20AA)
+for _row_i, _aa in enumerate(_BLOSUM50_20AA):
+    _ASCII_TO_ROW[ord(_aa)] = _row_i
+_VALID_AAS = frozenset(_BLOSUM50_20AA)
 
 # Per-feature maximum sequence lengths (from NetTCR-2.2 `src/predict.py`).
 _FEATURE_MAX_LEN = {
@@ -98,6 +112,21 @@ def _load_interpreter(model_path):
     return NumpyTFLiteInterpreter(model_path=model_path)
 
 
+def _clean_feature_seq(seq, feature, index):
+    if seq is None or (isinstance(seq, float) and np.isnan(seq)):
+        if feature == "pep":
+            raise ValueError("NetTCR peptide at index %d cannot be empty or NaN" % index)
+        return ""
+    if not isinstance(seq, str):
+        raise TypeError(
+            "NetTCR feature %r expected str at index %d, got %s"
+            % (feature, index, type(seq).__name__))
+    cleaned = seq.strip().upper()
+    if feature == "pep" and not cleaned:
+        raise ValueError("NetTCR peptide at index %d cannot be empty" % index)
+    return cleaned
+
+
 def _encode_feature(sequences, feature):
     """BLOSUM50-encode a list of sequences for one NetTCR feature.
 
@@ -107,29 +136,47 @@ def _encode_feature(sequences, feature):
     """
     max_len = _FEATURE_MAX_LEN[feature]
     n = len(sequences)
-    arr = _PAD_VALUE * np.ones((n, max_len, 20), dtype=np.float32)
-    for i, seq in enumerate(sequences):
-        seq = seq.upper()
+    if n == 0:
+        return np.empty((0, max_len, 20), dtype=np.float32)
+    idx_matrix = np.full((n, max_len), _PAD_TABLE_INDEX, dtype=np.int16)
+    for i, raw_seq in enumerate(sequences):
+        seq = _clean_feature_seq(raw_seq, feature, i)
         if len(seq) > max_len:
             raise ValueError(
                 "NetTCR feature %r max length is %d, got %d-mer %r"
                 % (feature, max_len, len(seq), seq))
-        for j, aa in enumerate(seq):
-            try:
-                arr[i, j] = _BLOSUM50[aa]
-            except KeyError:
-                invalid = sorted(set(seq) - set(_BLOSUM50))
-                raise UnsupportedResidueError(
-                    "Unknown amino acid %r in NetTCR feature %r sequence %r"
-                    % (aa, feature, seq),
-                    peptides=(seq,),
-                    residues=invalid,
-                    input_indices=(i,),
-                    field=feature,
-                    predictor_name="NetTCR",
-                ) from None
-    arr /= _NORM_FACTOR
-    return arr
+        if not seq:
+            continue
+        raw_bytes = seq.encode("latin-1", errors="replace")
+        codes = np.frombuffer(raw_bytes, dtype=np.uint8)
+        if int(np.max(codes)) >= 128:
+            invalid = sorted(set(seq) - _VALID_AAS)
+            bad_aa = invalid[0]
+            raise UnsupportedResidueError(
+                "Unknown amino acid %r in NetTCR feature %r sequence %r"
+                % (bad_aa, feature, seq),
+                peptides=(seq,),
+                residues=invalid,
+                input_indices=(i,),
+                field=feature,
+                predictor_name="NetTCR",
+            )
+        rows = _ASCII_TO_ROW[codes]
+        if (rows < 0).any():
+            bad_pos = int(np.flatnonzero(rows < 0)[0])
+            bad_aa = seq[bad_pos]
+            invalid = sorted(set(seq) - _VALID_AAS)
+            raise UnsupportedResidueError(
+                "Unknown amino acid %r in NetTCR feature %r sequence %r"
+                % (bad_aa, feature, seq),
+                peptides=(seq,),
+                residues=invalid,
+                input_indices=(i,),
+                field=feature,
+                predictor_name="NetTCR",
+            )
+        idx_matrix[i, : len(seq)] = rows
+    return _SCALED_TABLE[idx_matrix]
 
 
 class NetTCR:
@@ -223,7 +270,9 @@ class NetTCR:
     def _predict_raw(self, peptides, tcrs):
         """Score parallel lists of peptides and :class:`TCR` objects.
 
-        Returns a 1-D numpy array of ensemble-mean scores, one per pair.
+        Deduplicates identical ``(peptide, cdr1a..cdr3b)`` feature tuples
+        before running the 20-model TFLite ensemble and expands back to caller
+        order. Returns a 1-D numpy array of ensemble-mean scores.
         """
         n = len(peptides)
         if n == 0:
@@ -232,31 +281,52 @@ class NetTCR:
         interpreters = self._interpreters
         assert interpreters is not None
 
-        encoded = {"pep": _encode_feature(peptides, "pep")}
-        for key in ("a1", "a2", "a3", "b1", "b2", "b3"):
-            encoded[key] = _encode_feature(
-                [t.cdr_dict()[key] for t in tcrs], key)
+        cleaned_peps = [_clean_feature_seq(p, "pep", i) for i, p in enumerate(peptides)]
+        cdr_keys = ("a1", "a2", "a3", "b1", "b2", "b3")
+        cleaned_cdrs = []
+        for i, t in enumerate(tcrs):
+            d = t.cdr_dict()
+            cleaned_cdrs.append(tuple(
+                _clean_feature_seq(d[k], k, i) for k in cdr_keys
+            ))
 
-        total = np.zeros(n, dtype=np.float64)
-        for interpreter in interpreters:
-            inputs = interpreter.get_input_details()
-            output = interpreter.get_output_details()[0]
-            feed = {}
-            for det in inputs:
-                # NetTCR names inputs "serving_default_<feature>:0"; match by
-                # the trailing feature token rather than by tensor order.
-                key = det["name"].split(":")[0].split("_")[-1]
-                try:
-                    tensor = encoded[key]
-                except KeyError:
-                    raise ValueError(
-                        "NetTCR model has an unexpected input tensor %r "
-                        "(parsed feature %r); expected one of %s"
-                        % (det["name"], key, sorted(encoded))) from None
-                feed[det["index"]] = tensor
-            out = interpreter.run(feed)[output["index"]]
-            total += out.reshape(n)
-        return (total / len(interpreters)).astype(np.float32)
+        pair_keys = list(zip(cleaned_peps, cleaned_cdrs, strict=True))
+
+        def _score_unique(unique_items):
+            u_n = len(unique_items)
+            encoded = {"pep": _encode_feature([item[0] for item in unique_items], "pep")}
+            for pos, key in enumerate(cdr_keys):
+                encoded[key] = _encode_feature(
+                    [item[1][pos] for item in unique_items], key)
+            total = np.zeros(u_n, dtype=np.float64)
+            for interpreter in interpreters:
+                inputs = interpreter.get_input_details()
+                output = interpreter.get_output_details()[0]
+                feed = {}
+                for det in inputs:
+                    # NetTCR names inputs "serving_default_<feature>:0"; match by
+                    # the trailing feature token rather than by tensor order.
+                    key = det["name"].split(":")[0].split("_")[-1]
+                    try:
+                        tensor = encoded[key]
+                    except KeyError:
+                        raise ValueError(
+                            "NetTCR model has an unexpected input tensor %r "
+                            "(parsed feature %r); expected one of %s"
+                            % (det["name"], key, sorted(encoded))) from None
+                    feed[det["index"]] = tensor
+                out = interpreter.run(feed)[output["index"]]
+                total += out.reshape(u_n)
+            return (total / len(interpreters)).astype(np.float32).tolist()
+
+        # Run full validation on all input indices even when duplicates exist,
+        # so UnsupportedResidueError reports the exact failing input index.
+        _encode_feature(cleaned_peps, "pep")
+        for pos, key in enumerate(cdr_keys):
+            _encode_feature([row[pos] for row in cleaned_cdrs], key)
+
+        scores = deduplicate_batch(pair_keys, _score_unique)
+        return np.asarray(scores, dtype=np.float32)
 
     # ------------------------------------------------------------------
     # Public API
@@ -291,13 +361,19 @@ class NetTCR:
                 "NetTCR dataframe missing CDR column(s): %s"
                 % ", ".join(sorted(missing)))
 
+        # Read directly by column name so hyphens, spaces, dots, and Python
+        # keywords never break pandas itertuples() attribute renaming.
+        cdr_items = list(cdr_cols.items())
+        col_lists = [df[column].tolist() for _, column in cdr_items]
         tcrs = []
-        for row in df.itertuples(index=False):
-            row_values = row._asdict()
-            tcrs.append(TCR.from_dict({
-                cdr: row_values[column]
-                for cdr, column in cdr_cols.items()
-            }))
+        for row_vals in zip(*col_lists):
+            cleaned = {}
+            for (cdr, _), value in zip(cdr_items, row_vals):
+                if value is None or pd.isna(value):
+                    cleaned[cdr] = ""
+                else:
+                    cleaned[cdr] = str(value).strip().upper()
+            tcrs.append(TCR.from_dict(cleaned))
         return tcrs
 
     def predict_pairs(self, pairs):
@@ -314,7 +390,10 @@ class NetTCR:
             holding a single :class:`Prediction`.
         """
         pairs = list(pairs)
-        peptides = [pep for pep, _ in pairs]
+        peptides = [
+            _clean_feature_seq(pep, "pep", i)
+            for i, (pep, _) in enumerate(pairs)
+        ]
         tcrs = [tcr for _, tcr in pairs]
         for tcr in tcrs:
             if not isinstance(tcr, TCR):

@@ -378,11 +378,14 @@ def test_contextual_inputs_get_distinct_cache_keys_and_preserve_context(
         tmp_path, monkeypatch):
     import mhctools.plifepred2 as module
 
+    seen_inputs = []
+
     def fake_sidecar(**kwargs):
         args = kwargs["args"]
         input_path = Path(args[args.index("--input") + 1])
         output_path = Path(args[args.index("--output") + 1])
         inputs = pd.read_csv(input_path)
+        seen_inputs.append(inputs["peptide"].tolist())
         inputs["log10_seconds"] = range(1, len(inputs) + 1)
         inputs.to_csv(output_path, index=False)
 
@@ -402,9 +405,10 @@ def test_contextual_inputs_get_distinct_cache_keys_and_preserve_context(
     predictions = [
         result.preds[0] for result in predictor.predict(list(reversed(inputs)))]
 
+    assert seen_inputs == [["SIINFEKLGGALQAKKY"]]
     assert [pred.peptide_input.context.matrix for pred in predictions] == [
         "plasma", "serum"]
-    assert [pred.score for pred in predictions] == [1, 2]
+    assert [pred.score for pred in predictions] == [1.0, 1.0]
     assert predictions[0].cache_key != predictions[1].cache_key
     assert all(pred.measurement_context.matrix is None for pred in predictions)
 
@@ -427,7 +431,9 @@ def test_all_unsupported_partial_batch_does_not_run_sidecar(
     assert all(
         result.preds[0].measurement_context.status == "unsupported"
         for result in results)
-    assert predictor.last_qc.empty
+    assert predictor.last_qc["input_index"].tolist() == [0, 1]
+    assert predictor.last_qc["status"].tolist() == ["unsupported", "unsupported"]
+    assert predictor.last_qc["reason"].notna().all()
 
 
 # --- end-to-end (opt-in) ----------------------------------------------------

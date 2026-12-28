@@ -44,9 +44,11 @@ a prioritization aid, not ground truth.
 """
 
 import logging
+import os
 from os.path import exists, join
 from tempfile import mkdtemp
 
+from mhcgnomes import ParseError
 import pandas as pd
 
 from ._validation import split_allele_inputs, validate_timeout
@@ -57,8 +59,10 @@ from .pred import Kind, PeptideResult, Prediction
 from .process_helpers import (
     legacy_keras_environment, legacy_keras_runtime_error, resolve_sidecar_python, run_command,
 )
+from .unsupported_allele import UnsupportedAllele
+from .unsupported_residue import UnsupportedResidueError
 from .wrapper_base import NewModelPredictorMixin
-from .allele_normalization import normalize_allele_name
+from .allele_normalization import normalize_allele_name, normalize_allele_name_or_raw
 from .allele_formats import format_allele, netmhciipan_allele_name
 
 logger = logging.getLogger(__name__)
@@ -67,6 +71,7 @@ logger = logging.getLogger(__name__)
 # peptide longer than 21 residues overflows the input — a hard model limit.
 TLIMMUNO2_REVISION = "8b02617025e6896f2a4bcd1f977ed5b4a720805b"
 TLIMMUNO2_MAX_PEPTIDE_LENGTH = 21
+_CANONICAL_AMINO_ACIDS = frozenset("ACDEFGHIKLMNPQRSTVWY")
 
 _PSEUDOSEQ_RELPATH = join("Python", "data", "pseudosequence.2016.all.X.dat")
 
@@ -74,27 +79,41 @@ _PSEUDOSEQ_RELPATH = join("Python", "data", "pseudosequence.2016.all.X.dat")
 def _load_valid_alleles(tlimmuno2_home):
     """The set of allele keys TLimmuno2 knows (from its pseudosequence file)."""
     path = join(tlimmuno2_home, _PSEUDOSEQ_RELPATH)
-    df = pd.read_table(path, header=None, names=("HLA", "sequence"))
-    return set(df["HLA"].astype(str))
+    if os.path.getsize(path) == 0:
+        return set()
+    df = pd.read_table(
+        path, header=None, names=("HLA", "sequence"), keep_default_na=False)
+    return {a for a in df["HLA"].astype(str).str.strip() if a}
 
 
-def _allele_candidates(allele):
-    """Yield the supplied spelling and its parsed NetMHCIIpan model key."""
-    canonical = normalize_allele_name(allele)
-    yield allele.strip()
-    yield format_allele(canonical, netmhciipan_allele_name)
+def _allele_candidates(allele, raw_allele=None):
+    """Yield supplied/raw spellings and the parsed NetMHCIIpan model key."""
+    seen = set()
+    for spelling in (raw_allele, allele):
+        if spelling:
+            stripped = str(spelling).strip()
+            if stripped and stripped not in seen:
+                seen.add(stripped)
+                yield stripped
+    try:
+        canonical = normalize_allele_name(allele)
+        formatted = format_allele(canonical, netmhciipan_allele_name)
+    except (ParseError, ValueError):
+        return
+    if formatted and formatted not in seen:
+        yield formatted
 
 
-def _tlimmuno2_allele(allele, valid_alleles):
+def _tlimmuno2_allele(allele, valid_alleles, raw_allele=None):
     """Map an allele onto a TLimmuno2 key, or raise if it is unsupported.
 
     TLimmuno2's file mode inner-joins on the allele and silently drops unknown
     ones, so we validate against its own allele list and fail loudly instead.
     """
-    for candidate in _allele_candidates(allele):
+    for candidate in _allele_candidates(allele, raw_allele=raw_allele):
         if candidate in valid_alleles:
             return candidate
-    raise ValueError(
+    raise UnsupportedAllele(
         "TLimmuno2 does not recognize allele %r. Pass a NetMHCIIpan-style name "
         "present in Python/data/pseudosequence.2016.all.X.dat, e.g. "
         "'DRB1_0803' or 'HLA-DPA10103-DPB10101'." % allele)
@@ -171,7 +190,6 @@ class TLimmuno2(NewModelPredictorMixin):
         alleles = split_allele_inputs(alleles)
         if not alleles:
             raise ValueError("TLimmuno2 requires at least one allele")
-        self.alleles = list(dict.fromkeys(normalize_allele_name(a) for a in alleles))
         self.tlimmuno2_home = str(resolve_artifact_path("tlimmuno2", tlimmuno2_home))
         self.tlimmuno2_python = resolve_sidecar_python(tlimmuno2_python, "TLIMMUNO2_PYTHON")
         self.timeout = validate_timeout(timeout, allow_none=True)
@@ -180,6 +198,28 @@ class TLimmuno2(NewModelPredictorMixin):
             model_name="tlimmuno2",
         )
         self._valid_alleles = None
+
+        valid = self.valid_alleles()
+        canonical_alleles = []
+        self._raw_alleles: dict[str, str] = {}
+        for raw in alleles:
+            raw_clean = str(raw).strip()
+            if valid:
+                _tlimmuno2_allele(raw_clean, valid, raw_allele=raw_clean)
+                canonical = normalize_allele_name_or_raw(raw_clean)
+            else:
+                try:
+                    canonical = normalize_allele_name(raw_clean)
+                    format_allele(canonical, netmhciipan_allele_name)
+                except (ParseError, ValueError) as exc:
+                    raise UnsupportedAllele(
+                        "TLimmuno2 does not recognize allele %r: %s"
+                        % (raw_clean, exc)
+                    ) from exc
+            if canonical not in self._raw_alleles:
+                canonical_alleles.append(canonical)
+                self._raw_alleles[canonical] = raw_clean
+        self.alleles = canonical_alleles
 
     def __str__(self):
         return "TLimmuno2(alleles=%s, tlimmuno2_home=%r)" % (
@@ -203,7 +243,7 @@ class TLimmuno2(NewModelPredictorMixin):
         return self._valid_alleles
 
     def _check_peptides(self, peptides):
-        for peptide in peptides:
+        for index, peptide in enumerate(peptides):
             if not peptide:
                 raise ValueError("Empty peptide is not allowed")
             if len(peptide) > TLIMMUNO2_MAX_PEPTIDE_LENGTH:
@@ -211,6 +251,17 @@ class TLimmuno2(NewModelPredictorMixin):
                     "TLimmuno2 supports peptides up to %d residues; got %r "
                     "(length %d)"
                     % (TLIMMUNO2_MAX_PEPTIDE_LENGTH, peptide, len(peptide)))
+            invalid = set(peptide) - _CANONICAL_AMINO_ACIDS
+            if invalid:
+                raise UnsupportedResidueError(
+                    "Peptide %r contains non-standard amino acid(s): %s"
+                    % (peptide, "".join(sorted(invalid))),
+                    peptides=(peptide,),
+                    residues=invalid,
+                    input_indices=(index,),
+                    field="peptide",
+                    predictor_name="TLimmuno2",
+                )
 
     def predict(self, peptides, n_flanks=None, c_flanks=None):
         """Predict class-II immunogenicity for a list of peptides.
@@ -228,7 +279,10 @@ class TLimmuno2(NewModelPredictorMixin):
 
         valid = self.valid_alleles()
         # Map each requested allele to its TLimmuno2 key (fail loud on unknowns).
-        allele_keys = [_tlimmuno2_allele(a, valid) for a in self.alleles]
+        allele_keys = [
+            _tlimmuno2_allele(a, valid, raw_allele=self._raw_alleles.get(a))
+            for a in self.alleles
+        ]
 
         # Deduplicate the (peptide, key) pairs we send: distinct requested
         # alleles can share a key, and TLimmuno2 re-groups output rows by

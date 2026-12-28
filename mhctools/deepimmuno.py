@@ -148,13 +148,14 @@ def _conv2d_valid(x: np.ndarray, kernel: np.ndarray, bias: np.ndarray) -> np.nda
     kh, kw, _, out_channels = kernel.shape
     out_h = height - kh + 1
     out_w = width - kw + 1
+    # sliding_window_view produces (N, out_h, out_w, C_in, kh, kw).
+    windows = np.lib.stride_tricks.sliding_window_view(x, (kh, kw), axis=(1, 2))
+    patches = np.ascontiguousarray(
+        windows.transpose(0, 1, 2, 4, 5, 3)).reshape(
+            batch_size * out_h * out_w, -1)
     k_mat = kernel.reshape(-1, out_channels)
-    out = np.empty((batch_size, out_h, out_w, out_channels), dtype=np.float32)
-    for i in range(out_h):
-        for j in range(out_w):
-            patch = x[:, i:i + kh, j:j + kw, :].reshape(batch_size, -1)
-            out[:, i, j, :] = patch @ k_mat + bias
-    return out
+    out = (patches @ k_mat).reshape(batch_size, out_h, out_w, out_channels)
+    return (out + bias).astype(np.float32, copy=False)
 
 
 def _batch_norm_relu(
@@ -333,27 +334,35 @@ class _DeepImmunoNativeModel:
         """Score every ``(peptide, allele)`` pair in nested peptide-major order."""
         if not peptides or not hla_keys:
             return []
-        pep_batch = np.stack([self.encode_peptide(p) for p in peptides], axis=0)
-        hla_batch = np.stack([self.encode_hla(h) for h in hla_keys], axis=0)
+        unique_peps = list(dict.fromkeys(peptides))
+        unique_hlas = list(dict.fromkeys(hla_keys))
+        pep_index = {p: i for i, p in enumerate(unique_peps)}
+        hla_index = {h: i for i, h in enumerate(unique_hlas)}
 
-        # Each CNN branch depends on only one input; evaluate each branch once
-        # per unique peptide/allele before broadcasting into the fusion head.
-        pep_feat = self._peptide_features(pep_batch)  # (P, 128)
-        hla_feat = self._mhc_features(hla_batch)      # (A, 128)
+        pep_batch = np.stack([self.encode_peptide(p) for p in unique_peps], axis=0)
+        hla_batch = np.stack([self.encode_hla(h) for h in unique_hlas], axis=0)
 
-        num_p = len(peptides)
-        num_a = len(hla_keys)
-        pep_rep = np.repeat(pep_feat, num_a, axis=0)
-        hla_tile = np.tile(hla_feat, (num_p, 1))
-        combined = np.concatenate([pep_rep, hla_tile], axis=1)
+        # Evaluate each CNN branch and its slice of Dense #1 once per unique
+        # peptide/allele, then fuse by broadcasting (P, 1, 128) + (1, A, 128).
+        pep_feat = self._peptide_features(pep_batch)  # (U_p, 128)
+        hla_feat = self._mhc_features(hla_batch)      # (U_a, 128)
 
-        hidden = np.maximum(
-            combined @ self._layer(8, "kernel") + self._layer(8, "bias"),
-            np.float32(0.0),
-        )
-        logits = (hidden @ self._layer(9, "kernel") + self._layer(9, "bias")).reshape(-1)
+        w8 = self._layer(8, "kernel")  # (256, 128)
+        b8 = self._layer(8, "bias")    # (128,)
+        pep_proj = pep_feat @ w8[:128, :] + b8        # (U_p, 128)
+        hla_proj = hla_feat @ w8[128:, :]             # (U_a, 128)
+
+        pre_act = pep_proj[:, np.newaxis, :] + hla_proj[np.newaxis, :, :]
+        hidden = np.maximum(pre_act, np.float32(0.0))
+        logits = (hidden @ self._layer(9, "kernel") + self._layer(9, "bias")).reshape(
+            len(unique_peps), len(unique_hlas))
         probs = 1.0 / (1.0 + np.exp(-logits.astype(np.float64)))
-        return [float(v) for v in probs]
+
+        return [
+            float(probs[pep_index[p], hla_index[h]])
+            for p in peptides
+            for h in hla_keys
+        ]
 
 
 @lru_cache(maxsize=8)
