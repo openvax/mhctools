@@ -40,7 +40,8 @@ class NetMHC4(BaseCommandlinePredictor):
             alleles=None,
             program_name="netMHC-4.0",
             process_limit=-1,
-            default_peptide_lengths=(9,)):
+            default_peptide_lengths=(9,),
+            num_workers=None):
         BaseCommandlinePredictor.__init__(
             self,
             program_name=program_name,
@@ -52,6 +53,7 @@ class NetMHC4(BaseCommandlinePredictor):
             allele_flag="-a",
             supported_alleles_flag="-listMHC",
             process_limit=process_limit,
+            num_workers=num_workers,
             default_peptide_lengths=default_peptide_lengths)
 
     def prepare_allele_name(self, allele_name):

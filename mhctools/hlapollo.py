@@ -47,7 +47,6 @@ from contextlib import suppress
 from dataclasses import dataclass
 import logging
 import math
-from multiprocessing import cpu_count
 import os
 from pathlib import Path
 import platform
@@ -72,6 +71,7 @@ from .base_predictor import (
 )
 from .binding_prediction import BindingPrediction
 from .binding_prediction_collection import BindingPredictionCollection
+from .hardware import GIB, PredictorCapabilities, plan_execution
 from .optional_backend import ModelIdentity
 from .parsing import parse_optional_score
 from .pred import (
@@ -110,6 +110,8 @@ _HLAPOLLO_SUBPROCESS_ENV_OVERRIDES = {
     "LC_ALL": "C.UTF-8",
     "PYTHONUTF8": "1",
     "OMP_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
 }
 
 _TRUTHY_FLAG_STRINGS = frozenset(("true", "1", "yes", "t"))
@@ -414,8 +416,13 @@ class HLApollo(BasePredictor):
     default_peptide_lengths : iterable of int, optional
         Default lengths scanned by :meth:`predict_proteins` (8–12).
     process_limit : int, optional
+        Legacy alias for ``num_workers`` (``1`` = single process,
+        ``<= 0`` = automatic CPU workers).
+    num_workers : int or "auto", optional
         Maximum parallel single-core HLApollo processes when sharding large
-        batches (``1`` = single process, ``<= 0`` = all CPU cores).
+        batches. Defaults to ``"auto"`` (single process for small batches
+        ``<= chunk_size``; cgroup- and RAM-clamped multi-process CPU sharding
+        above ``chunk_size``).
     chunk_size : int, optional
         Minimum unique rows per worker shard before splitting across processes
         (default 500, chosen to amortize the ~15s Nuitka unpack overhead).
@@ -437,6 +444,17 @@ class HLApollo(BasePredictor):
     predictor_version = "1.0"
 
     @classmethod
+    def capabilities(cls) -> PredictorCapabilities:
+        """Return HLApollo's CPU multi-process sharding capabilities."""
+        return PredictorCapabilities(
+            supported_backends=("cpu_multiprocess", "cpu"),
+            supports_multiprocess=True,
+            threads_per_worker=1,
+            host_ram_per_worker_bytes=2 * GIB,
+            min_items_per_worker=DEFAULT_CHUNK_SIZE,
+        )
+
+    @classmethod
     def class_kind_support(cls):
         return {
             Kind.pMHC_presentation: {
@@ -455,20 +473,38 @@ class HLApollo(BasePredictor):
             docker_executable="docker",
             docker_platform=None,
             default_peptide_lengths=DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
-            process_limit=1,
+            process_limit=None,
+            num_workers=None,
             chunk_size=DEFAULT_CHUNK_SIZE,
             timeout=DEFAULT_TIMEOUT,
             rank_calibrator=None):
         if backend not in VALID_BACKENDS:
             raise ValueError(
                 f"backend must be one of {sorted(VALID_BACKENDS)}, got {backend!r}")
-        if isinstance(process_limit, bool) or not isinstance(process_limit, int):
+        if process_limit is not None and num_workers is not None:
+            raise ValueError("Pass either num_workers or process_limit, not both")
+        if process_limit is not None and (
+            isinstance(process_limit, bool) or not isinstance(process_limit, int)
+        ):
             raise TypeError(
                 f"process_limit must be int, got {type(process_limit).__name__}")
         if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size <= 0:
             raise ValueError(f"chunk_size must be a positive int, got {chunk_size!r}")
         self.timeout = validate_timeout(timeout)
-        self.process_limit = process_limit
+        if process_limit is not None:
+            requested_workers: int | str = "auto" if process_limit <= 0 else process_limit
+            self.process_limit = process_limit
+        else:
+            requested_workers = "auto" if num_workers is None else num_workers
+            self.process_limit = -1 if requested_workers == "auto" else requested_workers
+        self._requested_num_workers = requested_workers
+        self.execution_plan = plan_execution(
+            self.capabilities(),
+            num_workers=requested_workers,
+            min_items_per_worker=chunk_size,
+            predictor_name="HLApollo",
+            log_plan=False,
+        )
         self.chunk_size = chunk_size
         self.docker_executable = str(docker_executable)
         self.docker_platform = docker_platform
@@ -669,8 +705,16 @@ class HLApollo(BasePredictor):
             unique_rows: list[tuple[str, str, str, str]]) -> list[tuple[float, float | None, bool | None]]:
         if not unique_rows:
             return []
-        max_workers = cpu_count() if self.process_limit <= 0 else self.process_limit
         n_rows = len(unique_rows)
+        plan = plan_execution(
+            self.capabilities(),
+            num_workers=self._requested_num_workers,
+            workload_size=n_rows,
+            min_items_per_worker=self.chunk_size,
+            predictor_name="HLApollo",
+        )
+        self.execution_plan = plan
+        max_workers = plan.num_workers
         if max_workers <= 1 or n_rows <= self.chunk_size:
             frame = self._run_chunk(unique_rows)
         else:

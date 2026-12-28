@@ -44,7 +44,8 @@ class NetMHCstabpan(BaseCommandlinePredictor):
             program_name="netMHCstabpan",
             process_limit=-1,
             flags=(),
-            extra_flags=()):
+            extra_flags=(),
+            num_workers=None):
         """
         Wrapper for NetMHCstabpan.
         """
@@ -61,6 +62,7 @@ class NetMHCstabpan(BaseCommandlinePredictor):
             allele_flag="-a",
             extra_flags=combined_flags,
             process_limit=process_limit,
+            num_workers=num_workers,
             group_peptides_by_length=True)
 
     def _default_pred_kind(self):

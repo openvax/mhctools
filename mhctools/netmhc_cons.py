@@ -37,7 +37,8 @@ class NetMHCcons(BaseCommandlinePredictor):
             alleles=None,
             program_name="netMHCcons",
             process_limit=-1,
-            default_peptide_lengths=(9,)):
+            default_peptide_lengths=(9,),
+            num_workers=None):
         BaseCommandlinePredictor.__init__(
             self,
             program_name=program_name,
@@ -51,5 +52,6 @@ class NetMHCcons(BaseCommandlinePredictor):
             peptide_mode_flags=["-inptype", "1"],
             tempdir_flag="-tdir",
             process_limit=process_limit,
+            num_workers=num_workers,
             default_peptide_lengths=default_peptide_lengths,
             group_peptides_by_length=True)

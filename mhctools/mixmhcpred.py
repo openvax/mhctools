@@ -30,6 +30,7 @@ Upstream: https://github.com/GfellerLab/MixMHCpred
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 import math
 from numbers import Real
@@ -54,6 +55,7 @@ from .base_predictor import (
 )
 from .binding_prediction import BindingPrediction
 from .binding_prediction_collection import BindingPredictionCollection
+from .hardware import MIB, PredictorCapabilities, plan_execution
 from .parsing import parse_optional_score
 from .pred import Kind, PeptideResult, Prediction
 from .process_helpers import run_command
@@ -458,9 +460,26 @@ class MixMHCpred(BasePredictor):
         Maximum wall-clock seconds for each MixMHCpred subprocess invocation
         (default ``None`` for no timeout). When exceeded, the owned process
         group is terminated.
+    num_workers : int or "auto", default "auto"
+        Maximum parallel MixMHCpred subprocesses when scoring large peptide
+        batches without ``output_dir`` / ``output_motifs``.
+    chunk_size : int, default 5000
+        Minimum peptides per shard before splitting across worker processes.
     """
 
     mhc_class = "I"
+    DEFAULT_CHUNK_SIZE = 5_000
+
+    @classmethod
+    def capabilities(cls) -> PredictorCapabilities:
+        """Return MixMHCpred's CPU multi-process sharding capabilities."""
+        return PredictorCapabilities(
+            supported_backends=("cpu_multiprocess", "cpu"),
+            supports_multiprocess=True,
+            threads_per_worker=1,
+            host_ram_per_worker_bytes=512 * MIB,
+            min_items_per_worker=cls.DEFAULT_CHUNK_SIZE,
+        )
 
     def __init__(
             self,
@@ -469,7 +488,9 @@ class MixMHCpred(BasePredictor):
             program_name=None,
             exclude_peptides_with_cysteine=False,
             python_executable=None,
-            timeout=None):
+            timeout=None,
+            num_workers="auto",
+            chunk_size=DEFAULT_CHUNK_SIZE):
         if isinstance(alleles, str):
             alleles = alleles.split(",")
         normalized = []
@@ -487,6 +508,17 @@ class MixMHCpred(BasePredictor):
             allow_lowercase_in_peptides=False,
             keep_unparseable_alleles=True,
         )
+        if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size <= 0:
+            raise ValueError(f"chunk_size must be a positive int, got {chunk_size!r}")
+        self.execution_plan = plan_execution(
+            self.capabilities(),
+            num_workers=num_workers,
+            min_items_per_worker=chunk_size,
+            predictor_name="MixMHCpred",
+            log_plan=False,
+        )
+        self.num_workers = num_workers
+        self.chunk_size = chunk_size
         self.program_name = program_name
         self.exclude_peptides_with_cysteine = exclude_peptides_with_cysteine
         self._version = None
@@ -550,7 +582,7 @@ class MixMHCpred(BasePredictor):
                 f"{path}")
         return str(path)
 
-    def _run_command(self, args, stdout_path):
+    def _run_command(self, args, stdout_path, *, env_overrides=None):
         runtime = self.runtime
         sequence_mode = "-s" in args
         alignment_path = None
@@ -561,13 +593,17 @@ class MixMHCpred(BasePredictor):
         self._last_mafft_diagnostics = ""
 
         def execute(environment):
+            effective_env = environment
+            if env_overrides:
+                effective_env = dict(os.environ if environment is None else environment)
+                effective_env.update(env_overrides)
             with open(stdout_path, "w") as stdout_file:
                 run_command(
                     args,
                     suppress_stderr=False,
                     redirect_stdout_file=stdout_file,
                     redirect_stderr_to_stdout=True,
-                    env=environment,
+                    env=effective_env,
                     timeout=self.timeout,
                     terminate_process_group=True,
                 )
@@ -604,6 +640,68 @@ class MixMHCpred(BasePredictor):
                     raise_failure(error)
         return Path(stdout_path).read_text(encoding="utf-8", errors="replace")
 
+    def _predict_detailed_chunk(
+            self,
+            peptide_list,
+            *,
+            persistent_dir=None,
+            output_motifs=False,
+            env_overrides=None):
+        created_persistent_dir = False
+        with TemporaryDirectory(prefix="mhctools-mixmhcpred-") as temp_dir:
+            input_path = Path(temp_dir) / "peptides.txt"
+            stdout_path = Path(temp_dir) / "stdout.txt"
+            input_path.write_text("\n".join(peptide_list) + "\n")
+            if output_motifs:
+                assert persistent_dir is not None
+                output_path = Path(persistent_dir)
+                prediction_path = output_path / "Binding_predictions.txt"
+            elif persistent_dir is not None:
+                Path(persistent_dir).mkdir(parents=True)
+                created_persistent_dir = True
+                output_path = Path(persistent_dir) / "Binding_predictions.txt"
+                prediction_path = output_path
+            else:
+                output_path = Path(temp_dir) / "predictions.txt"
+                prediction_path = output_path
+            args = [
+                self.executable,
+                "-i", str(input_path),
+                "-o", str(output_path),
+                "-a", ",".join(self.alleles),
+            ]
+            if output_motifs:
+                args.extend(("-m", "1"))
+            try:
+                if env_overrides:
+                    stdout = self._run_command(
+                        args, stdout_path, env_overrides=env_overrides
+                    )
+                else:
+                    stdout = self._run_command(args, stdout_path)
+            except Exception:
+                if created_persistent_dir and persistent_dir is not None:
+                    with suppress(OSError):
+                        Path(persistent_dir).rmdir()
+                raise
+            if not prediction_path.is_file():
+                raise RuntimeError(
+                    "MixMHCpred exited without creating predictions at "
+                    f"{prediction_path}. stdout: {stdout.strip()}")
+            artifacts = (
+                _collect_artifacts(persistent_dir)
+                if persistent_dir is not None else None)
+            result = parse_mixmhcpred_output(
+                prediction_path,
+                alleles=self.alleles,
+                artifacts=artifacts,
+                stdout=stdout,
+            )
+            if not result.version:
+                result.version = self.version
+            result.runtime_info = self.runtime_info
+            return _validate_prediction_rows(result, peptide_list)
+
     def predict_detailed(self, peptides, output_dir=None, output_motifs=False):
         """Run allele-based prediction and retain every MixMHCpred output.
 
@@ -632,55 +730,57 @@ class MixMHCpred(BasePredictor):
         persistent_dir = (
             self._validate_output_dir(output_dir)
             if output_dir is not None else None)
-        created_persistent_dir = False
-        with TemporaryDirectory(prefix="mhctools-mixmhcpred-") as temp_dir:
-            input_path = Path(temp_dir) / "peptides.txt"
-            stdout_path = Path(temp_dir) / "stdout.txt"
-            input_path.write_text("\n".join(peptide_list) + "\n")
-            if output_motifs:
-                assert persistent_dir is not None
-                output_path = Path(persistent_dir)
-                prediction_path = output_path / "Binding_predictions.txt"
-            elif persistent_dir is not None:
-                Path(persistent_dir).mkdir(parents=True)
-                created_persistent_dir = True
-                output_path = Path(persistent_dir) / "Binding_predictions.txt"
-                prediction_path = output_path
-            else:
-                output_path = Path(temp_dir) / "predictions.txt"
-                prediction_path = output_path
-            args = [
-                self.executable,
-                "-i", str(input_path),
-                "-o", str(output_path),
-                "-a", ",".join(self.alleles),
-            ]
-            if output_motifs:
-                args.extend(("-m", "1"))
-            try:
-                stdout = self._run_command(args, stdout_path)
-            except Exception:
-                if created_persistent_dir and persistent_dir is not None:
-                    with suppress(OSError):
-                        Path(persistent_dir).rmdir()
-                raise
-            if not prediction_path.is_file():
-                raise RuntimeError(
-                    "MixMHCpred exited without creating predictions at "
-                    f"{prediction_path}. stdout: {stdout.strip()}")
-            artifacts = (
-                _collect_artifacts(persistent_dir)
-                if persistent_dir is not None else None)
-            result = parse_mixmhcpred_output(
-                prediction_path,
-                alleles=self.alleles,
-                artifacts=artifacts,
-                stdout=stdout,
+        if persistent_dir is None and not output_motifs:
+            plan = plan_execution(
+                self.capabilities(),
+                num_workers=self.num_workers,
+                workload_size=len(peptide_list),
+                min_items_per_worker=self.chunk_size,
+                predictor_name="MixMHCpred",
             )
-            if not result.version:
-                result.version = self.version
-            result.runtime_info = self.runtime_info
-            return _validate_prediction_rows(result, peptide_list)
+            self.execution_plan = plan
+            if plan.num_workers > 1 and len(peptide_list) > self.chunk_size:
+                n_chunks = min(
+                    plan.num_workers,
+                    max(1, (len(peptide_list) + self.chunk_size - 1) // self.chunk_size),
+                )
+                per_chunk = (len(peptide_list) + n_chunks - 1) // n_chunks
+                chunks = [
+                    peptide_list[i:i + per_chunk]
+                    for i in range(0, len(peptide_list), per_chunk)
+                ]
+                env_overrides = dict(plan.env_overrides) if plan.env_overrides else None
+                # Resolve runtime/version lazily before fanning out across threads.
+                _ = self.runtime
+                _ = self.executable
+                with ThreadPoolExecutor(max_workers=len(chunks)) as pool:
+                    chunk_results = list(pool.map(
+                        lambda ch: self._predict_detailed_chunk(
+                            ch, env_overrides=env_overrides
+                        ),
+                        chunks,
+                    ))
+                merged_table = pd.concat(
+                    [r.table for r in chunk_results], ignore_index=True
+                )
+                first = chunk_results[0]
+                merged = MixMHCpredResult(
+                    table=merged_table,
+                    allele_info=first.allele_info,
+                    version=first.version,
+                    comments=first.comments,
+                    stdout="\n".join(r.stdout for r in chunk_results if r.stdout),
+                    aligned_sequences=first.aligned_sequences,
+                    artifacts=None,
+                    runtime_info=first.runtime_info,
+                )
+                return _validate_prediction_rows(merged, peptide_list)
+
+        return self._predict_detailed_chunk(
+            peptide_list,
+            persistent_dir=persistent_dir,
+            output_motifs=output_motifs,
+        )
 
     def predict(self, peptides, n_flanks=None, c_flanks=None):
         """Predict class-I presentation, preserving one result per input."""
