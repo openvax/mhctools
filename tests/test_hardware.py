@@ -1,0 +1,333 @@
+# Copyright (c) 2026 Mount Sinai School of Medicine
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+
+"""Unit tests for hardware auto-detection and capability-matched execution planning."""
+
+from __future__ import annotations
+
+import json
+import logging
+
+import pytest
+
+from mhctools import (
+    ExecutionPlan,
+    GpuDevice,
+    HardwareProfile,
+    PredictorCapabilities,
+    clear_hardware_cache,
+    detect_hardware,
+    parse_cuda_visible_devices,
+    plan_execution,
+)
+from mhctools.cli.script import main
+from mhctools.hardware import (
+    GIB,
+    MIB,
+    detect_cpu_count,
+    detect_host_ram_bytes,
+)
+
+
+def _gpu(index: int, name: str, total_gib: int, free_gib: int) -> GpuDevice:
+    return GpuDevice(
+        index=index,
+        name=name,
+        total_vram_bytes=total_gib * GIB,
+        free_vram_bytes=free_gib * GIB,
+    )
+
+
+def test_parse_cuda_visible_devices():
+    assert parse_cuda_visible_devices(None) is None
+    assert parse_cuda_visible_devices("") == ()
+    assert parse_cuda_visible_devices("   ") == ()
+    assert parse_cuda_visible_devices("-1") == ()
+    assert parse_cuda_visible_devices("none") == ()
+    assert parse_cuda_visible_devices("NoDevFiles") == ()
+    assert parse_cuda_visible_devices("0") == ("0",)
+    assert parse_cuda_visible_devices("1, 3") == ("1", "3")
+    assert parse_cuda_visible_devices("GPU-abc,GPU-def") == ("GPU-abc", "GPU-def")
+
+
+def test_cgroup_cpu_and_ram_detection(tmp_path):
+    # Cgroup v2 CPU quota: 2.5 cores -> 2 effective CPUs
+    v2_cpu = tmp_path / "cpu.max"
+    v2_cpu.write_text("250000 100000\n", encoding="utf-8")
+    assert detect_cpu_count(
+        cgroup_v2_cpu_max=v2_cpu,
+        cgroup_v1_quota=tmp_path / "missing_q",
+        cgroup_v1_period=tmp_path / "missing_p",
+    ) <= 2
+
+    # Cgroup v2 "max" falls through to v1 quota: 1 core
+    v2_cpu.write_text("max 100000\n", encoding="utf-8")
+    v1_q = tmp_path / "cfs_quota"
+    v1_p = tmp_path / "cfs_period"
+    v1_q.write_text("100000\n", encoding="utf-8")
+    v1_p.write_text("100000\n", encoding="utf-8")
+    assert detect_cpu_count(
+        cgroup_v2_cpu_max=v2_cpu,
+        cgroup_v1_quota=v1_q,
+        cgroup_v1_period=v1_p,
+    ) == 1
+
+    # Cgroup v2 RAM limit: 4 GiB max - 1 GiB current = 3 GiB available
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal:       67108864 kB\nMemAvailable:   33554432 kB\n", encoding="utf-8")
+    v2_max = tmp_path / "memory.max"
+    v2_cur = tmp_path / "memory.current"
+    v2_max.write_text(str(4 * GIB), encoding="utf-8")
+    v2_cur.write_text(str(1 * GIB), encoding="utf-8")
+    assert detect_host_ram_bytes(
+        cgroup_v2_mem_max=v2_max,
+        cgroup_v2_mem_current=v2_cur,
+        cgroup_v1_mem_limit=tmp_path / "m1_lim",
+        cgroup_v1_mem_usage=tmp_path / "m1_use",
+        proc_meminfo=meminfo,
+    ) == 3 * GIB
+
+    # Cgroup v2 "max" + v1 sentinel falls back to MemAvailable from /proc/meminfo
+    v2_max.write_text("max\n", encoding="utf-8")
+    v1_lim = tmp_path / "m1_lim"
+    v1_lim.write_text(str(1 << 62), encoding="utf-8")
+    assert detect_host_ram_bytes(
+        cgroup_v2_mem_max=v2_max,
+        cgroup_v2_mem_current=v2_cur,
+        cgroup_v1_mem_limit=v1_lim,
+        cgroup_v1_mem_usage=tmp_path / "m1_use",
+        proc_meminfo=meminfo,
+    ) == 33554432 * 1024
+
+
+def test_plan_execution_cuda_single_and_multi_gpu(monkeypatch):
+    monkeypatch.delenv("MHCTOOLS_DEVICE", raising=False)
+    monkeypatch.delenv("MHCTOOLS_NUM_WORKERS", raising=False)
+
+    caps = PredictorCapabilities(
+        supported_backends=("cuda", "mps", "cpu"),
+        supports_multi_gpu=True,
+        min_vram_bytes=4 * GIB,
+        default_batch_size_by_backend=(("cuda", 8192), ("mps", 4096), ("cpu", 1024)),
+        multi_gpu_min_workload=10_000,
+    )
+    hw = HardwareProfile(
+        cuda_devices=(
+            _gpu(0, "NVIDIA L4", 24, 18),
+            _gpu(1, "NVIDIA L4", 24, 22),
+        ),
+        mps_available=False,
+        cpu_count=16,
+        host_ram_bytes=64 * GIB,
+        docker_available=True,
+    )
+
+    # Small workload picks the single GPU with more free VRAM (cuda:1).
+    small = plan_execution(caps, workload_size=500, hardware=hw, predictor_name="BigMHC_EL")
+    assert isinstance(small, ExecutionPlan)
+    assert small.backend == "cuda"
+    assert small.device == "cuda:1"
+    assert small.devices == ("cuda:1",)
+    assert small.num_workers == 1
+    assert small.batch_size == 8192
+    assert "cuda:1" in small.summary("BigMHC_EL")
+
+    # Large workload fans out across both GPUs.
+    large = plan_execution(caps, workload_size=50_000, hardware=hw, predictor_name="BigMHC_EL")
+    assert large.backend == "cuda"
+    assert large.devices == ("cuda:1", "cuda:0")
+    assert large.num_workers == 2
+
+    # Explicit GPU index selects cuda:0 directly.
+    pinned = plan_execution(caps, device="cuda:0", hardware=hw, predictor_name="BigMHC_EL")
+    assert pinned.device == "cuda:0"
+    assert pinned.devices == ("cuda:0",)
+    assert pinned.num_workers == 1
+
+
+def test_plan_execution_low_vram_falls_back_to_mps_or_cpu(monkeypatch):
+    monkeypatch.delenv("MHCTOOLS_DEVICE", raising=False)
+    monkeypatch.delenv("MHCTOOLS_NUM_WORKERS", raising=False)
+
+    caps = PredictorCapabilities(
+        supported_backends=("cuda", "mps", "cpu"),
+        min_vram_bytes=8 * GIB,
+        default_batch_size_by_backend=(("cuda", 4096), ("mps", 2048), ("cpu", 512)),
+    )
+    low_vram_cuda = HardwareProfile(
+        cuda_devices=(_gpu(0, "NVIDIA T4", 16, 2),),
+        mps_available=False,
+        cpu_count=8,
+        host_ram_bytes=32 * GIB,
+        docker_available=False,
+    )
+    plan = plan_execution(caps, hardware=low_vram_cuda, predictor_name="CapHLA")
+    assert plan.backend == "cpu"
+    assert plan.device == "cpu"
+    assert plan.batch_size == 512
+
+    apple_mps = HardwareProfile(
+        cuda_devices=(),
+        mps_available=True,
+        cpu_count=10,
+        host_ram_bytes=32 * GIB,
+        docker_available=False,
+    )
+    mps_plan = plan_execution(caps, hardware=apple_mps, predictor_name="CapHLA")
+    assert mps_plan.backend == "mps"
+    assert mps_plan.device == "mps"
+    assert mps_plan.batch_size == 2048
+
+    # MPS-unsafe predictor skips MPS even on Apple Silicon.
+    cuda_or_cpu = PredictorCapabilities(
+        supported_backends=("cuda", "cpu"),
+        default_batch_size_by_backend=(("cuda", 4096), ("cpu", 256)),
+    )
+    safe_plan = plan_execution(cuda_or_cpu, hardware=apple_mps, predictor_name="DeepTAP")
+    assert safe_plan.backend == "cpu"
+    assert safe_plan.batch_size == 256
+
+
+def test_plan_execution_cpu_multiprocess_ram_and_workload_clamping(monkeypatch):
+    monkeypatch.delenv("MHCTOOLS_DEVICE", raising=False)
+    monkeypatch.delenv("MHCTOOLS_NUM_WORKERS", raising=False)
+
+    caps = PredictorCapabilities(
+        supported_backends=("cpu_multiprocess", "cpu"),
+        supports_multiprocess=True,
+        threads_per_worker=1,
+        host_ram_per_worker_bytes=2 * GIB,
+        min_items_per_worker=100,
+    )
+    # 32 CPUs but low Docker cgroup RAM (8 GiB -> 6 GiB usable -> max 3 workers)
+    low_ram_docker = HardwareProfile(
+        cuda_devices=(),
+        mps_available=False,
+        cpu_count=32,
+        host_ram_bytes=8 * GIB,
+        docker_available=True,
+    )
+    plan = plan_execution(caps, workload_size=10_000, hardware=low_ram_docker, predictor_name="HLApollo")
+    assert plan.backend == "cpu_multiprocess"
+    assert plan.num_workers == 3
+    assert dict(plan.env_overrides)["OMP_NUM_THREADS"] == "1"
+
+    # Tiny workload (20 peptides) must not spawn 16 workers.
+    tiny = plan_execution(caps, workload_size=20, hardware=low_ram_docker, predictor_name="HLApollo")
+    assert tiny.num_workers == 1
+    assert tiny.backend == "cpu"
+    assert tiny.env_overrides == ()
+
+    # Explicit cpu:4 on ample workload honors 4 workers.
+    explicit = plan_execution(caps, device="cpu:4", workload_size=10_000, hardware=low_ram_docker)
+    assert explicit.num_workers == 4
+    assert explicit.backend == "cpu_multiprocess"
+
+
+def test_plan_execution_explicit_overrides_fail_loudly(monkeypatch):
+    monkeypatch.delenv("MHCTOOLS_DEVICE", raising=False)
+    monkeypatch.delenv("MHCTOOLS_NUM_WORKERS", raising=False)
+
+    cpu_only = HardwareProfile(
+        cuda_devices=(),
+        mps_available=False,
+        cpu_count=8,
+        host_ram_bytes=16 * GIB,
+        docker_available=False,
+    )
+    torch_caps = PredictorCapabilities(supported_backends=("cuda", "mps", "cpu"))
+    cpu_caps = PredictorCapabilities(supported_backends=("cpu_multiprocess", "cpu"), supports_multiprocess=True)
+
+    with pytest.raises(RuntimeError, match="no CUDA GPU"):
+        plan_execution(torch_caps, device="cuda", hardware=cpu_only, predictor_name="BigMHC")
+    with pytest.raises(RuntimeError, match="MPS is not available"):
+        plan_execution(torch_caps, device="mps", hardware=cpu_only, predictor_name="BigMHC")
+    with pytest.raises(ValueError, match="does not support CUDA"):
+        plan_execution(cpu_caps, device="cuda", hardware=cpu_only, predictor_name="NetMHCpan")
+    with pytest.raises(ValueError, match="Invalid device"):
+        plan_execution(torch_caps, device="tpu:0", hardware=cpu_only)
+
+    one_gpu = HardwareProfile(
+        cuda_devices=(_gpu(0, "L4", 24, 20),),
+        mps_available=False,
+        cpu_count=8,
+        host_ram_bytes=16 * GIB,
+        docker_available=False,
+    )
+    with pytest.raises(ValueError, match="only \\['cuda:0'\\] are visible"):
+        plan_execution(torch_caps, device="cuda:2", hardware=one_gpu)
+
+
+def test_plan_execution_env_overrides_and_logging(monkeypatch, caplog):
+    hw = HardwareProfile(
+        cuda_devices=(_gpu(0, "NVIDIA L4", 24, 20),),
+        mps_available=False,
+        cpu_count=8,
+        host_ram_bytes=32 * GIB,
+        docker_available=False,
+    )
+    caps = PredictorCapabilities(
+        supported_backends=("cuda", "cpu"),
+        default_batch_size_by_backend=(("cuda", 4096), ("cpu", 512)),
+    )
+    monkeypatch.setenv("MHCTOOLS_DEVICE", "cpu")
+    with caplog.at_level(logging.INFO, logger="mhctools.hardware"):
+        plan = plan_execution(caps, workload_size=1000, hardware=hw, predictor_name="BigMHC_EL")
+    assert plan.backend == "cpu"
+    assert plan.batch_size == 512
+    assert any("BigMHC_EL: using cpu" in rec.message for rec in caplog.records)
+
+    monkeypatch.setenv("MHCTOOLS_NUM_WORKERS", "not-an-int")
+    with pytest.raises(ValueError, match="MHCTOOLS_NUM_WORKERS"):
+        plan_execution(caps, hardware=hw)
+
+
+def test_detect_hardware_and_cli_subcommand(monkeypatch, capsys):
+    clear_hardware_cache()
+    profile = detect_hardware(probe_torch=False, probe_docker=False)
+    assert profile.cpu_count >= 1
+    assert profile.to_dict()["cpu_count"] == profile.cpu_count
+
+    mock_profile = HardwareProfile(
+        cuda_devices=(_gpu(0, "NVIDIA A100", 80, 76),),
+        mps_available=False,
+        cpu_count=16,
+        host_ram_bytes=128 * GIB,
+        docker_available=True,
+        platform="Linux x86_64",
+    )
+    monkeypatch.setattr("mhctools.cli.hardware.detect_hardware", lambda **kw: mock_profile)
+    monkeypatch.setenv("MHCTOOLS_DEVICE", "cuda:0")
+
+    rc = main(["hardware"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "NVIDIA A100" in out
+    assert "MHCTOOLS_DEVICE" in out
+
+    rc_json = main(["hardware", "--json"])
+    assert rc_json == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["cpu_count"] == 16
+    assert payload["cuda_devices"][0]["name"] == "NVIDIA A100"
+    assert payload["mhctools_device"] == "cuda:0"
+
+
+def test_capabilities_validation_errors():
+    with pytest.raises(ValueError, match="non-empty"):
+        PredictorCapabilities(supported_backends=())
+    with pytest.raises(ValueError, match="Unknown backend"):
+        PredictorCapabilities(supported_backends=("rocm",))
+    with pytest.raises(ValueError, match="threads_per_worker"):
+        PredictorCapabilities(supported_backends=("cpu",), threads_per_worker=0)
+    with pytest.raises(ValueError, match="Batch size"):
+        PredictorCapabilities(
+            supported_backends=("cpu",),
+            default_batch_size_by_backend=(("cpu", 0),),
+        )
+    assert MIB == 1024 * 1024

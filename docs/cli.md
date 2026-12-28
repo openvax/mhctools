@@ -47,6 +47,7 @@ value) or `TERM=dumb` to disable styling.
 | `mhctools install` | Install [local model files](artifacts.md#references-and-checkpoints) or a licensed DTU archive | [DTU archives](artifacts.md#install-a-licensed-dtu-archive) |
 | `mhctools uninstall` | Remove one managed DTU release | [DTU archives](artifacts.md#install-a-licensed-dtu-archive) |
 | `mhctools predictors` | Report which predictors can actually run (`integrations` is an alias) | [getting models](artifacts.md#inventory-is-not-capability) |
+| `mhctools hardware` | Report detected CUDA GPUs, MPS, cgroup-aware CPUs, RAM, and overrides | [environment variables](env-vars.md) |
 | `mhctools predict-table` | Append predictor scores to a CSV | [below](#annotate-a-table-predict-table) |
 | `mhctools cleavage` | Per-bond peptidase evidence | [cleavage](cleavage/index.md) |
 | `mhctools cleavenet` | Whole-substrate MMP scores for peptides or ten-residue windows | [CleaveNet](cleavage/cleavenet.md) |
