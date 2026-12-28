@@ -20,7 +20,12 @@ from ._validation import validate_timeout
 from .allele_formats import format_allele, netmhciipan_allele_name
 
 from .base_commandline_predictor import BaseCommandlinePredictor
-from .parsing import parse_netmhciipan_stdout, parse_netmhciipan4_stdout, parse_netmhciipan43_stdout
+from .parsing import (
+    parse_netmhciipan43_stdout,
+    parse_netmhciipan4_stdout,
+    parse_netmhciipan_stdout,
+    parse_netmhciipan_to_preds,
+)
 from .pred import Kind
 
 logger = logging.getLogger(__name__)
@@ -57,13 +62,15 @@ class NetMHCIIpanBase(BaseCommandlinePredictor):
             default_peptide_lengths=(15, 16, 17, 18, 19, 20),
             program_name="netMHCIIpan",
             process_limit=-1,
-            extra_flags=()):
+            extra_flags=(),
+            parse_to_preds_fn=None):
         BaseCommandlinePredictor.__init__(
             self,
             program_name=program_name,
             alleles=alleles,
             default_peptide_lengths=default_peptide_lengths,
             parse_output_fn=parse_output_fn,
+            parse_to_preds_fn=parse_to_preds_fn,
             supported_alleles_flag="-list",
             input_file_flag="-f",
             allele_flag="-a",
@@ -114,9 +121,23 @@ class NetMHCIIpan3(NetMHCIIpanBase):
 
 class NetMHCIIpan4(NetMHCIIpanBase):
     """
-    Wrapper for NetMHCIIpan 4.0, using a different parser.
+    Wrapper for NetMHCIIpan 4.0 supporting elution-only and EL+BA modes.
+
+    In ``mode="elution_score"`` (default), ``-BA`` is omitted so NetMHCIIpan
+    evaluates eluted-ligand presentation only. In ``mode="binding_affinity"``
+    (or :class:`NetMHCIIpan4_BA`), ``-BA`` is passed and :meth:`predict` emits
+    both ``Kind.pMHC_affinity`` and ``Kind.pMHC_presentation`` in one run.
     """
     predictor_version = "4.0"
+
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.pMHC_presentation: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "II",
+            },
+        }
 
     def __init__(
             self,
@@ -127,12 +148,11 @@ class NetMHCIIpan4(NetMHCIIpanBase):
             mode="elution_score",
             extra_flags=()):
 
-        if mode not in ['binding_affinity', 'elution_score']:
+        if mode not in ('binding_affinity', 'elution_score'):
             raise ValueError("Unsupported mode", mode)
         self.mode = mode
-
-        # Always include binding affinity data (-BA flag), though the main score and %rank will
-        # still be EL-based. This gives us access to the BA-based score and %rank columns.
+        caller_flags = list(extra_flags or ())
+        flags = ["-BA"] if mode == "binding_affinity" and "-BA" not in caller_flags else []
 
         NetMHCIIpanBase.__init__(
             self,
@@ -140,13 +160,32 @@ class NetMHCIIpan4(NetMHCIIpanBase):
             program_name=program_name,
             process_limit=process_limit,
             parse_output_fn=partial(parse_netmhciipan4_stdout, mode=mode),
+            parse_to_preds_fn=partial(parse_netmhciipan_to_preds, mode=mode),
             default_peptide_lengths=default_peptide_lengths,
-            extra_flags=['-BA'] + list(extra_flags or ()))
+            extra_flags=flags + caller_flags)
 
     def _default_pred_kind(self):
         if self.mode == "binding_affinity":
             return Kind.pMHC_affinity
         return Kind.pMHC_presentation
+
+    def kind_support(self):
+        includes_ba = (
+            self.mode == "binding_affinity"
+            or "-BA" in getattr(self, "extra_flags", ())
+        )
+        kinds = (
+            (Kind.pMHC_affinity, Kind.pMHC_presentation)
+            if includes_ba
+            else (Kind.pMHC_presentation,)
+        )
+        return {
+            kind: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "II",
+            }
+            for kind in kinds
+        }
 
 
 class NetMHCIIpan4_EL(NetMHCIIpan4):
@@ -174,6 +213,20 @@ class NetMHCIIpan4_BA(NetMHCIIpan4):
     """
     Wrapper for NetMHCIIpan4 when the preferred mode is binding affinity
     """
+
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.pMHC_affinity: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "II",
+            },
+            Kind.pMHC_presentation: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "II",
+            },
+        }
+
     def __init__(
             self,
             alleles=None,
@@ -253,9 +306,23 @@ def NetMHCIIpan(
 
 class NetMHCIIpan43(NetMHCIIpanBase):
     """
-    Wrapper for NetMHCIIpan 4.3, using a different parser.
+    Wrapper for NetMHCIIpan 4.3 supporting elution-only and EL+BA modes.
+
+    In ``mode="elution_score"`` (default), ``-BA`` is omitted so NetMHCIIpan
+    evaluates eluted-ligand presentation only. In ``mode="binding_affinity"``
+    (or :class:`NetMHCIIpan43_BA`), ``-BA`` is passed and :meth:`predict` emits
+    both ``Kind.pMHC_affinity`` and ``Kind.pMHC_presentation`` in one run.
     """
     predictor_version = "4.3"
+
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.pMHC_presentation: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "II",
+            },
+        }
 
     def __init__(
             self,
@@ -266,12 +333,11 @@ class NetMHCIIpan43(NetMHCIIpanBase):
             mode="elution_score",
             extra_flags=()):
 
-        if mode not in ['binding_affinity', 'elution_score']:
+        if mode not in ('binding_affinity', 'elution_score'):
             raise ValueError("Unsupported mode", mode)
         self.mode = mode
-
-        # Always include binding affinity data (-BA flag), though the main score and %rank will
-        # still be EL-based. This gives us access to the BA-based score and %rank columns.
+        caller_flags = list(extra_flags or ())
+        flags = ["-BA"] if mode == "binding_affinity" and "-BA" not in caller_flags else []
 
         NetMHCIIpanBase.__init__(
             self,
@@ -279,13 +345,33 @@ class NetMHCIIpan43(NetMHCIIpanBase):
             program_name=program_name,
             process_limit=process_limit,
             parse_output_fn=partial(parse_netmhciipan43_stdout, mode=mode),
+            parse_to_preds_fn=partial(parse_netmhciipan_to_preds, mode=mode),
             default_peptide_lengths=default_peptide_lengths,
-            extra_flags=['-BA'] + list(extra_flags or ()))
+            extra_flags=flags + caller_flags)
 
     def _default_pred_kind(self):
         if self.mode == "binding_affinity":
             return Kind.pMHC_affinity
         return Kind.pMHC_presentation
+
+    def kind_support(self):
+        includes_ba = (
+            self.mode == "binding_affinity"
+            or "-BA" in getattr(self, "extra_flags", ())
+        )
+        kinds = (
+            (Kind.pMHC_affinity, Kind.pMHC_presentation)
+            if includes_ba
+            else (Kind.pMHC_presentation,)
+        )
+        return {
+            kind: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "II",
+            }
+            for kind in kinds
+        }
+
 
 class NetMHCIIpan43_EL(NetMHCIIpan43):
     """
@@ -312,6 +398,20 @@ class NetMHCIIpan43_BA(NetMHCIIpan43):
     """
     Wrapper for NetMHCIIpan43 when the preferred mode is binding affinity
     """
+
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.pMHC_affinity: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "II",
+            },
+            Kind.pMHC_presentation: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "II",
+            },
+        }
+
     def __init__(
             self,
             alleles=None,

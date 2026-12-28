@@ -22,7 +22,7 @@ their 8–11 residue default windows.
 from .base_predictor import DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 from .netmhc_cons import NetMHCcons
 from .netmhc_pan41 import NetMHCpan41_BA
-from .netmhcii_pan import NetMHCIIpan43_BA as IedbNetMHCIIpan
+from .netmhcii_pan import NetMHCIIpan43_BA
 from .pred import Kind
 from .smm import SMM
 
@@ -34,6 +34,30 @@ class IedbNetMHCcons(NetMHCcons):
                  program_name="netMHCcons", process_limit=-1):
         super().__init__(alleles=alleles, default_peptide_lengths=default_peptide_lengths,
                          program_name=program_name, process_limit=process_limit)
+
+
+class IedbNetMHCIIpan(NetMHCIIpan43_BA):
+    """Local NetMHCIIpan 4.3 with the historical affinity-only IEDB contract."""
+
+    @classmethod
+    def class_kind_support(cls):
+        return {
+            Kind.pMHC_affinity: {
+                "mhc_dependence": "single_allele",
+                "mhc_class": "II",
+            },
+        }
+
+    def __init__(self, alleles=None,
+                 default_peptide_lengths=(15, 16, 17, 18, 19, 20),
+                 program_name="netMHCIIpan-4.3", process_limit=-1, extra_flags=None):
+        super().__init__(alleles=alleles, default_peptide_lengths=default_peptide_lengths,
+                         program_name=program_name, process_limit=process_limit,
+                         extra_flags=extra_flags or ())
+        self.parse_to_preds_fn = None
+
+    def kind_support(self):
+        return {Kind.pMHC_affinity: super().kind_support()[Kind.pMHC_affinity]}
 
 
 class IedbNetMHCpan(NetMHCpan41_BA):
