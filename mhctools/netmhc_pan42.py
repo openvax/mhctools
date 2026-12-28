@@ -39,7 +39,8 @@ class NetMHCpan42(NetMHCpan4Base):
             extra_flags=(),
             max_peptides_per_file=10 ** 4,
             max_alleles_per_command="auto",
-            num_workers=None):
+            num_workers=None,
+            rank_calibrator=None):
         """
         Wrapper for NetMHCpan 4.2.
 
@@ -59,7 +60,8 @@ class NetMHCpan42(NetMHCpan4Base):
             extra_flags=extra_flags,
             max_peptides_per_file=max_peptides_per_file,
             max_alleles_per_command=max_alleles_per_command,
-            num_workers=num_workers)
+            num_workers=num_workers,
+            rank_calibrator=rank_calibrator)
 
 
 class NetMHCpan42_EL(NetMHCpan42):
@@ -74,7 +76,8 @@ class NetMHCpan42_EL(NetMHCpan42):
             extra_flags=(),
             max_peptides_per_file=10 ** 4,
             max_alleles_per_command="auto",
-            num_workers=None):
+            num_workers=None,
+            rank_calibrator=None):
         NetMHCpan42.__init__(
             self,
             alleles=alleles,
@@ -85,7 +88,8 @@ class NetMHCpan42_EL(NetMHCpan42):
             extra_flags=extra_flags,
             max_peptides_per_file=max_peptides_per_file,
             max_alleles_per_command=max_alleles_per_command,
-            num_workers=num_workers)
+            num_workers=num_workers,
+            rank_calibrator=rank_calibrator)
 
 
 class NetMHCpan42_BA(NetMHCpan42):
@@ -100,7 +104,8 @@ class NetMHCpan42_BA(NetMHCpan42):
             extra_flags=(),
             max_peptides_per_file=10 ** 4,
             max_alleles_per_command="auto",
-            num_workers=None):
+            num_workers=None,
+            rank_calibrator=None):
         NetMHCpan42.__init__(
             self,
             alleles=alleles,
@@ -111,4 +116,5 @@ class NetMHCpan42_BA(NetMHCpan42):
             extra_flags=extra_flags,
             max_peptides_per_file=max_peptides_per_file,
             max_alleles_per_command=max_alleles_per_command,
-            num_workers=num_workers)
+            num_workers=num_workers,
+            rank_calibrator=rank_calibrator)

@@ -49,7 +49,8 @@ class NetMHCpan28(BaseCommandlinePredictor):
             extra_flags=(),
             max_peptides_per_file=10 ** 4,
             max_alleles_per_command="auto",
-            num_workers=None):
+            num_workers=None,
+            rank_calibrator=None):
         BaseCommandlinePredictor.__init__(
             self,
             program_name=program_name,
@@ -66,4 +67,5 @@ class NetMHCpan28(BaseCommandlinePredictor):
             max_peptides_per_file=max_peptides_per_file,
             max_alleles_per_command=max_alleles_per_command,
             process_limit=process_limit,
-            num_workers=num_workers)
+            num_workers=num_workers,
+            rank_calibrator=rank_calibrator)

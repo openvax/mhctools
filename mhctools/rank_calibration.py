@@ -310,6 +310,109 @@ class RankCalibrator:
             seed=data.get("seed"),
         )
 
+    @classmethod
+    def fit_from_scores(
+            cls,
+            scores_by_allele: Mapping[str, Sequence[float] | np.ndarray],
+            *,
+            model_name: str = "custom",
+            rank_grid: Sequence[float] = DEFAULT_RANK_GRID,
+            source: str = "",
+            weights_version: str = "",
+            seed: int | None = None,
+            mhc_class_by_allele: Mapping[str, str] | None = None,
+            include_pooled_fallback: bool = True) -> RankCalibrator:
+        """Fit a :class:`RankCalibrator` directly from per-allele background scores.
+
+        Parameters
+        ----------
+        scores_by_allele : mapping of str to sequence of float or ndarray
+            Higher-is-better raw scores per allele evaluated on random
+            reference-proteome peptides (e.g. ``BigMHC_EL``, ``CapHLA_EL``,
+            ``HLApollo``, or ``NetMHCpan -hlaseq`` scores for unlisted human or
+            non-human alleles).
+        model_name : str, default "custom"
+            Model label stored on the calibrator.
+        rank_grid : sequence of float, default DEFAULT_RANK_GRID
+            Strictly increasing percentile ranks in ``[0, 100]``.
+        source : str, optional
+            Provenance description of the reference background sample.
+        weights_version : str, optional
+            Upstream predictor weights/revision identifier.
+        seed : int, optional
+            Random seed used to sample the background peptides.
+        mhc_class_by_allele : mapping of str to str, optional
+            Optional mapping from allele name to MHC class (``"I"`` or ``"II"``)
+            used to construct ``pooled_fallback_by_class``.
+        include_pooled_fallback : bool, default True
+            Whether to build a pooled pan-allele fallback table across all
+            supplied scores.
+
+        Returns
+        -------
+        RankCalibrator
+        """
+        if not scores_by_allele:
+            raise ValueError("scores_by_allele must be non-empty")
+        grid = tuple(float(r) for r in rank_grid)
+
+        grouped: dict[str, list[np.ndarray]] = {}
+        class_by_canonical: dict[str, str] = {}
+        if mhc_class_by_allele is not None:
+            for raw_allele, cls_label in mhc_class_by_allele.items():
+                canonical = normalize_allele_name_or_raw(str(raw_allele))
+                class_by_canonical[canonical] = str(cls_label)
+
+        for raw_allele, raw_scores in scores_by_allele.items():
+            canonical = normalize_allele_name_or_raw(str(raw_allele))
+            arr = np.asarray(raw_scores, dtype=np.float64).reshape(-1)
+            arr = arr[np.isfinite(arr)]
+            if arr.size == 0:
+                raise ValueError(
+                    f"No finite scores provided for allele {raw_allele!r}"
+                )
+            grouped.setdefault(canonical, []).append(arr)
+
+        merged_arrays = {
+            allele: (chunks[0] if len(chunks) == 1 else np.concatenate(chunks))
+            for allele, chunks in grouped.items()
+        }
+        tables = {
+            allele: build_allele_rank_table(arr, rank_grid=grid)
+            for allele, arr in merged_arrays.items()
+        }
+        pooled = (
+            build_allele_rank_table(
+                np.concatenate(list(merged_arrays.values())), rank_grid=grid
+            )
+            if include_pooled_fallback
+            else None
+        )
+        by_class_arrays: dict[str, list[np.ndarray]] = {}
+        for allele, arr in merged_arrays.items():
+            cls_label = class_by_canonical.get(allele)
+            if cls_label:
+                by_class_arrays.setdefault(cls_label, []).append(arr)
+        pooled_by_class = {
+            cls_label: build_allele_rank_table(
+                np.concatenate(chunks), rank_grid=grid
+            )
+            for cls_label, chunks in by_class_arrays.items()
+        }
+        counts = {int(arr.size) for arr in merged_arrays.values()}
+        n_per_allele = next(iter(counts)) if len(counts) == 1 else None
+        return cls(
+            model_name=str(model_name),
+            rank_grid=grid,
+            alleles=tables,
+            pooled_fallback=pooled,
+            pooled_fallback_by_class=pooled_by_class,
+            source=str(source),
+            weights_version=str(weights_version),
+            n_peptides_per_allele=n_per_allele,
+            seed=seed,
+        )
+
 
 @lru_cache(maxsize=1)
 def _load_bundled_el_calibration() -> dict[str, RankCalibrator]:

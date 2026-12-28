@@ -272,11 +272,11 @@ class DeepTAP(AlleleFreePredictor):
         """Return upstream/downstream flank residues needed for protein scanning."""
         return (max(self.precursor_overhangs), 0)
 
-    def _check_peptides(self, peptides):
+    def _check_peptides(self, peptides, *, enforce_length=True):
         for index, peptide in enumerate(peptides):
             if not peptide:
                 raise ValueError("Empty peptide is not allowed")
-            if len(peptide) > self.max_peptide_length:
+            if enforce_length and len(peptide) > self.max_peptide_length:
                 raise ValueError(
                     "DeepTAP supports peptides up to %d residues; got %r "
                     "(length %d)"
@@ -374,7 +374,7 @@ class DeepTAP(AlleleFreePredictor):
             raise ValueError("predict_precursors requires explicit n_flanks")
         peptide_list = [p.strip().upper() for p in raw]
         n_flank_list = [n.strip().upper() for n in upstream]
-        self._check_peptides(peptide_list)
+        self._check_peptides(peptide_list, enforce_length=False)
         substrates = []
         for index, (peptide, n_flank) in enumerate(zip(peptide_list, n_flank_list)):
             row_seqs = self.precursor_sequences(peptide, n_flank)
