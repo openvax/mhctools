@@ -428,8 +428,8 @@ def _neighborhood_3mer_ids(i0: int, i1: int, i2: int, threshold: int) -> list[in
     row0 = BLOSUM62_MATRIX[i0]
     row1 = BLOSUM62_MATRIX[i1]
     row2 = BLOSUM62_MATRIX[i2]
-    max12 = int(row1.max()) + int(row2.max())
-    max2 = int(row2.max())
+    max12 = max(row1.tolist()) + max(row2.tolist())
+    max2 = max(row2.tolist())
     hits: list[int] = []
     for a0 in range(20):
         s0 = int(row0[a0])

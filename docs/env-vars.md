@@ -28,6 +28,7 @@ mhctools runs in.
 | `DEEPIMMUNO_HOME` | [DeepImmuno](predictors/immunogenicity.md#deepimmuno) | A DeepImmuno checkout. |
 | `DEEPTAP_HOME` | [DeepTAP](predictors/processing.md#deeptap) | A DeepTAP checkout. |
 | `ERAMER_HOME`, `ERAMER_PWM` | [ERAMER](predictors/processing.md#eramer), `eramer-step` | An ERAMER checkout, or the path to its `PWM.xlsx`. |
+| `GRAPH_PMHC_HOME` | [Graph-pMHC](predictors/binding.md#graph-pmhc) | A `Genentech/gpmhc` checkout containing `models/baseline_model/model_final.pth`. |
 | `MIXTCRPRED_HOME` | [MixTCRpred](predictors/tcr.md#mixtcrpred) | A MixTCRpred checkout. |
 | `NETCLEAVE_DIR` | [NetCleave](predictors/processing.md#netcleave) | A NetCleave clone. |
 | `NETTCR_DIR` | [NetTCR](predictors/tcr.md#nettcr) | A NetTCR checkout. |
