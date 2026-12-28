@@ -669,7 +669,7 @@ def repitope_status():
     """Check the default Repitope data selection without downloads or runtime probes."""
     from .repitope import Repitope, REPITOPE_DATA_DIR_ENV, REPITOPE_SCORE_TABLE_ENV
 
-    table = os.getenv(REPITOPE_SCORE_TABLE_ENV)
+    table = (os.getenv(REPITOPE_SCORE_TABLE_ENV) or "").strip() or None
     status = ArtifactStatus(name="repitope", manager="user", status="missing",
                             version="", path="", fetchable=False, detail="")
     if table is not None and table.startswith(("http://", "https://")):

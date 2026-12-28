@@ -104,7 +104,10 @@ from .optional_backend import (
     run_python_sidecar,
     sidecar_import_error,
 )
-from .peptide_input import coerce_peptide_inputs, sequence_only_chemistry_error
+from .peptide_input import (
+    coerce_peptide_inputs_with_errors,
+    sequence_only_chemistry_error,
+)
 from .pred import Kind, MeasurementContext, PeptideResult, Prediction
 from .unsupported_residue import UnsupportedResidueError
 from .wrapper_base import AlleleFreePredictor
@@ -455,37 +458,49 @@ class PlifePred2(AlleleFreePredictor):
         """
         if on_unsupported not in ("raise", "record"):
             raise ValueError("on_unsupported must be 'raise' or 'record'")
-        peptide_inputs = coerce_peptide_inputs(peptides)
-        errors = [self._input_error(item) for item in peptide_inputs]
-        if on_unsupported == "raise" and any(errors):
-            index = next(i for i, error in enumerate(errors) if error)
-            raise ValueError(f"Input {index} is unsupported: {errors[index]}")
-        supported = [
-            item for item, error in zip(peptide_inputs, errors) if not error]
-        if not peptide_inputs:
+        records = coerce_peptide_inputs_with_errors(peptides)
+        if not records:
             self.last_qc = pd.DataFrame()
             return []
 
-        if supported:
-            output = self._run_sidecar(
-                [item.sequence for item in supported])
+        errors = []
+        for item, _, coercion_error in records:
+            if coercion_error is not None:
+                errors.append(str(coercion_error))
+            else:
+                errors.append(self._input_error(item))
+
+        if on_unsupported == "raise" and any(errors):
+            index = next(i for i, error in enumerate(errors) if error)
+            coercion_error = records[index][2]
+            if coercion_error is not None:
+                raise coercion_error
+            raise ValueError(f"Input {index} is unsupported: {errors[index]}")
+
+        unique_supported = list(dict.fromkeys(
+            seq for (_, seq, _), error in zip(records, errors) if not error))
+        if unique_supported:
+            output = self._run_sidecar(unique_supported)
+            by_seq = {
+                row["peptide"]: row for row in output.to_dict("records")}
         else:
-            self.last_qc = pd.DataFrame()
-            output = pd.DataFrame(columns=["log10_seconds"])
-        native_values = iter(output["log10_seconds"])
+            by_seq = {}
+
         identity = ModelIdentity(
             software_version=self.artifact_inventory.spec.developed_against,
             model_name=self._predictor_name(),
             weights_sha256=self.artifact_inventory.identity_sha256,
         ).identity_fields()
-        results = []
-        for peptide_input, error in zip(peptide_inputs, errors):
-            cache_key = prediction_cache_key(
-                peptide_input, self.artifact_inventory)
+        results, qc = [], []
+        for index, ((peptide_input, seq, _), error) in enumerate(
+                zip(records, errors)):
+            cache_key = (
+                prediction_cache_key(peptide_input, self.artifact_inventory)
+                if peptide_input is not None else None)
             if error:
                 prediction = Prediction(
                     kind=Kind.peptide_half_life,
-                    peptide=peptide_input.sequence,
+                    peptide=seq,
                     score=None,
                     predictor_name=self._predictor_name(),
                     predictor_version=self.predictor_version,
@@ -494,11 +509,24 @@ class PlifePred2(AlleleFreePredictor):
                         status="unsupported", detail=error),
                     cache_key=cache_key,
                     **identity)
+                qc.append({
+                    "__mhctools_id": index,
+                    "input_index": index,
+                    "peptide": seq,
+                    "occurrence_id": (
+                        peptide_input.occurrence_id
+                        if peptide_input is not None else None),
+                    "status": "unsupported",
+                    "log10_seconds": None,
+                    "hours_if_log10_seconds": None,
+                    "reason": error,
+                })
             else:
-                native = next(native_values)
+                row = by_seq[seq]
+                native = row["log10_seconds"]
                 prediction = Prediction(
                     kind=Kind.peptide_half_life,
-                    peptide=peptide_input.sequence,
+                    peptide=seq,
                     score=native,
                     value=(half_life_hours(native)
                            if self.assume_log10_seconds else None),
@@ -508,7 +536,20 @@ class PlifePred2(AlleleFreePredictor):
                     measurement_context=self._measurement_context(),
                     cache_key=cache_key,
                     **identity)
+                qc.append({
+                    "__mhctools_id": index,
+                    "input_index": index,
+                    "peptide": seq,
+                    "occurrence_id": (
+                        peptide_input.occurrence_id
+                        if peptide_input is not None else None),
+                    "status": "available",
+                    "log10_seconds": native,
+                    "hours_if_log10_seconds": row["hours_if_log10_seconds"],
+                    "reason": None,
+                })
             results.append(PeptideResult(preds=(prediction,)))
+        self.last_qc = pd.DataFrame(qc)
         return results
 
     def _run_sidecar(self, peptide_list):
@@ -542,7 +583,6 @@ class PlifePred2(AlleleFreePredictor):
 
         self.artifact_inventory = (
             self.artifact_inventory.with_inference_reproduced())
-        self.last_qc = output
         return output
 
 

@@ -103,8 +103,8 @@ def _install_fake_predict(monkeypatch, fail=False):
     monkeypatch.setattr(subprocess, "run", fake_run)
 
 
-TCR1 = TCR(cdr3a="CAAA", cdr3b="CBBB", name="clone1")
-TCR2 = TCR(cdr3a="CAAAAA", cdr3b="CBBBBB", name="clone2")
+TCR1 = TCR(cdr3a="CAAA", cdr3b="CASS", name="clone1")
+TCR2 = TCR(cdr3a="CAAAAA", cdr3b="CASSIR", name="clone2")
 
 
 @pytest.mark.parametrize("mhc", [None, "HLA-A*02:01", ["HLA-A*02:01", "HLA-B*07:02"]])

@@ -19,7 +19,10 @@ from .optional_backend import (
     BackendSpec, ModelIdentity, backend_inventory, inspect_artifact,
     prediction_cache_key, run_python_sidecar,
 )
-from .peptide_input import coerce_peptide_inputs, sequence_only_chemistry_error
+from .peptide_input import (
+    coerce_peptide_inputs_with_errors,
+    sequence_only_chemistry_error,
+)
 from .peptiverse import (
     ESM2_REVISION, UPSTREAM_REVISION, PEPTIVERSE_MAX_PEPTIDE_LENGTH,
     _PEPTIVERSE_ARTIFACTS, esm2_artifacts, _find_esm_home,
@@ -148,25 +151,41 @@ class PeptiVerseCPP(AlleleFreePredictor):
         self.last_qc = pd.DataFrame()
         if on_unsupported not in ("raise", "record"):
             raise ValueError("on_unsupported must be 'raise' or 'record'")
-        inputs = coerce_peptide_inputs(peptides)
-        errors = [sequence_only_chemistry_error(item) or (
-            f"Configured CPP sequence limit exceeded: {len(item.sequence)} > {self.max_peptide_length}"
-            if len(item.sequence) > self.max_peptide_length else None) for item in inputs]
+        records = coerce_peptide_inputs_with_errors(peptides)
+        if not records:
+            return []
+        errors = []
+        for item, seq, coercion_error in records:
+            if coercion_error is not None:
+                errors.append(str(coercion_error))
+            else:
+                errors.append(sequence_only_chemistry_error(item) or (
+                    f"Configured CPP sequence limit exceeded: {len(seq)} > {self.max_peptide_length}"
+                    if len(seq) > self.max_peptide_length else None))
         if on_unsupported == "raise" and any(errors):
             i = next(i for i, error in enumerate(errors) if error)
+            coercion_error = records[i][2]
+            if coercion_error is not None:
+                raise coercion_error
             raise ValueError(f"Input {i} is unsupported: {errors[i]}")
-        sequences = [item.sequence for item, error in zip(inputs, errors) if not error]
-        output = self._run_sidecar(sequences) if sequences else pd.DataFrame()
-        rows = iter(output.to_dict("records"))
+        unique_sequences = list(dict.fromkeys(
+            seq for (_, seq, _), error in zip(records, errors) if not error))
+        if unique_sequences:
+            output = self._run_sidecar(unique_sequences)
+            by_seq = {row["peptide"]: row for row in output.to_dict("records")}
+        else:
+            by_seq = {}
         identity = ModelIdentity(
             software_version=self.artifact_inventory.spec.developed_against,
             model_name="peptiverse-cpp",
             weights_sha256=self.artifact_inventory.identity_sha256,
         ).identity_fields()
         results, qc = [], []
-        for i, (item, error) in enumerate(zip(inputs, errors)):
-            row = {} if error else next(rows)
-            outside = not 3 <= len(item.sequence) <= 61
+        for i, ((item, seq, _), error) in enumerate(zip(records, errors)):
+            row = {} if error else dict(by_seq[seq])
+            if row:
+                row["__mhctools_id"] = i
+            outside = not 3 <= len(seq) <= 61
             detail = f"{_SCOPE} Outside published training-length range: {outside}."
             if error:
                 detail += " Unsupported: " + error
@@ -178,18 +197,21 @@ class PeptiVerseCPP(AlleleFreePredictor):
                     "CPP" if row["label"] else "non-CPP"),
                 score_semantics=None if error else "native SVC positive-class P(CPP)",
                 detail=detail)
+            cache_key = (
+                prediction_cache_key(item, self.artifact_inventory)
+                if item is not None else None)
             pred = Prediction(
-                kind=Kind.cpp_classification, peptide=item.sequence,
+                kind=Kind.cpp_classification, peptide=seq,
                 score=row.get("score"), measurement_context=context,
                 predictor_name="peptiverse-cpp", predictor_version=self.predictor_version,
-                peptide_input=item, cache_key=prediction_cache_key(item, self.artifact_inventory),
+                peptide_input=item, cache_key=cache_key,
                 **identity)
             results.append(PeptideResult(preds=(pred,)))
             qc.append({
                 **row,
                 "input_index": i,
-                "peptide": item.sequence,
-                "occurrence_id": item.occurrence_id,
+                "peptide": seq,
+                "occurrence_id": item.occurrence_id if item is not None else None,
                 "status": context.status,
                 "outside_source_training_lengths": outside,
                 "reason": error,

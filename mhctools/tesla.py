@@ -29,16 +29,20 @@ and :class:`~mhctools.IEDBForeignness` predictors are provided.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 import math
 from numbers import Real
 from typing import Iterable
 
+import numpy as np
 import pandas as pd
 
 from .allele_normalization import normalize_allele_name_or_raw
 from .foreignness import IEDBForeignness
 from .pred import Kind, MeasurementContext, PeptideResult, Prediction
 from .wrapper_base import NewModelPredictorMixin
+
+logger = logging.getLogger(__name__)
 
 TESLA_AFFINITY_THRESHOLD = 34.0
 TESLA_STABILITY_THRESHOLD = 1.4
@@ -52,7 +56,7 @@ def _validate_nonneg_float(value, name, *, allow_none=False, min_exclusive=False
         if allow_none:
             return None
         raise ValueError(f"{name} is required and cannot be None")
-    if isinstance(value, bool) or not isinstance(value, Real):
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
         raise ValueError(f"{name} must be a finite real number, got {value!r}")
     numeric = float(value)
     if not math.isfinite(numeric):
@@ -229,12 +233,15 @@ def extract_allele_values(
         Mapping ``peptide -> {canonical_allele: value}``, preserving per-allele
         pairing so downstream composite scores never mix values across alleles.
     """
+    if kind_name not in ("affinity", "stability"):
+        raise ValueError(
+            f"kind_name must be 'affinity' or 'stability', got {kind_name!r}")
     unique = list(dict.fromkeys(peptides))
     reducer = min if kind_name == "affinity" else max
     if hasattr(predictor, "predict"):
         results = predictor.predict(unique)
         values: dict[str, dict[str, float]] = {}
-        for pep, res in zip(unique, results):
+        for pep, res in zip(unique, results, strict=True):
             by_allele: dict[str, list[float]] = {}
             if kind_name == "affinity":
                 for pred in res.preds:
@@ -287,7 +294,6 @@ class TESLAClassifier(NewModelPredictorMixin):
     """
 
     prediction_method_name = "tesla"
-    predictor_version = "wells2020-tesla-v1"
 
     def __init__(
             self,
@@ -313,6 +319,26 @@ class TESLAClassifier(NewModelPredictorMixin):
             agretopicity_threshold, "agretopicity_threshold")
         self.foreignness_threshold = _validate_nonneg_float(
             foreignness_threshold, "foreignness_threshold", max_value=1.0)
+
+    @property
+    def predictor_version(self) -> str:
+        """Parameter-versioned identifier reflecting any custom thresholds."""
+        if (
+            self.affinity_threshold == TESLA_AFFINITY_THRESHOLD
+            and self.stability_threshold == TESLA_STABILITY_THRESHOLD
+            and self.abundance_threshold == TESLA_ABUNDANCE_THRESHOLD
+            and self.agretopicity_threshold == TESLA_AGRETOPICITY_THRESHOLD
+            and self.foreignness_threshold == TESLA_FOREIGNNESS_THRESHOLD
+        ):
+            return "wells2020-tesla-v1"
+        return (
+            f"wells2020-tesla-v1:"
+            f"aff={self.affinity_threshold:g}:"
+            f"stab={self.stability_threshold:g}:"
+            f"ab={self.abundance_threshold:g}:"
+            f"agr={self.agretopicity_threshold:g}:"
+            f"for={self.foreignness_threshold:g}"
+        )
 
     def __str__(self) -> str:
         return (
@@ -389,16 +415,19 @@ class TESLAClassifier(NewModelPredictorMixin):
         for_vals = (
             frame[foreignness_column].tolist()
             if has_for else [None] * len(frame))
+        def _optional_feature(raw):
+            if raw is None or (not isinstance(raw, (bool, np.bool_)) and pd.isna(raw)):
+                return None
+            return raw
+
         for raw_aff, raw_stab, raw_ab, raw_agr, raw_for in zip(
                 aff_vals, stab_vals, ab_vals, agr_vals, for_vals):
-            agr = None if raw_agr is None or pd.isna(raw_agr) else float(raw_agr)
-            for_val = None if raw_for is None or pd.isna(raw_for) else float(raw_for)
             res = self.score_features(
-                affinity=float(raw_aff),
-                stability=float(raw_stab),
-                abundance=float(raw_ab),
-                agretopicity=agr,
-                foreignness=for_val,
+                affinity=raw_aff,
+                stability=raw_stab,
+                abundance=raw_ab,
+                agretopicity=_optional_feature(raw_agr),
+                foreignness=_optional_feature(raw_for),
             )
             presented_list.append(res.presented)
             recognized_list.append(res.recognized)
@@ -432,12 +461,24 @@ class TESLAClassifier(NewModelPredictorMixin):
         else:
             items = list(peptides)
             if not items:
-                if reference_peptides is not None and len(list(reference_peptides)) != 0:
-                    raise ValueError(
-                        "reference_peptides length must match peptides length")
-                if abundances is not None and len(list(abundances)) != 0:
-                    raise ValueError(
-                        "abundances length must match peptides length")
+                if reference_peptides is not None:
+                    ref_items = (
+                        [reference_peptides]
+                        if isinstance(reference_peptides, str)
+                        else list(reference_peptides)
+                    )
+                    if len(ref_items) != 0:
+                        raise ValueError(
+                            "reference_peptides length must match peptides length")
+                if abundances is not None:
+                    ab_items = (
+                        [abundances]
+                        if isinstance(abundances, (Real, bool, np.bool_))
+                        else list(abundances)
+                    )
+                    if len(ab_items) != 0:
+                        raise ValueError(
+                            "abundances length must match peptides length")
                 return [], [], []
             if reference_peptides is None and abundances is None:
                 muts, refs, ab_raw = [], [], []
@@ -542,12 +583,21 @@ class TESLAClassifier(NewModelPredictorMixin):
         foreignness_vals: list[float | None]
         if self.foreignness_predictor is not None:
             f_results = self.foreignness_predictor.predict(muts)
-            foreignness_vals = [float(r.preds[0].score) for r in f_results]
+            foreignness_vals = []
+            for mut, r in zip(muts, f_results, strict=True):
+                f_preds = [
+                    pred for pred in r.preds
+                    if pred.kind == Kind.foreignness and pred.score is not None
+                ]
+                if not f_preds:
+                    raise ValueError(
+                        f"foreignness_predictor did not return a Kind.foreignness score for {mut!r}")
+                foreignness_vals.append(float(f_preds[0].score))
         else:
             foreignness_vals = [None] * len(muts)
 
         results = []
-        for mut, ref, ab, for_val in zip(muts, refs, ab_list, foreignness_vals):
+        for mut, ref, ab, for_val in zip(muts, refs, ab_list, foreignness_vals, strict=True):
             mut_aff_by_allele = aff_map[mut]
             ref_aff_by_allele = aff_map[ref]
             stab_by_allele = stab_map[mut]
@@ -560,6 +610,13 @@ class TESLAClassifier(NewModelPredictorMixin):
                     f"No shared alleles between affinity_predictor "
                     f"({sorted(mut_aff_by_allele)}) and stability_predictor "
                     f"({sorted(stab_by_allele)}) for peptide pair ({mut!r}, {ref!r})")
+            all_alleles = set(mut_aff_by_allele) | set(ref_aff_by_allele) | set(stab_by_allele)
+            dropped = sorted(all_alleles - set(shared_alleles))
+            if dropped:
+                logger.warning(
+                    "TESLAClassifier dropped non-overlapping allele(s) %s for "
+                    "peptide pair (%r, %r); keeping shared allele(s) %s",
+                    dropped, mut, ref, shared_alleles)
             preds = []
             for allele in shared_alleles:
                 agr = tesla_agretopicity(

@@ -607,6 +607,29 @@ def _eval_conv2d(
 
     # sliding_window_view appends window dimensions at the end:
     # (N, H_slide, W_slide, C_in, eff_kh, eff_kw).
+    kernel_2d = weights.reshape(c_out, k_h * k_w * c_in)
+    bytes_per_sample = h_out * w_out * k_h * k_w * c_in * x_padded.itemsize
+    max_chunk_bytes = 32 * 1024 * 1024
+    if n > 1 and n * bytes_per_sample > max_chunk_bytes:
+        chunk_size = max(1, max_chunk_bytes // max(bytes_per_sample, 1))
+        out = np.empty((n, h_out, w_out, c_out), dtype=x_padded.dtype)
+        for start in range(0, n, chunk_size):
+            stop = min(start + chunk_size, n)
+            windows = np.lib.stride_tricks.sliding_window_view(
+                x_padded[start:stop], (eff_kh, eff_kw), axis=(1, 2))
+            windows = windows[
+                :, ::stride_h, ::stride_w, :, ::dilation_h, ::dilation_w]
+            cols = np.ascontiguousarray(
+                windows.transpose(0, 1, 2, 4, 5, 3)).reshape(
+                    (stop - start) * h_out * w_out, k_h * k_w * c_in)
+            chunk_out = np.matmul(cols, kernel_2d.T).reshape(
+                stop - start, h_out, w_out, c_out)
+            if bias is not None:
+                chunk_out = chunk_out + bias
+            out[start:stop] = _apply_activation(
+                chunk_out, options["fused_activation"])
+        return out
+
     windows = np.lib.stride_tricks.sliding_window_view(
         x_padded, (eff_kh, eff_kw), axis=(1, 2))
     windows = windows[
@@ -615,7 +638,6 @@ def _eval_conv2d(
     cols = np.ascontiguousarray(
         windows.transpose(0, 1, 2, 4, 5, 3)).reshape(
             n * h_out * w_out, k_h * k_w * c_in)
-    kernel_2d = weights.reshape(c_out, k_h * k_w * c_in)
     out = np.matmul(cols, kernel_2d.T).reshape(n, h_out, w_out, c_out)
     if bias is not None:
         out = out + bias
@@ -676,12 +698,14 @@ class NumpyTFLiteInterpreter:
         self._graph = _parse_tflite_model(model_content)
         self._input_set = frozenset(self._graph.inputs)
         self._resized_shapes: dict[int, tuple[int, ...]] = {}
+        self._output_shapes: dict[int, tuple[int, ...]] = {}
         self._allocated = False
         self._state: dict[int, np.ndarray] = {}
 
     def _tensor_detail(self, idx: int) -> dict[str, Any]:
         t = self._graph.tensors[idx]
-        shape = self._resized_shapes.get(idx, t.shape)
+        shape = self._resized_shapes.get(
+            idx, self._output_shapes.get(idx, t.shape))
         return {
             "name": t.name,
             "index": t.index,
@@ -706,10 +730,24 @@ class NumpyTFLiteInterpreter:
         if input_index < 0 or input_index >= len(self._graph.tensors):
             raise ValueError("Tensor index %d out of range" % input_index)
         self._resized_shapes[input_index] = tuple(int(d) for d in tensor_size)
+        self._output_shapes.clear()
         self._allocated = False
 
     def allocate_tensors(self) -> None:
         self._state = {}
+        self._output_shapes = {}
+        if self._resized_shapes:
+            leading_dims = {
+                shape[0]
+                for idx, shape in self._resized_shapes.items()
+                if idx in self._input_set and len(shape) >= 1
+            }
+            if len(leading_dims) == 1:
+                batch_dim = next(iter(leading_dims))
+                for out_idx in self._graph.outputs:
+                    out_shape = self._graph.tensors[out_idx].shape
+                    if len(out_shape) >= 1:
+                        self._output_shapes[out_idx] = (batch_dim, *out_shape[1:])
         self._allocated = True
 
     def set_tensor(self, tensor_index: int, value: np.ndarray) -> None:
@@ -746,6 +784,8 @@ class NumpyTFLiteInterpreter:
             if idx in self._state
         }
         outputs = self.run(inputs)
+        for out_idx, arr in outputs.items():
+            self._output_shapes[out_idx] = tuple(int(d) for d in arr.shape)
         self._state.update(outputs)
 
     def run(self, feed_dict: dict[int, np.ndarray]) -> dict[int, np.ndarray]:
@@ -758,15 +798,22 @@ class NumpyTFLiteInterpreter:
                     % (idx, self._graph.tensors[idx].name))
             t = self._graph.tensors[idx]
             arr = np.asarray(feed_dict[idx], dtype=t.dtype)
-            if len(t.shape_signature) != arr.ndim:
-                raise ValueError(
-                    "Input tensor %r expected rank %d, got shape %r"
-                    % (t.name, len(t.shape_signature), tuple(arr.shape)))
-            for expected_dim, got_dim in zip(t.shape_signature, arr.shape):
-                if expected_dim >= 0 and expected_dim != got_dim:
+            resized = self._resized_shapes.get(idx)
+            if resized is not None:
+                if tuple(arr.shape) != resized:
                     raise ValueError(
-                        "Input tensor %r expected shape matching %r, got %r"
-                        % (t.name, t.shape_signature, tuple(arr.shape)))
+                        "Input tensor %r expected resized shape %r, got %r"
+                        % (t.name, resized, tuple(arr.shape)))
+            else:
+                if len(t.shape_signature) != arr.ndim:
+                    raise ValueError(
+                        "Input tensor %r expected rank %d, got shape %r"
+                        % (t.name, len(t.shape_signature), tuple(arr.shape)))
+                for expected_dim, got_dim in zip(t.shape_signature, arr.shape):
+                    if expected_dim >= 0 and expected_dim != got_dim:
+                        raise ValueError(
+                            "Input tensor %r expected shape matching %r, got %r"
+                            % (t.name, t.shape_signature, tuple(arr.shape)))
             values[idx] = arr
 
         def resolve(tensor_idx: int) -> np.ndarray | None:
@@ -813,8 +860,18 @@ class NumpyTFLiteInterpreter:
                 x = resolve(op.inputs[0])
                 axes_arr = resolve(op.inputs[1])
                 assert x is not None and axes_arr is not None
-                axes = tuple(int(a) for a in axes_arr.reshape(-1))
-                out = np.max(x, axis=axes, keepdims=op.options["keep_dims"])
+                raw_axes = [int(a) for a in axes_arr.reshape(-1)]
+                normalized_axes = []
+                for axis in raw_axes:
+                    if axis < -x.ndim or axis >= x.ndim:
+                        raise ValueError(
+                            "REDUCE_MAX axis %d out of bounds for rank %d"
+                            % (axis, x.ndim))
+                    norm = axis % x.ndim
+                    if norm not in normalized_axes:
+                        normalized_axes.append(norm)
+                out = np.max(
+                    x, axis=tuple(normalized_axes), keepdims=op.options["keep_dims"])
             elif code == _OP_CONCATENATION:
                 raw_tensors = [resolve(i) for i in op.inputs]
                 if any(t is None for t in raw_tensors):
@@ -838,4 +895,9 @@ class NumpyTFLiteInterpreter:
 
             values[op.outputs[0]] = out
 
-        return {idx: values[idx] for idx in self._graph.outputs}
+        outputs: dict[int, np.ndarray] = {}
+        for idx in self._graph.outputs:
+            resolved = resolve(idx)
+            assert resolved is not None
+            outputs[idx] = resolved
+        return outputs

@@ -155,7 +155,16 @@ with open(args["--output"], "w", newline="") as f:
 """)
     predictor = MixTCRpred(
         MODEL, mixtcrpred_path=_make_home(tmp_path), mixtcrpred_python=sys.executable)
-    result = predictor._run_sidecar([_tcr("first"), _tcr("second")])
+    second = TCR(
+        cdr3a="CAGASGNTGKLIF",
+        cdr3b="CASSIRSSYEQYF",
+        name="second",
+        trav="TRAV27",
+        traj="TRAJ42",
+        trbv="TRBV19",
+        trbj="TRBJ2-6",
+    )
+    result = predictor._run_sidecar([_tcr("first"), second])
     assert result.score.tolist() == [0, 1]
     assert predictor.last_qc.note.tolist() == ["row0", "row1"]
 

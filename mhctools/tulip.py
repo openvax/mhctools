@@ -49,6 +49,7 @@ bind), read back from the CSVs ``predict.py`` writes.
 from __future__ import annotations
 
 import csv
+import math
 import os
 import subprocess
 import tempfile
@@ -56,16 +57,19 @@ import tempfile
 import pandas as pd
 
 from ._validation import validate_timeout
+from .allele_normalization import normalize_allele_name
 from .optional_backend import ModelIdentity
 from .process_helpers import resolve_sidecar_python
 from .artifacts import resolve_artifact_path
 from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 from .tcr import TCR
+from .unsupported_residue import UnsupportedResidueError
 
 
 TULIP_REVISION = "798fab97a3b13d08dcbfc381ea643e8dc14297c2"
 # TULIP's missing-value token; used for an absent CDR3 chain or MHC allele.
 MISSING_TOKEN = "<MIS>"
+_VALID_TULIP_RESIDUES = frozenset("ACDEFGHIKLMNPQRSTVWY")
 
 _CLONE_HINT = "Clone from https://github.com/barthelemymp/TULIP-TCR"
 _ENV_HINT = (
@@ -161,12 +165,76 @@ class Tulip:
 
     @staticmethod
     def _clean(value):
-        """Normalize a sequence/allele cell: strip, uppercase-safe, and map
-        empty values to TULIP's missing token."""
-        if value is None:
+        """Normalize a sequence cell: strip, uppercase, and map missing values to ``<MIS>``."""
+        if value is None or (isinstance(value, float) and math.isnan(value)):
             return MISSING_TOKEN
-        text = str(value).strip()
+        if not isinstance(value, str):
+            try:
+                if pd.isna(value):
+                    return MISSING_TOKEN
+            except (TypeError, ValueError):
+                pass
+            raise TypeError(
+                "TULIP expected str or None, got %s" % type(value).__name__)
+        text = value.strip().upper()
         return text if text else MISSING_TOKEN
+
+    @classmethod
+    def _validate_peptide(cls, value, *, input_index=None):
+        if value is None or (isinstance(value, float) and math.isnan(value)):
+            raise ValueError("TULIP peptide cannot be empty, None, or NaN")
+        if not isinstance(value, str):
+            try:
+                if pd.isna(value):
+                    raise ValueError("TULIP peptide cannot be empty, None, or NaN")
+            except (TypeError, ValueError):
+                pass
+            raise TypeError(
+                "TULIP peptide must be str, got %s" % type(value).__name__)
+        peptide = value.strip().upper()
+        if not peptide:
+            raise ValueError("TULIP peptide cannot be empty")
+        if "/" in peptide or "\\" in peptide or ".." in peptide:
+            raise ValueError(
+                "TULIP peptide contains invalid path characters: %r" % (value,))
+        invalid = sorted(set(peptide) - _VALID_TULIP_RESIDUES)
+        if invalid:
+            raise UnsupportedResidueError(
+                "TULIP peptide %r contains unsupported residue(s): %s"
+                % (peptide, "".join(invalid)),
+                peptides=(peptide,),
+                residues=invalid,
+                input_indices=() if input_index is None else (input_index,),
+                field="peptide",
+                predictor_name="Tulip",
+            )
+        return peptide
+
+    @classmethod
+    def _validate_cdr3(cls, value, field_name, *, input_index=None):
+        cleaned = cls._clean(value)
+        if cleaned == MISSING_TOKEN:
+            return cleaned
+        invalid = sorted(set(cleaned) - _VALID_TULIP_RESIDUES)
+        if invalid:
+            raise UnsupportedResidueError(
+                "TULIP %s %r contains unsupported residue(s): %s"
+                % (field_name, cleaned, "".join(invalid)),
+                peptides=(cleaned,),
+                residues=invalid,
+                input_indices=() if input_index is None else (input_index,),
+                field=field_name,
+                predictor_name="Tulip",
+            )
+        return cleaned
+
+    @classmethod
+    def _normalize_mhc(cls, value):
+        cleaned = cls._clean(value)
+        if cleaned == MISSING_TOKEN:
+            return MISSING_TOKEN
+        # Preserve canonical mhcgnomes spelling (e.g. A0201 -> HLA-A*02:01).
+        return normalize_allele_name(str(value).strip())
 
     def _run_predict(self, rows):
         """Run TULIP ``predict.py`` on *rows* and return a score dict.
@@ -281,12 +349,19 @@ class Tulip:
         # Build cleaned rows and remember each item's lookup key.
         rows = []
         keys = []
-        for peptide, tcr, mhc in items:
+        mhc_cache: dict[object, str] = {}
+        for index, (peptide, tcr, mhc) in enumerate(items):
+            clean_pep = self._validate_peptide(peptide, input_index=index)
+            if mhc in mhc_cache:
+                clean_mhc = mhc_cache[mhc]
+            else:
+                clean_mhc = self._normalize_mhc(mhc)
+                mhc_cache[mhc] = clean_mhc
             key = (
-                self._clean(peptide),
-                self._clean(mhc),
-                self._clean(tcr.cdr3a),
-                self._clean(tcr.cdr3b))
+                clean_pep,
+                clean_mhc,
+                self._validate_cdr3(tcr.cdr3a, "cdr3a", input_index=index),
+                self._validate_cdr3(tcr.cdr3b, "cdr3b", input_index=index))
             keys.append(key)
             rows.append(key)
 
@@ -299,12 +374,12 @@ class Tulip:
             model_name="tulip",
         ).identity_fields()
         results = []
-        for (peptide, tcr, _mhc), key in zip(items, keys):
+        for (_peptide, tcr, _mhc), key in zip(items, keys):
             allele = "" if key[1] == MISSING_TOKEN else key[1]
             results.append(PeptideResult(preds=(Prediction(
                 kind=Kind.pMHC_TCR_binding,
                 score=scores[key],
-                peptide=peptide,
+                peptide=key[0],
                 allele=allele,
                 tcr=tcr.identifier,
                 predictor_name=name,

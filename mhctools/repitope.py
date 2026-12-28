@@ -180,34 +180,40 @@ if (mode == "score") {
 }
 
 parts <- list()
-if (length(score_set) > 0) {
-  cached <- if (!is.null(model_file) && nzchar(model_file) && file.exists(model_file)) readRDS(model_file) else NULL
-  if (!is.null(cached) && identical(as.integer(cached$SeedSet), as.integer(SeedSet))) {
-    internal_scores <- Immunogenicity_SummarizeInternalScores(cached)
-  } else {
-    mf <- fst::read_fst(features_file, as.data.table = TRUE)
-    models <- Immunogenicity_TrainModels(
+mf <- NULL
+models <- NULL
+ensure_mf <- function() {
+  if (is.null(mf)) {
+    mf <<- fst::read_fst(features_file, as.data.table = TRUE)
+  }
+  mf
+}
+ensure_models <- function() {
+  if (is.null(models)) {
+    ensure_mf()
+    models <<- Immunogenicity_TrainModels(
       featureDF = mf[Peptide %in% mhci_meta$Peptide, ],
       metadataDF = mhci_meta,
       featureSet = mhci_min,
       seedSet = SeedSet,
       coreN = cores
     )
-    internal_scores <- Immunogenicity_SummarizeInternalScores(models)
+  }
+  models
+}
+if (length(score_set) > 0) {
+  cached <- if (!is.null(model_file) && nzchar(model_file) && file.exists(model_file)) readRDS(model_file) else NULL
+  if (!is.null(cached) && identical(as.integer(cached$SeedSet), as.integer(SeedSet))) {
+    internal_scores <- Immunogenicity_SummarizeInternalScores(cached)
+  } else {
+    internal_scores <- Immunogenicity_SummarizeInternalScores(ensure_models())
   }
   rs <- copy(internal_scores[Peptide %in% score_set, ])
   rs[, ScoringPath := "internal_cv"]
   parts[[length(parts) + 1L]] <- rs
 }
 if (length(predict_set) > 0) {
-  mf <- fst::read_fst(features_file, as.data.table = TRUE)
-  models <- Immunogenicity_TrainModels(
-    featureDF = mf[Peptide %in% mhci_meta$Peptide, ],
-    metadataDF = mhci_meta,
-    featureSet = mhci_min,
-    seedSet = SeedSet,
-    coreN = cores
-  )
+  ensure_models()
   target_cols <- models$FeatureSet
   missing_feats <- setdiff(predict_set, mf$Peptide)
   if (length(missing_feats) > 0) {
@@ -298,15 +304,26 @@ def load_repitope_score_table(
     cvs = frame["ImmunogenicityScore.cv"].tolist() if has_cv else [None] * len(frame)
 
     table: dict[str, tuple[float, float | None]] = {}
-    for pep_raw, score_raw, cv_raw in zip(peptides, scores, cvs):
-        if pd.isna(pep_raw) or pd.isna(score_raw):
-            continue
+    for row_idx, (pep_raw, score_raw, cv_raw) in enumerate(zip(peptides, scores, cvs)):
+        if pd.isna(pep_raw) or not str(pep_raw).strip():
+            raise ValueError(
+                f"Repitope score table contains missing Peptide at row {row_idx}")
         pep = str(pep_raw).strip().upper()
+        if pd.isna(score_raw):
+            raise ValueError(
+                f"Repitope score table contains missing ImmunogenicityScore for "
+                f"{pep!r} at row {row_idx}")
         score_val = float(score_raw)
         if not math.isfinite(score_val):
             raise ValueError(
                 f"Non-finite Repitope score for {pep!r}: {score_raw!r}")
+        if pep in table:
+            raise ValueError(
+                f"Repitope score table contains duplicate peptide {pep!r} at row {row_idx}")
         cv_val = None if cv_raw is None or pd.isna(cv_raw) else float(cv_raw)
+        if cv_val is not None and not math.isfinite(cv_val):
+            raise ValueError(
+                f"Non-finite Repitope CV score for {pep!r}: {cv_raw!r}")
         table[pep] = (score_val, cv_val)
 
     if not table:
@@ -493,7 +510,7 @@ class Repitope(AlleleFreePredictor):
             raise ValueError(
                 f"timeout must be a positive finite number, got {timeout!r}")
 
-        env_table = os.environ.get(REPITOPE_SCORE_TABLE_ENV)
+        env_table = (os.environ.get(REPITOPE_SCORE_TABLE_ENV) or "").strip() or None
         resolved_table = score_table_path if score_table_path is not None else env_table
 
         if rscript_executable is None:
@@ -582,14 +599,17 @@ class Repitope(AlleleFreePredictor):
                 f"{REPITOPE_DATA_DIR_ENV} (or score_table_path for table mode)")
         return None
 
-    @property
-    def predictor_version(self) -> str:
-        """Exact backend, scoring mode, and artifact/table identity for caching."""
+    def _version_for_mode(self, mode: str) -> str:
         if self.backend == "table":
             return f"repitope-3.1.7:table:{self.table_sha256[:12]}"
         if self.backend == "docker":
-            return f"repitope-3.1.7:docker:{self.docker_image}:mode={self.mode}:fast={int(self.fast_mode)}"
-        return f"repitope-3.1.7:rscript:mode={self.mode}:fast={int(self.fast_mode)}"
+            return f"repitope-3.1.7:docker:{self.docker_image}:mode={mode}:fast={int(self.fast_mode)}"
+        return f"repitope-3.1.7:rscript:mode={mode}:fast={int(self.fast_mode)}"
+
+    @property
+    def predictor_version(self) -> str:
+        """Exact backend, scoring mode, and artifact/table identity for caching."""
+        return self._version_for_mode(self.mode)
 
     def __str__(self) -> str:
         return f"Repitope(backend={self.backend!r}, mode={self.mode!r})"
@@ -824,7 +844,9 @@ class Repitope(AlleleFreePredictor):
         list of PeptideResult
             One allele-free ``Kind.immunogenicity`` prediction per input.
         """
-        frame = self.predict_detailed(peptides, mode=mode)
+        effective_mode = self.mode if mode is None else mode
+        version = self._version_for_mode(effective_mode)
+        frame = self.predict_detailed(peptides, mode=effective_mode)
         if frame.empty:
             return []
 
@@ -854,7 +876,7 @@ class Repitope(AlleleFreePredictor):
                 score=score,
                 peptide=str(peptide),
                 predictor_name=self.prediction_method_name,
-                predictor_version=self.predictor_version,
+                predictor_version=version,
                 measurement_context=context,
             ),)))
         return results

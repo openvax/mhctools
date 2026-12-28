@@ -47,6 +47,78 @@ def _verify_tokenized_length(embedder, peptide):
             "score truncated or altered input" % (encoded_length, len(peptide)))
 
 
+def _precompute_batched_wt_embeddings(
+    embedder, unique_peptides: list[str], batch_size: int = 16
+) -> bool:
+    """Verify tokenization and precompute ESM2 embeddings in length-sorted batches.
+
+    Populates upstream ``WTEmbedder._cache_pooled`` and ``_cache_unpooled`` so
+    subsequent ``predict_property`` calls reuse the exact batched embeddings
+    without re-tokenizing or running ESM2 one peptide at a time. Returns
+    ``True`` when batched verification and embedding ran, or ``False`` for
+    lightweight stubs that do not expose ``tokenizer``/``model``/caches.
+    """
+    required_attrs = (
+        "tokenizer", "model", "device", "max_len", "_valid_mask",
+        "_cache_pooled", "_cache_unpooled",
+    )
+    if not getattr(embedder, "use_cache", False) or not all(
+            hasattr(embedder, attr) for attr in required_attrs):
+        return False
+    try:
+        import torch
+    except ImportError:
+        return False
+
+    ordered = sorted(unique_peptides, key=len, reverse=True)
+    with torch.no_grad():
+        for start in range(0, len(ordered), batch_size):
+            batch = ordered[start : start + batch_size]
+            tokens = embedder.tokenizer(
+                batch,
+                padding=True,
+                truncation=True,
+                max_length=embedder.max_len,
+                return_tensors="pt",
+            )
+            for key, tensor in tokens.items():
+                tokens[key] = tensor.to(embedder.device)
+            if "attention_mask" not in tokens:
+                tokens["attention_mask"] = torch.ones_like(
+                    tokens["input_ids"], dtype=torch.long, device=embedder.device)
+
+            valid = embedder._valid_mask(
+                tokens["input_ids"], tokens["attention_mask"])
+            for idx, peptide in enumerate(batch):
+                encoded_length = int(valid[idx].sum().item())
+                if encoded_length != len(peptide):
+                    raise RuntimeError(
+                        "PeptiVerse tokenizer retained %d of %d residues; refusing to "
+                        "score truncated or altered input" % (encoded_length, len(peptide)))
+
+            hidden = embedder.model(
+                input_ids=tokens["input_ids"],
+                attention_mask=tokens["attention_mask"],
+            ).last_hidden_state
+            for idx, peptide in enumerate(batch):
+                key = peptide.strip()
+                valid_i = valid[idx]
+                vf = valid_i.unsqueeze(-1).float()
+                pooled = (
+                    (hidden[idx] * vf).sum(dim=0, keepdim=True)
+                    / vf.sum(dim=0, keepdim=True).clamp(min=1e-9)
+                )
+                embedder._cache_pooled[key] = pooled
+                x_unpooled = hidden[idx : idx + 1, valid_i, :]
+                m_unpooled = torch.ones(
+                    (1, x_unpooled.shape[1]),
+                    dtype=torch.bool,
+                    device=embedder.device,
+                )
+                embedder._cache_unpooled[key] = (x_unpooled, m_unpooled)
+    return True
+
+
 def main():
     args = _parse_args()
     home = Path(args.home).resolve()
@@ -107,17 +179,28 @@ def main():
     with open(args.input, newline="") as handle:
         rows = list(csv.DictReader(handle))
 
-    results = []
-    for row in rows:
-        _verify_tokenized_length(predictor.wt_embedder, row["peptide"])
+    unique_peptides = list(dict.fromkeys(row["peptide"] for row in rows))
+    batched = (
+        _precompute_batched_wt_embeddings(predictor.wt_embedder, unique_peptides)
+        if unique_peptides else False
+    )
+
+    out_by_peptide = {}
+    for peptide in unique_peptides:
+        if not batched:
+            _verify_tokenized_length(predictor.wt_embedder, peptide)
         # `predict_property` takes (prop_key, col, input_str) positionally --
         # upstream's README examples pass `mode=`, which is not a parameter of
         # the shipped signature and raises TypeError.
-        out = predictor.predict_property(
+        out_by_peptide[peptide] = predictor.predict_property(
             prop_key,
             "wt",
-            row["peptide"],
+            peptide,
             uncertainty=args.uncertainty)
+
+    results = []
+    for row in rows:
+        out = out_by_peptide[row["peptide"]]
         record = {
             "__mhctools_id": row["__mhctools_id"],
             "peptide": row["peptide"],

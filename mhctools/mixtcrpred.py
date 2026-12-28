@@ -689,11 +689,18 @@ def mixtcrpred_runtime_error(mixtcrpred_python=None, timeout=120):
         timeout=timeout, env=environment)
 
 
-def _validate_tcr(tcr):
+def _validate_tcr(tcr, *, input_index=None):
     if not isinstance(tcr, TCR):
         raise TypeError("Expected mhctools.TCR, got %r" % type(tcr))
+    cleaned = {}
     for name in ("cdr3a", "cdr3b"):
-        sequence = getattr(tcr, name)
+        raw = getattr(tcr, name)
+        if raw is None or (isinstance(raw, float) and math.isnan(raw)):
+            raise ValueError("MixTCRpred requires %s" % name)
+        if not isinstance(raw, str):
+            raise TypeError(
+                "MixTCRpred %s must be str, got %s" % (name, type(raw).__name__))
+        sequence = raw.strip().upper()
         if not sequence:
             raise ValueError("MixTCRpred requires %s" % name)
         if len(sequence) > 20:
@@ -707,9 +714,12 @@ def _validate_tcr(tcr):
                     name, ", ".join(invalid), sequence),
                 peptides=(sequence,),
                 residues=invalid,
+                input_indices=() if input_index is None else (input_index,),
                 field=name,
                 predictor_name="MixTCRpred",
             )
+        cleaned[name] = sequence
+    return cleaned["cdr3a"], cleaned["cdr3b"]
 
 
 class MixTCRpred:
@@ -924,26 +934,53 @@ class MixTCRpred:
         return tuple(self.kind_support())
 
     def _run_sidecar(self, tcrs):
+        empty_columns = (
+            "__mhctools_id", "score", "percentile_rank",
+            "trav_corrected", "traj_corrected", "trbv_corrected",
+            "trbj_corrected", "cdr1a_derived", "cdr2a_derived",
+            "cdr1b_derived", "cdr2b_derived", "warning",
+        )
         if not tcrs:
-            self.last_qc = pd.DataFrame()
-            return pd.DataFrame(columns=(
-                "__mhctools_id", "score", "percentile_rank"))
-        rows = []
+            self.last_qc = pd.DataFrame(columns=[
+                c for c in empty_columns if c not in ("score", "percentile_rank")
+            ])
+            return pd.DataFrame(columns=empty_columns)
+
+        def _clean_gene(val):
+            if val is None or (isinstance(val, float) and math.isnan(val)):
+                return ""
+            return str(val).strip()
+
+        keys = []
+        unique_rows = []
+        key_to_unique_id = {}
         for index, tcr in enumerate(tcrs):
-            _validate_tcr(tcr)
-            rows.append({
-                "__mhctools_id": index,
-                "cdr3_TRA": tcr.cdr3a,
-                "cdr3_TRB": tcr.cdr3b,
-                "TRAV": tcr.trav,
-                "TRAJ": tcr.traj,
-                "TRBV": tcr.trbv,
-                "TRBJ": tcr.trbj,
-            })
+            cdr3a, cdr3b = _validate_tcr(tcr, input_index=index)
+            key = (
+                cdr3a,
+                cdr3b,
+                _clean_gene(tcr.trav),
+                _clean_gene(tcr.traj),
+                _clean_gene(tcr.trbv),
+                _clean_gene(tcr.trbj),
+            )
+            keys.append(key)
+            if key not in key_to_unique_id:
+                uid = len(unique_rows)
+                key_to_unique_id[key] = uid
+                unique_rows.append({
+                    "__mhctools_id": uid,
+                    "cdr3_TRA": key[0],
+                    "cdr3_TRB": key[1],
+                    "TRAV": key[2],
+                    "TRAJ": key[3],
+                    "TRBV": key[4],
+                    "TRBJ": key[5],
+                })
         with tempfile.TemporaryDirectory(prefix="mhctools_mixtcrpred_") as tmp:
             input_path = Path(tmp) / "input.csv"
             output_path = Path(tmp) / "output.csv"
-            pd.DataFrame(rows).to_csv(input_path, index=False)
+            pd.DataFrame(unique_rows).to_csv(input_path, index=False)
             args = [
                 "--home", str(self.mixtcrpred_home),
                 "--model", self.model_info.name,
@@ -964,13 +1001,16 @@ class MixTCRpred:
                 timeout=self.subprocess_timeout,
                 environment={**os.environ, "TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD": "1"},
             )
-            output = pd.read_csv(output_path, keep_default_na=False)
+            unique_output = pd.read_csv(output_path, keep_default_na=False)
 
-        expected_ids = list(range(len(tcrs)))
-        if sorted(output["__mhctools_id"].tolist()) != expected_ids:
+        expected_ids = list(range(len(unique_rows)))
+        if sorted(unique_output["__mhctools_id"].tolist()) != expected_ids:
             raise RuntimeError(
                 "MixTCRpred output did not preserve every input TCR")
-        output = output.sort_values("__mhctools_id").reset_index(drop=True)
+        unique_output = unique_output.sort_values("__mhctools_id").reset_index(drop=True)
+        expand_idx = [key_to_unique_id[key] for key in keys]
+        output = unique_output.iloc[expand_idx].reset_index(drop=True)
+        output["__mhctools_id"] = list(range(len(tcrs)))
         qc_columns = [
             column for column in output.columns
             if column not in ("score", "percentile_rank")
