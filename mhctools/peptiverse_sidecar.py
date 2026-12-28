@@ -48,14 +48,17 @@ def _verify_tokenized_length(embedder, peptide):
 
 
 def _precompute_batched_wt_embeddings(
-    embedder, unique_peptides: list[str], batch_size: int = 16
+    embedder, unique_peptides: list[str], batch_size: int | None = None
 ) -> bool:
-    """Verify tokenization and precompute ESM2 embeddings in length-sorted batches.
+    """Verify tokenization and precompute ESM2 embeddings in a single pass.
 
     Populates upstream ``WTEmbedder._cache_pooled`` and ``_cache_unpooled`` so
-    subsequent ``predict_property`` calls reuse the exact batched embeddings
-    without re-tokenizing or running ESM2 one peptide at a time. Returns
-    ``True`` when batched verification and embedding ran, or ``False`` for
+    subsequent ``predict_property`` calls reuse the exact embeddings without
+    re-tokenizing or running ESM2 a second time. Uses ``batch_size=16`` on
+    CUDA (where batched transformer execution gives a large speedup) and
+    ``batch_size=1`` on CPU/MPS to preserve exact float32 bit-level
+    conformance (``<= 1e-10``) with upstream's single-peptide ``WTEmbedder``.
+    Returns ``True`` when verification and embedding ran, or ``False`` for
     lightweight stubs that do not expose ``tokenizer``/``model``/caches.
     """
     required_attrs = (
@@ -70,22 +73,32 @@ def _precompute_batched_wt_embeddings(
     except ImportError:
         return False
 
-    ordered = sorted(unique_peptides, key=len, reverse=True)
+    if batch_size is None:
+        device_str = str(embedder.device).lower()
+        batch_size = 16 if device_str.startswith("cuda") else 1
+
+    ordered = (
+        sorted(unique_peptides, key=len, reverse=True)
+        if batch_size > 1 else list(unique_peptides)
+    )
     with torch.no_grad():
         for start in range(0, len(ordered), batch_size):
             batch = ordered[start : start + batch_size]
-            tokens = embedder.tokenizer(
-                batch,
-                padding=True,
-                truncation=True,
-                max_length=embedder.max_len,
-                return_tensors="pt",
-            )
-            for key, tensor in tokens.items():
-                tokens[key] = tensor.to(embedder.device)
-            if "attention_mask" not in tokens:
-                tokens["attention_mask"] = torch.ones_like(
-                    tokens["input_ids"], dtype=torch.long, device=embedder.device)
+            if len(batch) == 1:
+                tokens = embedder._tokenize(batch)
+            else:
+                tokens = embedder.tokenizer(
+                    batch,
+                    padding=True,
+                    truncation=True,
+                    max_length=embedder.max_len,
+                    return_tensors="pt",
+                )
+                for key, tensor in tokens.items():
+                    tokens[key] = tensor.to(embedder.device)
+                if "attention_mask" not in tokens:
+                    tokens["attention_mask"] = torch.ones_like(
+                        tokens["input_ids"], dtype=torch.long, device=embedder.device)
 
             valid = embedder._valid_mask(
                 tokens["input_ids"], tokens["attention_mask"])
