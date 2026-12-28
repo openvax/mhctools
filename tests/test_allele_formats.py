@@ -71,6 +71,8 @@ def test_netmhc4(name, expected):
     ("DLA-DRB1*001:01", "DLA-DRB1_00101"),
     ("H-2-IAb", "H-2-IAb"),
     ("H2-IAd", "H-2-IAd"),
+    ("H2-IAg7", "H-2-IAg7"),
+    ("H2-Ag7", "H-2-IAg7"),
     ("H2-IEk", "H-2-IEk"),
 ])
 def test_netmhciipan(name, expected):

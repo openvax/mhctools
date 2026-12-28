@@ -33,15 +33,19 @@ from .pred import PeptideResult, peptide_results_dataframe
 def scan_protein_windows(
         predictor: Any,
         sequence_dict: Any,
-        peptide_lengths: Any = None) -> dict[str, list[PeptideResult]]:
+        peptide_lengths: Any = None,
+        *,
+        n_flank_length: int = 0,
+        c_flank_length: int = 0) -> dict[str, list[PeptideResult]]:
     """Scan protein sequences into fixed-length windows and score with ``predictor``.
 
-    Thin shared helper for flankless :class:`NewModelPredictorMixin` predictors
-    (such as ``BigMHC``, ``CapHLA``, and ``CheckpointPredictor``) without
-    introducing a deep inheritance hierarchy. Deduplicates unique window
-    peptides before calling ``predictor.predict()``, preserves zero-window
-    proteins as empty lists, and attaches ``source_sequence_name`` and
-    ``offset`` to every returned :class:`~mhctools.Prediction`.
+    Thin shared helper for :class:`NewModelPredictorMixin` predictors (such as
+    ``BigMHC``, ``CapHLA``, ``CheckpointPredictor``, ``DeepMHCIIpro``, and
+    ``GraphPMHC``) without introducing a deep inheritance hierarchy.
+    Deduplicates unique window keys before calling ``predictor.predict()``,
+    preserves zero-window proteins as empty lists, and attaches
+    ``source_sequence_name`` and ``offset`` to every returned
+    :class:`~mhctools.Prediction`.
     """
     from .base_predictor import _normalize_sequence_dict, _peptide_contexts
 
@@ -55,19 +59,30 @@ def scan_protein_windows(
             "Must either provide 'peptide_lengths' argument or set "
             "'default_peptide_lengths'")
     lengths = scan_lengths(raw_lengths)
+    use_flanks = bool(n_flank_length or c_flank_length)
     contexts = _peptide_contexts(
         sources,
         lengths,
-        n_flank_length=0,
-        c_flank_length=0,
+        n_flank_length=n_flank_length,
+        c_flank_length=c_flank_length,
     )
     by_source: dict[str, list[PeptideResult]] = {name: [] for name in sources}
     if not contexts:
         return by_source
-    batch_results = deduplicate_batch(
-        [ctx.peptide for ctx in contexts],
-        lambda unique_peptides: predictor.predict(unique_peptides),
-    )
+    if use_flanks:
+        batch_results = deduplicate_batch(
+            [(ctx.peptide, ctx.n_flank, ctx.c_flank) for ctx in contexts],
+            lambda unique_items: predictor.predict(
+                [item[0] for item in unique_items],
+                n_flanks=[item[1] for item in unique_items],
+                c_flanks=[item[2] for item in unique_items],
+            ),
+        )
+    else:
+        batch_results = deduplicate_batch(
+            [ctx.peptide for ctx in contexts],
+            lambda unique_peptides: predictor.predict(unique_peptides),
+        )
     for ctx, result in zip(contexts, batch_results, strict=True):
         updated_preds = tuple(
             replace(

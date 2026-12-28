@@ -82,6 +82,7 @@ _EXECUTABLE_ARGS = {
 
 # Import predictor modules only when their runtime is actually requested.
 _SIDECAR_PROBES = {
+    "deepmhciipro": ("deepmhciipro_runtime_error", "DEEPMHCIIPRO_PYTHON"),
     "peptiverse": ("peptiverse_runtime_error", "PEPTIVERSE_PYTHON"),
     "peptiverse-cpp": ("peptiverse_cpp_runtime_error", "PEPTIVERSE_PYTHON"),
     "plifepred2": ("plifepred2_runtime_error", "PLIFEPRED2_PYTHON"),

@@ -68,6 +68,7 @@ PREDICTOR_DEFAULT_FIELDS = {
     "netmhciipan43-ba": ("affinity",),
     "netmhccons": ("affinity",),
     "caphla-ba": ("affinity",),
+    "deepmhciipro-ba": ("affinity",),
     "random": ("affinity",),
     "smm": ("affinity",),
     "smm-pmbec": ("affinity",),
@@ -90,6 +91,7 @@ PREDICTOR_DEFAULT_FIELDS = {
     "bigmhc-el": ("presentation",),
     "hlapollo": ("presentation",),
     "caphla-el": ("presentation",),
+    "deepmhciipro-el": ("presentation",),
     "mhcprime": ("presentation",),
     "hlaiipred": ("presentation",),
     "prepibind-ms": ("presentation",),
@@ -104,6 +106,7 @@ PREDICTOR_DEFAULT_FIELDS = {
     "netmhcpan41": ("affinity", "presentation"),
     "netmhcpan42": ("affinity", "presentation"),
     "caphla": ("affinity", "presentation"),
+    "deepmhciipro": ("affinity", "presentation"),
     "mhcflurry": ("affinity", "presentation", "processing"),
     "class1-presentation": ("presentation", "affinity", "processing", "tap_transport"),
     # pMHC stability
@@ -127,6 +130,7 @@ PREDICTOR_DEFAULT_FIELDS = {
     "prime": ("immunogenicity",),
     "deepimmuno": ("immunogenicity",),
     "tlimmuno2": ("immunogenicity",),
+    "deepmhciipro-epi": ("immunogenicity",),
     # Descriptive foreignness
     "weirdo": ("foreignness",),
     # Peptide pharmacokinetics / half-life

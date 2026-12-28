@@ -402,6 +402,55 @@ mhcgnomes allele identity in its outputs.
 [CapHLA](#caphla)'s performance numbers are author-reported. Treat it as a complementary
 research predictor, not a default and not an independent validation.
 
+## DeepMHCIIpro
+
+[DeepMHCIIpro](#deepmhciipro) ([ZhuLab-Fudan/DeepMHCIIpro](https://github.com/ZhuLab-Fudan/DeepMHCIIpro),
+v1.0.2) is the pretrained successor to DeepMHCII (You et al., *Bioinformatics*
+2022; the original `yourh/DeepMHCII` repository publishes training code without
+weights). It runs 25-model interaction-convolution and attention-MIL ensembles
+for 9-21mer MHC class II peptides across 11,053 human (HLA-DR, HLA-DP, HLA-DQ),
+mouse (including `H2-IAb` and NOD `H2-IAg7`), bovine, and other class II
+alleles.
+
+- `DeepMHCIIpro` (`mode="both"`, CLI `deepmhciipro`) emits both
+  `pMHC_presentation` (EL) and `pMHC_affinity` (BA, with predicted IC50 in nM)
+  from one run, using upstream's per-allele calibrated `%Rank` thresholds.
+- `DeepMHCIIpro_EL` (`deepmhciipro-el`), `DeepMHCIIpro_BA` (`deepmhciipro-ba`),
+  and `DeepMHCIIpro_Epi` (`deepmhciipro-epi`, emitting CD4+ T-cell
+  `immunogenicity`) select a single output mode.
+- When `n_flanks` or `c_flanks` are provided (or during `predict_proteins()`),
+  the wrapper automatically selects the flank-aware `PMC-Context` ensemble using
+  3-residue N- and C-terminal flanks; unflanked calls use `PMC`. Pass
+  `use_context=False` to disable flanks or `reverse=False` to disable reverse
+  binding orientation.
+- `predict_detailed()` returns the native EL/BA/Epi scores, calibrated ranks,
+  predicted 9-mer `binding_core`, `core_start`, and `reverse_binding` flag.
+
+DeepMHCIIpro's Zenodo archive (record 22004639) is distributed under
+GPL-3.0-or-later. mhctools vendors none of it and runs the fetched upstream
+package out of process in an isolated Python subprocess (`DEEPMHCIIPRO_PYTHON`
+overrides the interpreter; `DEEPMHCIIPRO_HOME` overrides the unpacked package
+or `.whl` path).
+
+```sh
+mhctools fetch deepmhciipro
+```
+
+```python
+from mhctools import DeepMHCIIpro
+
+predictor = DeepMHCIIpro(alleles=["HLA-DRB1*01:01", "HLA-DPA1*01:03-DPB1*04:01"])
+results = predictor.predict(["PKYVKQNTLKLAT", "GELIGTLNAAKVPAD"])
+results[0].presentation.score
+results[0].presentation.percentile_rank
+results[0].affinity.value
+
+detailed = predictor.predict_detailed(
+    ["PKYVKQNTLKLAT"], n_flanks=["CPK"], c_flanks=["GMR"],
+)
+detailed.table[["allele", "el_score", "el_rank", "ba_ic50_nm", "binding_core", "reverse_binding"]]
+```
+
 ## HLApollo
 
 [HLApollo](#hlapollo) (Thrift et al., *Nature Machine Intelligence* 2024; Genentech) is a
