@@ -95,7 +95,7 @@ def test_list_includes_native_and_packaged_artifacts(no_user_installs):
     statuses = {status.name: status for status in list_artifacts()}
     assert set(statuses) == {
         "bigmhc", "calis", "caphla", "cleavenet", "deepimmuno", "deepmhciipro", "deeptap", "eramer",
-        "hlapollo", "mhcflurry", "mhcflurry-affinity", "mixmhc2pred", "mixmhcpred",
+        "graph-pmhc", "hlapollo", "mhcflurry", "mhcflurry-affinity", "mixmhc2pred", "mixmhcpred",
         "hlaiipred", "iedb-foreignness", "itcell", "mhcprime", "mixtcrpred",
         "neoag-gbm", "prepibind", "self-dissimilarity",
         "netchop", "netcleave", "netmhc", "netmhccons", "netmhciipan",
@@ -849,6 +849,7 @@ def test_fetchable_wrappers_all_expose_a_fetch_classmethod():
         "deepimmuno": ("deepimmuno", "DeepImmuno"),
         "deeptap": ("deeptap", "DeepTAP"),
         "eramer": ("eramer", "ERAMER"),
+        "graph-pmhc": ("graph_pmhc", "GraphPMHC"),
         "netcleave": ("netcleave", "NetCleave"),
         "nettcr": ("nettcr", "NetTCR"),
         "mixtcrpred": ("mixtcrpred", "MixTCRpred"),

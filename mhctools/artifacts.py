@@ -180,6 +180,30 @@ _SNAPSHOTS = {
         environment_variable="ERAMER_HOME",
         checkout_names=("ERAMER",),
     ),
+    "graph-pmhc": _Snapshot(
+        repository="https://github.com/Genentech/gpmhc.git",
+        revision="6af66200d94b5c86e7883d43c0155969f94c480e",
+        sparse_paths=(
+            "/LICENSE.txt",
+            "/gpmhc/mhc_seq_df.csv",
+            "/models/baseline_model/json_input.json",
+            "/models/baseline_model/model_final.pth",
+        ),
+        sparse_cone=False,
+        required_paths=(
+            "LICENSE.txt",
+            "gpmhc/mhc_seq_df.csv",
+            "models/baseline_model/json_input.json",
+            "models/baseline_model/model_final.pth",
+        ),
+        license_name="Genentech Non-Commercial Software License Version 1.0",
+        license_url=(
+            "https://github.com/Genentech/gpmhc/blob/"
+            "6af66200d94b5c86e7883d43c0155969f94c480e/LICENSE.txt"),
+        acceptance_required=True,
+        environment_variable="GRAPH_PMHC_HOME",
+        checkout_names=("gpmhc", "graph-pmhc"),
+    ),
     "netcleave": _Snapshot(
         repository="https://github.com/BSC-CNS-EAPM/NetCleave.git",
         revision="bc90bf8490dcc5bc7628b1f0c06f860a50e6f338",

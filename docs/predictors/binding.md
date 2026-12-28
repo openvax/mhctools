@@ -451,6 +451,52 @@ detailed = predictor.predict_detailed(
 detailed.table[["allele", "el_score", "el_rank", "ba_ic50_nm", "binding_core", "reverse_binding"]]
 ```
 
+## Graph-pMHC
+
+[Graph-pMHC](#graph-pmhc) (Thrift et al., *Briefings in Bioinformatics* 2024;
+[Genentech/gpmhc](https://github.com/Genentech/gpmhc)) is a flank-aware,
+structure-informed AttentiveFP graph neural network predicting human HLA class
+II (`HLA-DR`, `HLA-DP`, `HLA-DQ`) antigen presentation and 9-mer binding cores
+using AlphaFold2-multimer contact adjacency graphs.
+
+Upstream requires legacy DGL 1.1, fastai, and CUDA-only execution. mhctools
+runs the standard AttentiveFP forward pass directly in PyTorch with no DGL or
+fastai dependency, supporting CPU, Apple Silicon MPS, and CUDA inference from
+the fetched 9.7 MB upstream snapshot (`model_final.pth`, `json_input.json`, and
+`mhc_seq_df.csv`).
+
+Graph-pMHC is distributed under Genentech's Non-Commercial Software License
+Version 1.0 (`academic` tier). Review the upstream license before fetching:
+
+```sh
+mhctools fetch graph-pmhc --accept-license
+```
+
+```python
+from mhctools import GraphPMHC
+
+predictor = GraphPMHC(
+    alleles=["HLA-DRB1*01:01", "HLA-DPA1*01:03-DPB1*04:01"],
+    device="cpu",   # or "mps" / "cuda"
+)
+results = predictor.predict(
+    ["PKYVKQNTLKLAT", "GELIGTLNAAKVPAD"],
+    n_flanks=["GACPK", "KLEAA"],
+    c_flanks=["GMRNV", "SLKGP"],
+)
+results[0].presentation.score  # sigmoid presentation probability in (0, 1)
+
+detailed = predictor.predict_detailed(["PKYVKQNTLKLAT"])
+detailed.table[["allele", "logit", "probability", "binding_core", "core_start"]]
+```
+
+`predict_proteins()` automatically extracts 5-residue N- and C-terminal flanks.
+Note that upstream encodes omitted flanks as `"$"`, which represents a protein
+N- or C-terminus in Graph-pMHC's training data and shifts logits upward; pass
+real flanking sequences (or use `predict_proteins()`) for internal peptides.
+Pass a per-allele `RankCalibrator` via `rank_calibrator=` to populate
+`Prediction.percentile_rank`.
+
 ## HLApollo
 
 [HLApollo](#hlapollo) (Thrift et al., *Nature Machine Intelligence* 2024; Genentech) is a

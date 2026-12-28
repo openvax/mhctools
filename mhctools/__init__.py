@@ -496,6 +496,12 @@ if TYPE_CHECKING:
         format_deepmhciipro_context as format_deepmhciipro_context,
         normalize_deepmhciipro_allele as normalize_deepmhciipro_allele,
     )
+    from .graph_pmhc import (
+        GraphPMHC as GraphPMHC,
+        GraphPMHCResult as GraphPMHCResult,
+        format_graph_pmhc_flanks as format_graph_pmhc_flanks,
+        normalize_graph_pmhc_allele as normalize_graph_pmhc_allele,
+    )
     from .mhcflurry import (
         MHCflurry as MHCflurry,
         MHCflurry_Affinity as MHCflurry_Affinity,
@@ -835,6 +841,10 @@ _LAZY_IMPORTS = {
     "DeepMHCIIpro_Epi": (".deepmhciipro", "DeepMHCIIpro_Epi"),
     "format_deepmhciipro_context": (".deepmhciipro", "format_deepmhciipro_context"),
     "normalize_deepmhciipro_allele": (".deepmhciipro", "normalize_deepmhciipro_allele"),
+    "GraphPMHC": (".graph_pmhc", "GraphPMHC"),
+    "GraphPMHCResult": (".graph_pmhc", "GraphPMHCResult"),
+    "format_graph_pmhc_flanks": (".graph_pmhc", "format_graph_pmhc_flanks"),
+    "normalize_graph_pmhc_allele": (".graph_pmhc", "normalize_graph_pmhc_allele"),
     "MHCflurry": (".mhcflurry", "MHCflurry"),
     "MHCflurry_Affinity": (".mhcflurry", "MHCflurry_Affinity"),
     "MHCflurry_Processing": (".mhcflurry", "MHCflurry_Processing"),
@@ -885,7 +895,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.52.15"
+__version__ = "4.52.16"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

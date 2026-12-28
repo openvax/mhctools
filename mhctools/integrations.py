@@ -98,6 +98,7 @@ _NO_RUNTIME_PROBE = {
     "caphla": "CapHLA model import and runtime compatibility are not probed",
     "cleavenet": "CleaveNet's isolated TensorFlow runtime is not probed",
     "eramer": "ERAMER workbook loading is not probed",
+    "graph-pmhc": "Graph-pMHC PyTorch model loading is not probed automatically",
     "hlapollo": "HLApollo binary (Nuitka onefile unpack) and Docker runtime are not probed automatically",
     "netcleave": "NetCleave's isolated Keras runtime is not probed",
     "nettcr": "NetTCR's TFLite runtime and model loading are not probed",

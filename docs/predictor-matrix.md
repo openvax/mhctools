@@ -27,6 +27,7 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 | [BigMHC](predictors/binding.md#bigmhc) | I | peptides + alleles |
 | [CapHLA](predictors/binding.md#caphla) | I and II | peptides + alleles |
 | [DeepMHCIIpro](predictors/binding.md#deepmhciipro) | II | 9-21mer peptides + class II alleles (optional 3-aa N/C flanks) |
+| [Graph-pMHC](predictors/binding.md#graph-pmhc) | II | 9-30mer peptides + HLA-DR/DP/DQ alleles (optional 5-aa N/C flanks) |
 | [HLApollo](predictors/binding.md#hlapollo) | I | 8-12mer peptides + HLA-A/B/C alleles (optional 10-aa N/C flanks) |
 | [MixMHCpred](predictors/binding.md#mixmhcpred) | I | peptides + alleles |
 | [MixMHC2pred](predictors/binding.md#mixmhc2pred) | II | peptides + alleles |
@@ -145,6 +146,15 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 - Default scanning lengths: 15 (9-21 supported)
 - Installation: `mhctools fetch deepmhciipro` + PyTorch (isolated subprocess)
 - License: open
+
+### Graph-pMHC
+
+- Python classes: `GraphPMHC`
+- CLI names: `graph-pmhc`
+- Prediction kinds: `pMHC_presentation`
+- Default scanning lengths: 15 (9-30 supported)
+- Installation: `mhctools fetch graph-pmhc --accept-license` + PyTorch (no DGL required)
+- License: academic
 
 ### HLApollo
 

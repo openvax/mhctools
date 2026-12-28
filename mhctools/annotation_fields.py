@@ -92,6 +92,7 @@ PREDICTOR_DEFAULT_FIELDS = {
     "hlapollo": ("presentation",),
     "caphla-el": ("presentation",),
     "deepmhciipro-el": ("presentation",),
+    "graph-pmhc": ("presentation",),
     "mhcprime": ("presentation",),
     "hlaiipred": ("presentation",),
     "prepibind-ms": ("presentation",),
