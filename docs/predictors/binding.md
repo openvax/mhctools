@@ -497,6 +497,43 @@ real flanking sequences (or use `predict_proteins()`) for internal peptides.
 Pass a per-allele `RankCalibrator` via `rank_calibrator=` to populate
 `Prediction.percentile_rank`.
 
+## AEGIS
+
+[AEGIS](#aegis) (Hartout et al., *Bioinformatics* 2023;
+[Novartis/AEGIS](https://github.com/Novartis/AEGIS)) is a 4-layer Transformer
+encoder predicting MHC class II eluted-ligand presentation for human
+HLA-DR/DP/DQ and NOD mouse `H2-IAg7`.
+
+Upstream code is BSD-3-Clause and pretrained checkpoints are released on
+[Zenodo record 8210867](https://zenodo.org/records/8210867) under CC-BY-4.0.
+mhctools runs the exact 4-layer PyTorch `TransformerEncoder` forward pass
+directly on CPU, Apple Silicon MPS, or CUDA with no PyTorch Lightning or Hydra
+dependency, loading checkpoints with `torch.load(..., weights_only=True)`.
+
+```sh
+mhctools fetch aegis
+```
+
+```python
+from mhctools import AEGIS
+
+predictor = AEGIS(
+    alleles=["HLA-DRB1*01:01", "H2-IAg7"],
+    variant="iedb_nod",  # "iedb_nod" (human + NOD mouse), "iedb", or "nod"
+    device="cpu",        # or "mps" / "cuda"
+)
+results = predictor.predict(["PKYVKQNTLKLAT", "SHLVEALYLVCGERG"])
+results[0].presentation.score  # ensemble mean presentation probability in (0, 1)
+
+detailed = predictor.predict_detailed(["PKYVKQNTLKLAT"])
+detailed.table[["allele", "probability", "seed_std", "variant", "n_seeds"]]
+```
+
+AEGIS resolves 34-residue NetMHCIIpan pocket pseudosequences via `mhcseqs` when
+installed, falling back to a built-in table of canonical human HLA-DR/DP/DQ and
+mouse H-2 class II alleles (including `H2-IAg7`) or an explicit
+`pseudosequences=` / `pseudosequence_path=` mapping.
+
 ## HLApollo
 
 [HLApollo](#hlapollo) (Thrift et al., *Nature Machine Intelligence* 2024; Genentech) is a

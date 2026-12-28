@@ -28,6 +28,7 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 | [CapHLA](predictors/binding.md#caphla) | I and II | peptides + alleles |
 | [DeepMHCIIpro](predictors/binding.md#deepmhciipro) | II | 9-21mer peptides + class II alleles (optional 3-aa N/C flanks) |
 | [Graph-pMHC](predictors/binding.md#graph-pmhc) | II | 9-30mer peptides + HLA-DR/DP/DQ alleles (optional 5-aa N/C flanks) |
+| [AEGIS](predictors/binding.md#aegis) | II | 9-33mer peptides + human HLA-DR/DP/DQ and NOD mouse H2-IAg7 alleles |
 | [HLApollo](predictors/binding.md#hlapollo) | I | 8-12mer peptides + HLA-A/B/C alleles (optional 10-aa N/C flanks) |
 | [MixMHCpred](predictors/binding.md#mixmhcpred) | I | peptides + alleles |
 | [MixMHC2pred](predictors/binding.md#mixmhc2pred) | II | peptides + alleles |
@@ -155,6 +156,15 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 - Default scanning lengths: 15 (9-30 supported)
 - Installation: `mhctools fetch graph-pmhc --accept-license` + PyTorch (no DGL required)
 - License: academic
+
+### AEGIS
+
+- Python classes: `AEGIS`
+- CLI names: `aegis`
+- Prediction kinds: `pMHC_presentation`
+- Default scanning lengths: 15 (9-33 supported)
+- Installation: `mhctools fetch aegis` + PyTorch (no Lightning or Hydra required)
+- License: open
 
 ### HLApollo
 

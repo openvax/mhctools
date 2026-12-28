@@ -47,6 +47,7 @@ MHCPRIME = "ec46830290a72d55875292e8c7f56e29c2d21145"
 HLAIIPRED = "abe39f4fb0738faa7fd7bf0c8ae33c836aba2139"
 PREPIBIND = "7fe14ea7385f17156991e827b46347b383c3556e"
 DEEPMHCIIPRO = "1.0.2"
+AEGIS_ZENODO = "8210867"
 
 BUNDLES = {
     "iedb-foreignness": ModelBundle(
@@ -117,6 +118,15 @@ BUNDLES = {
             f"https://github.com/ZhuLab-Fudan/DeepMHCIIpro/releases/download/v{DEEPMHCIIPRO}",
             (f"deepmhcpro-{DEEPMHCIIPRO}-py3-none-any.whl", 151076576,
              "ef6dd8f23fdb2ac7dc10d84ded0402c5525da3512056db50d52af4aa29840ec8"))),
+    "aegis": ModelBundle(
+        "AEGIS (Zenodo 8210867)", f"zenodo-{AEGIS_ZENODO}",
+        {
+            "aegis_models.tar.gz": dict(
+                url=f"https://zenodo.org/api/records/{AEGIS_ZENODO}/files/aegis_models.tar.gz/content",
+                size=518976175,
+                sha256="f8dc6bb9ccce1dfdc62febfeab3f5934bff380f98ff7a7d22f9d205bf8cf3fe3",
+            ),
+        }),
 }
 
 

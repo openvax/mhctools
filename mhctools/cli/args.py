@@ -119,6 +119,7 @@ _PREDICTORS = {
     "deepmhciipro-ba": _LazyPredictor(".deepmhciipro", "DeepMHCIIpro_BA"),
     "deepmhciipro-epi": _LazyPredictor(".deepmhciipro", "DeepMHCIIpro_Epi"),
     "graph-pmhc": _LazyPredictor(".graph_pmhc", "GraphPMHC"),
+    "aegis": _LazyPredictor(".aegis", "AEGIS"),
     "netchop": _LazyPredictor(".netchop", "NetChop"),
     "netcleave": _LazyPredictor(".netcleave", "NetCleave"),
     "netcleave-i": _LazyPredictor(".netcleave", "NetCleave_I"),
@@ -162,7 +163,7 @@ _PREDICTORS = {
 _HEAVY_PREDICTORS = frozenset((
     "bigmhc", "bigmhc-el", "bigmhc-im", "caphla", "caphla-ba", "caphla-el",
     "deepmhciipro", "deepmhciipro-el", "deepmhciipro-ba", "deepmhciipro-epi",
-    "graph-pmhc",
+    "graph-pmhc", "aegis",
     "mhcflurry", "mhcflurry-affinity", "mhcflurry-processing",
     "class1-processing", "class1-presentation",
 ))

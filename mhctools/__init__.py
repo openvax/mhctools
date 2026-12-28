@@ -502,6 +502,11 @@ if TYPE_CHECKING:
         format_graph_pmhc_flanks as format_graph_pmhc_flanks,
         normalize_graph_pmhc_allele as normalize_graph_pmhc_allele,
     )
+    from .aegis import (
+        AEGIS as AEGIS,
+        AEGISResult as AEGISResult,
+        normalize_aegis_allele as normalize_aegis_allele,
+    )
     from .mhcflurry import (
         MHCflurry as MHCflurry,
         MHCflurry_Affinity as MHCflurry_Affinity,
@@ -845,6 +850,9 @@ _LAZY_IMPORTS = {
     "GraphPMHCResult": (".graph_pmhc", "GraphPMHCResult"),
     "format_graph_pmhc_flanks": (".graph_pmhc", "format_graph_pmhc_flanks"),
     "normalize_graph_pmhc_allele": (".graph_pmhc", "normalize_graph_pmhc_allele"),
+    "AEGIS": (".aegis", "AEGIS"),
+    "AEGISResult": (".aegis", "AEGISResult"),
+    "normalize_aegis_allele": (".aegis", "normalize_aegis_allele"),
     "MHCflurry": (".mhcflurry", "MHCflurry"),
     "MHCflurry_Affinity": (".mhcflurry", "MHCflurry_Affinity"),
     "MHCflurry_Processing": (".mhcflurry", "MHCflurry_Processing"),
@@ -895,7 +903,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.52.16"
+__version__ = "4.52.17"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

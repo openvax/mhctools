@@ -94,6 +94,7 @@ _SIDECAR_PROBES = {
 # Files can be located for these integrations, but no bounded runtime probe
 # has been implemented. Keep that gap explicit when adding a new artifact.
 _NO_RUNTIME_PROBE = {
+    "aegis": "AEGIS PyTorch model loading is not probed automatically",
     "bigmhc": "BigMHC model import and runtime compatibility are not probed",
     "caphla": "CapHLA model import and runtime compatibility are not probed",
     "cleavenet": "CleaveNet's isolated TensorFlow runtime is not probed",

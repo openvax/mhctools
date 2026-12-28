@@ -1,5 +1,7 @@
 {
   "lazy": [
+    "AEGIS",
+    "AEGISResult",
     "AlleleIdentityError",
     "AlleleRankTable",
     "AnnotationSpec",
@@ -262,6 +264,7 @@
     "netmhc4_allele_name",
     "netmhc_allele_name",
     "netmhciipan_allele_name",
+    "normalize_aegis_allele",
     "normalize_allele_name",
     "normalize_cleavage_input",
     "normalize_deepmhciipro_allele",
@@ -337,6 +340,8 @@
     "write_cleavage_batch"
   ],
   "all": [
+    "AEGIS",
+    "AEGISResult",
     "AlleleIdentityError",
     "AlleleRankTable",
     "AnnotationSpec",
@@ -591,6 +596,7 @@
     "netmhc4_allele_name",
     "netmhc_allele_name",
     "netmhciipan_allele_name",
+    "normalize_aegis_allele",
     "normalize_allele_name",
     "normalize_cleavage_input",
     "normalize_deepmhciipro_allele",
