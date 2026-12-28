@@ -234,7 +234,7 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 | [Class1Processing](predictors/processing.md#class1processingpredictor) | I | trimmed epitopes + optional N/C flanks (returns composite + component parts) |
 | [DeepTAP](predictors/processing.md#deeptap) | none | peptides (optional N-flanks for k=0..4 precursor expansion) |
 | [TAP SMM (Peters 2003 / Burgevin 2008)](predictors/processing.md#tap-smm) | none | peptides (human or mouse; optional N-flanks for precursor expansion) |
-| [ERAMER](predictors/processing.md#eramer) | none (class I context) | 9-16mer precursors, or 8-15mer epitopes + N-flanks (k=3..4) |
+| [ERAMER](predictors/processing.md#eramer) | none (class I context) | 9-16mer precursors, or 8-15mer epitopes + N-flanks (k=0, 3..4) |
 
 ### PhageScout sequence profiles
 
@@ -350,7 +350,7 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 - CLI names: `eramer`
 - Prediction kinds: `erap_trimming`
 - Default scanning lengths: 8-15 (flanked) / 9-16 (precursors)
-- Installation: `mhctools fetch eramer` + `openpyxl`
+- Installation: `mhctools fetch eramer` (stdlib OOXML reader, no extra packages)
 - License: open
 
 ## Immunogenicity

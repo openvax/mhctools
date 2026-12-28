@@ -44,7 +44,11 @@ tool for prediction of ERAP1 enzyme trimming".
 
 from collections import defaultdict
 from dataclasses import replace
-import importlib
+import os
+import posixpath
+import re
+import xml.etree.ElementTree as ET
+import zipfile
 
 from ._validation import scan_lengths, validate_flank_length
 from .artifacts import resolve_artifact_path
@@ -72,24 +76,140 @@ _AGGREGATIONS = ("mean", "max")
 
 
 _PWM_CACHE: dict[tuple[str, int, int, int, int, int], dict[int, dict[str, tuple[float, ...]]]] = {}
+_XLSX_MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_XLSX_OFFICE_REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_XLSX_PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_CELL_REF_RE = re.compile(r"^([A-Za-z]+)(\d+)$")
+
+
+def _xlsx_column_index(col_letters: str) -> int:
+    index = 0
+    for ch in col_letters.upper():
+        index = index * 26 + (ord(ch) - ord("A") + 1)
+    return index
+
+
+def _xlsx_sheet_targets(archive: zipfile.ZipFile) -> dict[str, str]:
+    """Map worksheet display names in an OOXML workbook to zip member paths."""
+    workbook_root = ET.fromstring(archive.read("xl/workbook.xml"))
+    rels_root = ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
+
+    rel_targets: dict[str, str] = {}
+    for rel in rels_root.findall(f"{{{_XLSX_PKG_REL_NS}}}Relationship"):
+        rel_id = rel.attrib.get("Id")
+        target = rel.attrib.get("Target")
+        if rel_id and target:
+            if target.startswith("/"):
+                member = posixpath.normpath(target.lstrip("/"))
+            else:
+                member = posixpath.normpath(posixpath.join("xl", target))
+            rel_targets[rel_id] = member
+
+    sheet_targets: dict[str, str] = {}
+    rid_attr = f"{{{_XLSX_OFFICE_REL_NS}}}id"
+    for sheet in workbook_root.iter(f"{{{_XLSX_MAIN_NS}}}sheet"):
+        name = sheet.attrib.get("name")
+        rel_id = sheet.attrib.get(rid_attr)
+        if name and rel_id and rel_id in rel_targets:
+            sheet_targets[name] = rel_targets[rel_id]
+    return sheet_targets
+
+
+def _xlsx_shared_strings(archive: zipfile.ZipFile) -> list[str]:
+    """Read the optional OOXML shared-strings table."""
+    if "xl/sharedStrings.xml" not in archive.namelist():
+        return []
+    sst_root = ET.fromstring(archive.read("xl/sharedStrings.xml"))
+    t_tag = f"{{{_XLSX_MAIN_NS}}}t"
+    strings: list[str] = []
+    for si in sst_root.findall(f"{{{_XLSX_MAIN_NS}}}si"):
+        strings.append("".join(t.text or "" for t in si.iter(t_tag)))
+    return strings
+
+
+def _xlsx_cell_value(cell: ET.Element, shared_strings: list[str]) -> str | None:
+    cell_type = cell.attrib.get("t", "")
+    if cell_type == "inlineStr":
+        t_tag = f"{{{_XLSX_MAIN_NS}}}t"
+        return "".join(t.text or "" for t in cell.iter(t_tag))
+    v_elem = cell.find(f"{{{_XLSX_MAIN_NS}}}v")
+    if v_elem is None or v_elem.text is None:
+        return None
+    raw = v_elem.text
+    if cell_type == "s":
+        return shared_strings[int(raw)]
+    return raw
+
+
+def _read_eramer_pwm_sheet(
+        sheet_xml: bytes,
+        shared_strings: list[str],
+        length: int,
+        sheet_name: str) -> dict[str, tuple[float, ...]]:
+    """Parse one ``Length L`` worksheet (rows 2..21, cols 2..(2 + L))."""
+    root = ET.fromstring(sheet_xml)
+    sheet_data = root.find(f"{{{_XLSX_MAIN_NS}}}sheetData")
+    if sheet_data is None:
+        raise ValueError("ERAMER PWM sheet %r has no sheetData" % sheet_name)
+
+    aa_weights: dict[str, tuple[float, ...]] = {}
+    max_col = 2 + length
+    current_row = 0
+    for row_elem in sheet_data.findall(f"{{{_XLSX_MAIN_NS}}}row"):
+        r_attr = row_elem.attrib.get("r")
+        row_num = int(r_attr) if r_attr is not None else current_row + 1
+        current_row = row_num
+        if row_num < 2:
+            continue
+        if row_num > 21:
+            break
+
+        row_cells: dict[int, str | None] = {}
+        current_col = 0
+        for cell in row_elem.findall(f"{{{_XLSX_MAIN_NS}}}c"):
+            ref = cell.attrib.get("r")
+            if ref:
+                match = _CELL_REF_RE.match(ref)
+                if match is not None:
+                    col_num = _xlsx_column_index(match.group(1))
+                else:
+                    col_num = current_col + 1
+            else:
+                col_num = current_col + 1
+            current_col = col_num
+            if 2 <= col_num <= max_col:
+                row_cells[col_num] = _xlsx_cell_value(cell, shared_strings)
+
+        raw_aa = row_cells.get(2)
+        if not raw_aa or not str(raw_aa).strip():
+            continue
+        aa = str(raw_aa).strip().upper()
+        weights = []
+        for pos in range(length):
+            val = row_cells.get(3 + pos)
+            if val is None or not str(val).strip():
+                raise ValueError(
+                    "ERAMER PWM sheet %r missing weight for %r at position %d"
+                    % (sheet_name, aa, pos + 1))
+            weights.append(float(val))
+        aa_weights[aa] = tuple(weights)
+
+    missing = _VALID_AMINO_ACIDS - set(aa_weights)
+    if missing:
+        raise ValueError(
+            "ERAMER PWM sheet %r missing amino acid(s): %s"
+            % (sheet_name, "".join(sorted(missing))))
+    return aa_weights
 
 
 def load_pwm(pwm_path):
     """Load ERAMER's PWM into ``{length: {amino_acid: [weight_per_position]}}``.
 
-    Reads the ``Length 9`` .. ``Length 16`` sheets using streaming row
-    iteration (``iter_rows(values_only=True)``) and caches parsed matrices
-    keyed by file path + stat metadata.
+    Parses the ``Length 9`` .. ``Length 16`` OOXML worksheets directly using
+    Python's standard library (``zipfile`` + ``xml.etree.ElementTree``) with
+    no third-party spreadsheet dependencies, caching parsed matrices keyed by
+    file path + stat metadata.
     """
-    try:
-        openpyxl = importlib.import_module("openpyxl")
-    except ImportError as e:
-        raise ImportError(
-            "Reading ERAMER's PWM.xlsx requires openpyxl (`pip install "
-            "openpyxl`).") from e
-
-    import os
-
     resolved = os.path.realpath(os.path.expanduser(str(pwm_path)))
     stat_key = None
     try:
@@ -104,34 +224,23 @@ def load_pwm(pwm_path):
     except OSError:
         stat_key = None
 
-    workbook = openpyxl.load_workbook(pwm_path, data_only=True, read_only=True)
-    weights_by_length = {}
-    try:
+    weights_by_length: dict[int, dict[str, tuple[float, ...]]] = {}
+    with zipfile.ZipFile(resolved, "r") as archive:
+        sheet_targets = _xlsx_sheet_targets(archive)
+        shared_strings = _xlsx_shared_strings(archive)
         for length in _PWM_LENGTHS:
             sheet_name = "Length %d" % length
-            if sheet_name not in workbook.sheetnames:
+            member = sheet_targets.get(sheet_name)
+            if member is None:
                 raise ValueError(
                     "ERAMER PWM.xlsx is missing sheet %r" % sheet_name)
-            worksheet = workbook[sheet_name]
-            aa_weights = {}
-            # 20 amino-acid rows: openpyxl rows 2..21, letter in col 2, the L
-            # per-position weights in cols 3..(2 + length).
-            for row_values in worksheet.iter_rows(
-                min_row=2, max_row=21, min_col=2, max_col=2 + length,
-                values_only=True,
-            ):
-                if not row_values or not row_values[0]:
-                    continue
-                aa = str(row_values[0]).strip().upper()
-                aa_weights[aa] = tuple(float(row_values[1 + pos]) for pos in range(length))
-            missing = _VALID_AMINO_ACIDS - set(aa_weights)
-            if missing:
-                raise ValueError(
-                    "ERAMER PWM sheet %r missing amino acid(s): %s"
-                    % (sheet_name, "".join(sorted(missing))))
-            weights_by_length[length] = aa_weights
-    finally:
-        workbook.close()
+            weights_by_length[length] = _read_eramer_pwm_sheet(
+                archive.read(member),
+                shared_strings,
+                length,
+                sheet_name,
+            )
+
     if stat_key is not None:
         _PWM_CACHE[stat_key] = weights_by_length
     return {
@@ -168,37 +277,57 @@ def eramer_score(precursor, epitope_length, weights_by_length):
     return sum(scores) / len(scores)
 
 
+def eramer_internal_trimming_score(peptide, weights_by_length):
+    """Score destructive N-terminal over-trimming of a mature 9-16mer epitope.
+
+    Evaluates ``eramer_score(peptide, len(peptide) - 1, weights_by_length)``
+    (single-step N-terminal trimming of the mature peptide itself). Returns
+    ``None`` for 8-mers (protected by ERAP1's molecular ruler) or lengths
+    outside ``[9, 16]``.
+    """
+    length = len(peptide)
+    if not (ERAMER_MIN_PRECURSOR_LENGTH <= length <= ERAMER_MAX_PRECURSOR_LENGTH):
+        return None
+    return eramer_score(peptide, length - 1, weights_by_length)
+
+
 def expand_eramer_precursors(
         peptide,
         n_flank="",
         overhangs=DEFAULT_ERAMER_PRECURSOR_OVERHANGS):
-    """Build valid 9-16mer N-extended ERAP1 precursors for one trimmed epitope.
+    """Build valid 9-16mer N-extended ERAP1 substrates for one trimmed epitope.
 
     Parameters
     ----------
     peptide : str
-        Trimmed mature epitope sequence (length 8-15).
+        Trimmed mature epitope sequence.
     n_flank : str
         Upstream N-terminal flanking sequence.
     overhangs : iterable of int
-        Positive N-terminal overhang lengths ``k >= 1`` to evaluate.
+        Non-negative N-terminal overhang lengths ``k >= 0`` to evaluate.
+        ``k >= 1`` evaluates beneficial precursor generation from
+        ``n_flank[-k:] + peptide``; ``k == 0`` includes the mature 9-16mer
+        peptide itself (internal N-terminal over-trimming).
 
     Returns
     -------
     list of str
-        Deduplicated valid precursor sequences of length 9-16.
+        Deduplicated valid substrate sequences of length 9-16.
     """
     peptide = peptide.strip().upper()
     n_flank = n_flank.strip().upper() if n_flank else ""
     epitope_len = len(peptide)
-    if not (8 <= epitope_len <= ERAMER_MAX_PRECURSOR_LENGTH - 1):
+    if not (8 <= epitope_len <= ERAMER_MAX_PRECURSOR_LENGTH):
         return []
     precursors = []
     seen = set()
     for k in overhangs:
-        if len(n_flank) < k:
-            continue
-        candidate = n_flank[-k:] + peptide
+        if k == 0:
+            candidate = peptide
+        else:
+            if epitope_len > ERAMER_MAX_PRECURSOR_LENGTH - 1 or len(n_flank) < k:
+                continue
+            candidate = n_flank[-k:] + peptide
         if not (ERAMER_MIN_PRECURSOR_LENGTH <= len(candidate)
                 <= ERAMER_MAX_PRECURSOR_LENGTH):
             continue
@@ -269,7 +398,7 @@ class ERAMER(AlleleFreePredictor):
         self.epitope_length = epitope_length
         self.pwm_path = str(resolve_artifact_path("eramer", pwm_path or eramer_home))
         self.precursor_overhangs = normalize_precursor_overhangs(
-            precursor_overhangs, min_overhang=1)
+            precursor_overhangs, min_overhang=0)
         self.aggregation = aggregation
         self._weights_by_length = None
 
@@ -394,20 +523,68 @@ class ERAMER(AlleleFreePredictor):
         for peptide, flank in zip(peptide_list, n_flank_list, strict=True):
             row = {}
             for seq in self.precursor_sequences(peptide, flank):
-                key = (seq, len(peptide))
+                overhang = len(seq) - len(peptide)
+                target_len = len(peptide) - 1 if overhang == 0 else len(peptide)
+                key = (seq, target_len)
                 if key not in predictions:
                     predictions[key] = Prediction(
                         kind=Kind.erap_trimming,
-                        score=float(eramer_score(seq, len(peptide), self._ensure_loaded())),
+                        score=float(eramer_score(seq, target_len, self._ensure_loaded())),
                         peptide=seq,
                         predictor_name="eramer",
                         predictor_version=self.predictor_version,
                         software_version=self.predictor_version,
                         model_name="eramer",
                     )
-                row[len(seq) - len(peptide)] = predictions[key]
+                row[overhang] = predictions[key]
             rows.append(row)
         return rows
+
+    def predict_internal_trimming(self, peptides) -> list[PeptideResult]:
+        """Score mature-peptide N-terminal over-trimming (``k=0``) without flanks.
+
+        Evaluates ``eramer_score(peptide, len(peptide) - 1, pwm)`` for 9-16mer
+        mature epitopes. Peptides outside ``[9, 16]`` (such as 8-mers protected
+        by ERAP1's molecular ruler) receive ``score=None`` placeholders with
+        ``measurement_context.status == "missing"`` so output alignment is
+        preserved.
+        """
+        raw_peptides, _, _ = _check_flank_inputs(peptides)
+        peptide_list = [p.strip().upper() for p in raw_peptides]
+        if not peptide_list:
+            return []
+        for index, peptide in enumerate(peptide_list):
+            if not peptide:
+                raise ValueError("Empty peptide is not allowed")
+            invalid = set(peptide) - _VALID_AMINO_ACIDS
+            if invalid:
+                raise UnsupportedResidueError(
+                    "Peptide %r contains non-standard amino acid(s): %s"
+                    % (peptide, "".join(sorted(invalid))),
+                    peptides=(peptide,),
+                    residues=invalid,
+                    input_indices=(index,),
+                    field="peptide",
+                    predictor_name=self.__class__.__name__,
+                )
+
+        weights_by_length = self._ensure_loaded()
+        identity = ModelIdentity(
+            software_version=self.predictor_version,
+            model_name="eramer",
+        ).identity_fields()
+        results = []
+        for peptide in peptide_list:
+            score = eramer_internal_trimming_score(peptide, weights_by_length)
+            results.append(PeptideResult(preds=(Prediction(
+                kind=Kind.erap_trimming,
+                score=None if score is None else float(score),
+                peptide=peptide,
+                predictor_name="eramer",
+                predictor_version=self.predictor_version,
+                **identity,
+            ),)))
+        return results
 
     def predict(self, peptides, n_flanks=None, c_flanks=None):
         """Predict ERAP1 trimming for precursor peptides or flanked mature epitopes.

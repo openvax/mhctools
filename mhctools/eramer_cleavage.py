@@ -37,7 +37,7 @@ class ERAMERCleavage(QuantitativeCleavageMixin):
         references=("https://pubmed.ncbi.nlm.nih.gov/38925438/",
                     "https://github.com/aalokaily/ERAMER"),
         assay="ERAMER length-specific position weight matrices for ERAP1 specificity",
-        limitations=("Requires separately fetched ERAMER PWM and openpyxl. "
+        limitations=("Requires separately fetched ERAMER PWM. "
                      "Single intermediate score; not a probability, kinetic rate or cascade average. "
                      "No allotype, enzyme exposure or MHC protection model."),
         score_name="intermediate_pwm_specificity", score_units="native ERAMER specificity",
