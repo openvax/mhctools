@@ -1196,10 +1196,13 @@ class Panel(NewModelPredictorMixin):
             Optional 1-based SNV position column (auto-detected from
             ``"variant_position"``).
         abundance_column : str, optional
-            Optional TPM abundance column (auto-detected from ``"abundance"``).
+            Optional mRNA transcript abundance (linear TPM) column for
+            ``TESLAClassifier`` (auto-detected from ``"abundance"``,
+            ``"peptide_tpm"``, or ``"tpm"``; never auto-detects steady-state
+            MS proteomics ``"protein_abundance"``).
         alt_tpm_column : str, optional
-            Optional variant-supporting RNA expression column (auto-detected
-            from ``"alt_tpm"``).
+            Optional variant-supporting RNA expression column (linear TPM,
+            auto-detected from ``"alt_tpm"``).
         tcr_column : str, optional
             Optional TCR column (auto-detected from ``"tcr"``).
 

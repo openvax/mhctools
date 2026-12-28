@@ -291,6 +291,14 @@ class TESLAClassifier(NewModelPredictorMixin):
     affinity, wildtype affinity, and mutant stability are matched **per allele**
     and one ``Kind.immunogenicity`` :class:`~mhctools.Prediction` is emitted
     for each shared allele.
+
+    Notes
+    -----
+    The ``abundance`` / ``abundances`` parameter follows Wells et al. 2020 and
+    represents **mRNA transcript expression in linear TPM** (aligned with
+    ``peptide_tpm`` / ``tpm`` across OpenVax / PIRL-UNC, and distinct from
+    steady-state mass-spectrometry ``protein_abundance`` and turnover-free
+    ``protein_synthesis_rate``).
     """
 
     prediction_method_name = "tesla"

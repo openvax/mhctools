@@ -690,3 +690,88 @@ def test_mhcflurry_processing_predict_proteins_deduplicates_identical_contexts_a
     assert len(by_prot["a"]) == 8 and len(by_prot["b"]) == 8
     # 16 total windows across identical proteins collapse to 8 unique contexts.
     assert calls == [8]
+
+
+def test_annotate_table_tesla_autodetects_peptide_tpm_and_tpm_not_protein_abundance():
+    class _FixedAffinity:
+        def __init__(self, mut_val=10.0, ref_val=500.0):
+            self.mut_val = mut_val
+            self.ref_val = ref_val
+
+        def kind_support(self):
+            return {Kind.pMHC_affinity: {"mhc_dependence": "single_allele", "mhc_class": "I"}}
+
+        def predict(self, peptides):
+            return [
+                PeptideResult(preds=(
+                    Prediction(
+                        kind=Kind.pMHC_affinity,
+                        peptide=p,
+                        allele=A,
+                        value=self.mut_val if p == PRAME else self.ref_val,
+                        score=0.9,
+                        predictor_name="fixed_aff",
+                    ),
+                ))
+                for p in peptides
+            ]
+
+    class _FixedStability:
+        def kind_support(self):
+            return {Kind.pMHC_stability: {"mhc_dependence": "single_allele", "mhc_class": "I"}}
+
+        def predict(self, peptides):
+            return [
+                PeptideResult(preds=(
+                    Prediction(
+                        kind=Kind.pMHC_stability,
+                        peptide=p,
+                        allele=A,
+                        value=5.0,
+                        score=5.0,
+                        predictor_name="fixed_stab",
+                    ),
+                ))
+                for p in peptides
+            ]
+
+    tesla = TESLAClassifier(
+        affinity_predictor=_FixedAffinity(),
+        stability_predictor=_FixedStability(),
+    )
+    panel = Panel([("tesla", tesla)])
+
+    # Canonical peptide_tpm takes precedence over bulk tpm when both are present.
+    df_both = pd.DataFrame({
+        "peptide": [PRAME, PRAME],
+        "reference_peptide": ["SLLQHLIGA", "SLLQHLIGA"],
+        "allele": [A, A],
+        "peptide_tpm": [50.0, 5.0],
+        "tpm": [1.0, 100.0],
+    })
+    out_both = panel.annotate(df_both, allele_column="allele")
+    assert out_both["tesla"].tolist() == [1.0, 0.0]
+
+    # Plain tpm is auto-detected when neither abundance nor peptide_tpm is present.
+    df_tpm = pd.DataFrame({
+        "peptide": [PRAME, PRAME],
+        "reference_peptide": ["SLLQHLIGA", "SLLQHLIGA"],
+        "allele": [A, A],
+        "tpm": [50.0, 5.0],
+    })
+    out_tpm = annotate_table(
+        df_tpm, [AnnotationSpec(tesla, "tesla", field="immunogenicity")], allele_column="allele"
+    )
+    assert out_tpm["tesla"].tolist() == [1.0, 0.0]
+
+    # Steady-state MS proteomics protein_abundance is never conflated with mRNA TPM.
+    df_ms = pd.DataFrame({
+        "peptide": [PRAME],
+        "reference_peptide": ["SLLQHLIGA"],
+        "allele": [A],
+        "protein_abundance": [500.0],
+    })
+    with pytest.raises(ValueError, match="abundances"):
+        annotate_table(
+            df_ms, [AnnotationSpec(tesla, "tesla", field="immunogenicity")], allele_column="allele"
+        )

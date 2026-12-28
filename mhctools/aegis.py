@@ -799,7 +799,7 @@ class AEGIS(NewModelPredictorMixin):
 
         context = MeasurementContext(
             estimate_type="ml_predicted",
-            score_semantics="el_probability",
+            score_semantics="presentation_probability",
         )
         results: list[PeptideResult] = []
         rows: list[dict[str, Any]] = []

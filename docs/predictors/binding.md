@@ -237,8 +237,9 @@ for result, evidence in model.predict_with_contributions(
 ```
 
 The example uses illustrative flanks and expression. Supply real upstream
-and downstream context in sequence order. `alt_tpm` is the expression
-attributable to the variant in transcripts per million. Pass a scalar for
+and downstream context in sequence order. `alt_tpm` is the variant-supporting
+mRNA expression in linear transcripts per million (distinct from steady-state
+MS `protein_abundance` and nascent `protein_synthesis_rate`). Pass a scalar for
 all inputs or one value per peptide. Zero is a measurement. Omit the
 argument or use `None` for an occurrence with unknown expression. The
 two models have different weights, so use one RNA setting throughout a
