@@ -26,6 +26,7 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 | [Class1Presentation](predictors/binding.md#class1presentation) | I | peptides + alleles (optional flanks and alt_tpm) |
 | [BigMHC](predictors/binding.md#bigmhc) | I | peptides + alleles |
 | [CapHLA](predictors/binding.md#caphla) | I and II | peptides + alleles |
+| [HLApollo](predictors/binding.md#hlapollo) | I | 8-12mer peptides + HLA-A/B/C alleles (optional 10-aa N/C flanks) |
 | [MixMHCpred](predictors/binding.md#mixmhcpred) | I | peptides + alleles |
 | [MixMHC2pred](predictors/binding.md#mixmhc2pred) | II | peptides + alleles |
 | [MHCPrime](predictors/binding.md#mhcprime) | I | peptides + HLA-A, B or C |
@@ -134,6 +135,15 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 - Default scanning lengths: (7-25 supported)
 - Installation: `mhctools fetch caphla` (runtime installed with mhctools)
 - License: open
+
+### HLApollo
+
+- Python classes: `HLApollo`
+- CLI names: `hlapollo`
+- Prediction kinds: `pMHC_presentation`
+- Default scanning lengths: 8-12
+- Installation: upstream Linux x86_64 `HLA-Apollo` binary (`HLAPOLLO_PATH`) or Docker image
+- License: academic
 
 ### MixMHCpred
 

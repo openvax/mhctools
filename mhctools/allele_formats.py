@@ -43,6 +43,7 @@ __all__ = [
     "checkpoint_allele_key",
     "deepimmuno_allele_name",
     "format_allele",
+    "hlapollo_allele_name",
     "netmhc4_allele_name",
     "netmhc_allele_name",
     "netmhciipan_allele_name",
@@ -259,6 +260,31 @@ def deepimmuno_allele_name(parsed):
     return _with_species(
         parsed,
         _body(parsed, fields, sep="", annotations=False))
+
+
+def hlapollo_allele_name(parsed):
+    """
+    HLApollo CSV allele spelling: ``A*02:01``, ``B*27:05``, ``C*02:02``.
+
+    Classical human HLA-A/B/C alleles only, two-field protein resolution
+    without the ``HLA-`` prefix and without expression suffixes.
+    """
+    validate_allele_identity(parsed)
+    if (not isinstance(parsed, Allele)
+            or not parsed.is_class1
+            or _species(parsed) != "HLA"
+            or _gene(parsed) not in ("A", "B", "C")):
+        raise ParseError(
+            "HLApollo supports classical human HLA-A/B/C alleles only, got %s"
+            % (parsed,))
+    if parsed.annotations:
+        raise ParseError(
+            "HLApollo does not support expression suffixes, got %s" % (parsed,))
+    fields = _fields(parsed)
+    if len(fields) < 2:
+        raise ParseError(
+            "HLApollo requires at least two-field HLA alleles, got %s" % (parsed,))
+    return "%s*%s:%s" % (_gene(parsed), fields[0], fields[1])
 
 
 #: CapHLA keeps the historical names for two non-classical mouse genes that

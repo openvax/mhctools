@@ -88,6 +88,7 @@ PREDICTOR_DEFAULT_FIELDS = {
     "netmhciipan43-el": ("presentation",),
     "bigmhc": ("presentation",),
     "bigmhc-el": ("presentation",),
+    "hlapollo": ("presentation",),
     "caphla-el": ("presentation",),
     "mhcprime": ("presentation",),
     "hlaiipred": ("presentation",),

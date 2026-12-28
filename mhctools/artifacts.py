@@ -308,6 +308,14 @@ _SNAPSHOTS = {
 # belong in the inventory so ``mhctools ls`` reports the executable/checkout
 # actually used by their wrappers and identifies who manages it.
 _MANUAL_EXECUTABLES = {
+    "hlapollo": {
+        "environment_variables": ("HLAPOLLO_PATH",),
+        "executables": ("HLA-Apollo",),
+        "detail": (
+            "Install Genentech/HLApollo under its non-commercial academic "
+            "license (https://github.com/Genentech/HLApollo), or use "
+            "backend='docker' with the official Dockerfile"),
+    },
     "mixmhc2pred": {
         "environment_variables": ("MIXMHC2PRED_EXECUTABLE",),
         "executables": ("MixMHC2pred", "MixMHC2pred_unix"),
@@ -1239,6 +1247,11 @@ def resolve_manual_executable(name):
             return None
         from .mixmhcpred import resolve_mixmhcpred_path
         return resolve_mixmhcpred_path()
+    if name == "hlapollo":
+        if not os.getenv("HLAPOLLO_PATH") and not shutil.which("HLA-Apollo"):
+            return None
+        from .hlapollo import resolve_hlapollo_path
+        return resolve_hlapollo_path()
 
     definition = _MANUAL_EXECUTABLES[name]
     for variable in definition.get("environment_variables", ()):

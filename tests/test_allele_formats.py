@@ -19,6 +19,7 @@ from mhctools.allele_formats import (
     caphla_allele_key,
     deepimmuno_allele_name,
     format_allele,
+    hlapollo_allele_name,
     netmhc4_allele_name,
     netmhc_allele_name,
     netmhciipan_allele_name,
@@ -86,6 +87,16 @@ def test_deepimmuno(name, expected):
 
 
 @pytest.mark.parametrize("name,expected", [
+    ("HLA-A*02:01", "A*02:01"),
+    ("HLA-A*02:01:01", "A*02:01"),
+    ("HLA-B*27:05", "B*27:05"),
+    ("HLA-C*02:02", "C*02:02"),
+])
+def test_hlapollo(name, expected):
+    assert hlapollo_allele_name(parse_allele(name)) == expected
+
+
+@pytest.mark.parametrize("name,expected", [
     ("HLA-A*02:01", "HLA-A*02:01"),
     ("HLA-A*30:14L", "HLA-A*30:14L"),
     ("HLA-DRB1*01:01", "HLA-DRB1*01:01"),
@@ -121,6 +132,10 @@ def test_caphla_rejects_other_genes():
     (deepimmuno_allele_name, "HLA-DRB1*01:01"),          # class II
     (netmhc4_allele_name, "HLA-A*30:14L"),               # expression suffix
     (deepimmuno_allele_name, "HLA-A*30:14L"),            # expression suffix
+    (hlapollo_allele_name, "HLA-DRB1*01:01"),            # class II
+    (hlapollo_allele_name, "H-2-Kb"),                    # non-HLA
+    (hlapollo_allele_name, "HLA-E*01:01"),               # non-classical
+    (hlapollo_allele_name, "HLA-A*30:14L"),              # expression suffix
 ])
 def test_formatter_declines(formatter, name):
     with pytest.raises(ParseError):
