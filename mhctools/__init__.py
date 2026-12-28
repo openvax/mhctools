@@ -189,6 +189,13 @@ if TYPE_CHECKING:
         ERAMER as ERAMER,
         expand_eramer_precursors as expand_eramer_precursors,
     )
+    from .rank_calibration import (
+        AlleleRankTable as AlleleRankTable,
+        RankCalibrator as RankCalibrator,
+        build_allele_rank_table as build_allele_rank_table,
+        calibrate_predictor_ranks as calibrate_predictor_ranks,
+        load_el_rank_calibration as load_el_rank_calibration,
+    )
     from .deepimmuno import (
         DeepImmuno as DeepImmuno,
     )
@@ -818,6 +825,11 @@ _LAZY_IMPORTS = {
     "standardize_processing_score": (".class1_processing", "standardize_processing_score"),
     "expand_tap_precursors": (".deeptap", "expand_tap_precursors"),
     "expand_eramer_precursors": (".eramer", "expand_eramer_precursors"),
+    "AlleleRankTable": (".rank_calibration", "AlleleRankTable"),
+    "RankCalibrator": (".rank_calibration", "RankCalibrator"),
+    "build_allele_rank_table": (".rank_calibration", "build_allele_rank_table"),
+    "calibrate_predictor_ranks": (".rank_calibration", "calibrate_predictor_ranks"),
+    "load_el_rank_calibration": (".rank_calibration", "load_el_rank_calibration"),
     "MixTCRpred": (".mixtcrpred", "MixTCRpred"),
     "MixTCRpredModel": (".mixtcrpred", "MixTCRpredModel"),
     "MixTCRpredNonSpecificModel": (".mixtcrpred", "MixTCRpredNonSpecificModel"),
@@ -843,7 +855,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.52.12"
+__version__ = "4.52.13"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

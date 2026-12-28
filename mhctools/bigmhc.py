@@ -50,6 +50,7 @@ from .pred import (
     Prediction,
     peptide_results_dataframe,
 )
+from .rank_calibration import resolve_rank_calibrator
 from .unsupported_allele import UnsupportedAllele
 from .wrapper_base import NewModelPredictorMixin, scan_protein_windows
 
@@ -221,7 +222,7 @@ class BigMHC(NewModelPredictorMixin):
             accept_license=accept_license)
 
     def __init__(self, alleles, mode="el", bigmhc_path=None, device="cpu",
-                 max_batch_size=4096):
+                 max_batch_size=4096, rank_calibrator=None):
         alleles = split_allele_inputs(alleles)
         require_items(alleles, str, "MHC alleles")
         if mode not in self.VALID_MODES:
@@ -240,6 +241,14 @@ class BigMHC(NewModelPredictorMixin):
         self.model_identity = ModelIdentity(
             software_version=BIGMHC_REVISION,
             model_name=self._model_name,
+        )
+        self.rank_calibrator = (
+            resolve_rank_calibrator("bigmhc_el", rank_calibrator)
+            if mode == "el"
+            else (
+                None if rank_calibrator in (None, False)
+                else resolve_rank_calibrator("bigmhc_im", rank_calibrator)
+            )
         )
 
         # Lazy-loaded state
@@ -448,11 +457,19 @@ class BigMHC(NewModelPredictorMixin):
             "model_identity",
             ModelIdentity(software_version=version, model_name=self._model_name),
         ).identity_fields()
+        calibrator = getattr(self, "rank_calibrator", None)
         results = []
         for peptide, allele, score in zip(peptide_list, allele_list, scores):
+            score_val = float(score)
+            rank = (
+                calibrator.percentile_rank(score_val, allele, mhc_class="I")
+                if calibrator is not None
+                else None
+            )
             results.append(PeptideResult(preds=(Prediction(
                 kind=kind,
-                score=float(score),
+                score=score_val,
+                percentile_rank=rank,
                 peptide=peptide,
                 allele=allele,
                 predictor_name=name,
@@ -517,10 +534,11 @@ class BigMHC_EL(BigMHC):
     """BigMHC in presentation (eluted-ligand) mode."""
 
     def __init__(self, alleles, bigmhc_path=None, device="cpu",
-                 max_batch_size=4096):
+                 max_batch_size=4096, rank_calibrator=None):
         BigMHC.__init__(
             self, alleles, mode="el", bigmhc_path=bigmhc_path,
-            device=device, max_batch_size=max_batch_size)
+            device=device, max_batch_size=max_batch_size,
+            rank_calibrator=rank_calibrator)
 
 
 class BigMHC_IM(BigMHC):
@@ -536,7 +554,8 @@ class BigMHC_IM(BigMHC):
         }
 
     def __init__(self, alleles, bigmhc_path=None, device="cpu",
-                 max_batch_size=4096):
+                 max_batch_size=4096, rank_calibrator=None):
         BigMHC.__init__(
             self, alleles, mode="im", bigmhc_path=bigmhc_path,
-            device=device, max_batch_size=max_batch_size)
+            device=device, max_batch_size=max_batch_size,
+            rank_calibrator=rank_calibrator)
