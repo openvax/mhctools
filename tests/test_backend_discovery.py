@@ -24,6 +24,10 @@ WRAPPERS = {
     "deepimmuno": ("DeepImmuno", "deepimmuno_home", "deepimmuno_home", {"alleles": ["A0201"]}),
     "deeptap": ("DeepTAP", "deeptap_home", "deeptap_home", {}),
     "eramer": ("ERAMER", "eramer_home", "pwm_path", {}),
+    "graph-pmhc": (
+        "GraphPMHC", "graph_pmhc_path", "graph_pmhc_home",
+        {"alleles": ["HLA-DRB1*01:01"]},
+    ),
     "mixtcrpred": ("MixTCRpred", "mixtcrpred_path", "mixtcrpred_home", {"model": "A0201_GILGFVFTL"}),
     "netcleave": ("NetCleave", "netcleave_path", "netcleave_dir", {}),
     "nettcr": ("NetTCR", "nettcr_path", "nettcr_dir", {}),
@@ -49,6 +53,40 @@ def complete_checkout(root, name):
     if name == "caphla":
         (root / "HLA_library.csv").write_text(
             "Allele Name,MHC pseudo-seq\nHLA-A*02:01," + "A" * 34 + "\n")
+    elif name == "graph-pmhc":
+        seq229 = "ACDEFGHIKLMNPQRSTVWY" * 12
+        (root / "gpmhc/mhc_seq_df.csv").write_text(
+            ",id,allele,mhc_class,mhc_chain,gene,pseudo_sequence,full_sequence\n"
+            f"0,1,DRA*01:01,II,alpha,DRA,ACDEFGHIKL,{seq229[:229]}\n"
+            f"1,2,DRB1*01:01,II,beta,DRB1,ACDEFGHIKL,{seq229[:237]}\n")
+        adj = [[0, 1], [1, 2]]
+        (root / "models/baseline_model/json_input.json").write_text(json.dumps({
+            "mhc_adj": [adj, adj, adj],
+            "mhc_lens": [10, 10, 10],
+            "dataloader_options": {
+                "csv_to_df": {
+                    "schema_options": [
+                        [0, 1, 2, 3, 4], [0, 1, 2, 3, 4], [0, 1, 2, 3, 4],
+                        [0, 1, 2, 3, 4], [0, 1, 2, 3, 4], [0, 1, 2, 3, 4],
+                        10, "normal", 0,
+                    ]
+                }
+            },
+            "model_hyper_opts": {
+                "batch_size": 8,
+                "node_feat_size": 8,
+                "graph_feat_size": 16,
+                "edge_feat_size": 3,
+                "gnn_layers": 2,
+                "gnn_dropout": 0.0,
+                "timesteps": 2,
+                "rnn_dropout": 0.0,
+                "classifier_dropout": 0.0,
+                "bc_pad": 0,
+                "readout": "recurrent",
+                "posenc": 1,
+            },
+        }))
     elif name == "mixtcrpred":
         (root / "pretrained_models/info_models.csv").write_text(
             "MixTCRpred_model_name,Peptide,MHC,MHC_class,Host_species,Origin,Number_training_abTCR,AUC_5fold\n"
