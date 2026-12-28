@@ -199,6 +199,8 @@ def main(args_list=None):
             "reference_peptide",
             "variant_position",
             "abundance",
+            "peptide_tpm",
+            "tpm",
             "alt_tpm",
             "tcr",
         }

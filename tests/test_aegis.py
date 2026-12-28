@@ -174,6 +174,7 @@ def test_aegis_predict_pairs_dedup_calibration_and_proteins(tmp_path):
     assert 0.0 < results[0].preds[0].score < 1.0
     assert results[0].preds[0].percentile_rank is not None
     assert results[0].preds[1].percentile_rank is None
+    assert results[0].preds[0].measurement_context.score_semantics == "presentation_probability"
 
     detailed = pred.predict_detailed(["PKYVKQNTLKLAT", "SHLVEALYLVCGERG"])
     assert isinstance(detailed, AEGISResult)

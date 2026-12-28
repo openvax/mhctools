@@ -179,6 +179,11 @@ strict inequalities:
 - **Recognized:** `agretopicity (BA_mut / BA_WT) < 0.1` OR `foreignness R(s) > 1e-16`
 - **Immunogenic:** `presented AND recognized`
 
+Here `abundance` follows Wells et al. 2020 and denotes **mRNA transcript
+expression in linear TPM** (auto-detected from `abundance`, `peptide_tpm`, or
+`tpm` in `annotate_table()` / `Panel.annotate()`, and kept strictly distinct
+from steady-state MS `protein_abundance` and nascent `protein_synthesis_rate`).
+
 Use `tesla_score` or `TESLAClassifier.score_dataframe` on precomputed feature
 tables (e.g. from `topiary`), or wire `mhctools` binding, `NetMHCstabpan`, and
 `IEDBForeignness` predictors into `TESLAClassifier.predict(peptides, reference_peptides=..., abundances=...)`

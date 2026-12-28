@@ -571,6 +571,9 @@ def _normalize_optional_tcr(value):
     return value
 
 
+TESLA_TPM_COLUMN_CANDIDATES = ("abundance", "peptide_tpm", "tpm")
+
+
 def _resolve_optional_column(df, explicit_name, default_name):
     if explicit_name is not None:
         if explicit_name not in df.columns:
@@ -578,7 +581,11 @@ def _resolve_optional_column(df, explicit_name, default_name):
                 "column %r not found; columns are: %s"
                 % (explicit_name, list(df.columns)))
         return explicit_name
-    return default_name if default_name in df.columns else None
+    candidates = (default_name,) if isinstance(default_name, str) else tuple(default_name)
+    for candidate in candidates:
+        if candidate in df.columns:
+            return candidate
+    return None
 
 
 def table_inputs(
@@ -606,7 +613,7 @@ def table_inputs(
     resolved_var_pos = _resolve_optional_column(
         df, variant_position_column, "variant_position")
     resolved_abundance = _resolve_optional_column(
-        df, abundance_column, "abundance")
+        df, abundance_column, TESLA_TPM_COLUMN_CANDIDATES)
     resolved_alt_tpm = _resolve_optional_column(
         df, alt_tpm_column, "alt_tpm")
     resolved_tcr = _resolve_optional_column(df, tcr_column, "tcr")
@@ -957,7 +964,8 @@ def annotate_table(
     (e.g. ``"mhcflurry"``, ``"calis:imm"``).
 
     Optional context columns in ``table`` (``n_flank``, ``c_flank``,
-    ``reference_peptide``, ``variant_position``, ``abundance``, ``alt_tpm``, ``tcr`` — or
+    ``reference_peptide``, ``variant_position``, ``abundance`` /
+    ``peptide_tpm`` / ``tpm``, ``alt_tpm``, ``tcr`` — or
     explicit column names) are routed automatically to predictors whose
     ``predict()`` method accepts them, while ignoring them for predictors that
     do not.
@@ -990,10 +998,13 @@ def annotate_table(
         Optional 1-based variant position column for ``NeoAgGBM``. Defaults to
         ``"variant_position"`` when present in ``table``.
     abundance_column : str, optional
-        Optional transcript abundance (TPM) column for ``TESLAClassifier``.
-        Defaults to ``"abundance"`` when present in ``table``.
+        Optional mRNA transcript abundance (linear TPM) column for
+        ``TESLAClassifier``. Auto-detected in priority order from
+        ``"abundance"``, ``"peptide_tpm"``, or ``"tpm"`` when present in
+        ``table`` (never auto-detects steady-state MS proteomics
+        ``"protein_abundance"``).
     alt_tpm_column : str, optional
-        Optional variant-supporting RNA expression column (TPM) for
+        Optional variant-supporting RNA expression column (linear TPM) for
         ``Class1Presentation``. Defaults to ``"alt_tpm"`` when present in
         ``table``.
     tcr_column : str, optional
