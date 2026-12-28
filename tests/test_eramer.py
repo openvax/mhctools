@@ -20,12 +20,19 @@ end-to-end tests run only when an ERAMER checkout with ``PWM.xlsx`` is available
 """
 
 from pathlib import Path
+import zipfile
 
 import pytest
 
 from mhctools.artifacts import resolve_artifact_path
 from mhctools import ERAMER, Kind
-from mhctools.eramer import _specificity, eramer_score
+from mhctools.eramer import (
+    _PWM_CACHE,
+    _specificity,
+    eramer_internal_trimming_score,
+    eramer_score,
+    load_pwm,
+)
 
 
 # --- cascade math (synthetic PWM, no xlsx) ----------------------------------
@@ -97,16 +104,10 @@ try:
     ERAMER_HOME = str(Path(resolve_artifact_path("eramer")).parent)
 except FileNotFoundError:
     ERAMER_HOME = None
-try:
-    import openpyxl  # noqa: F401
-    _has_openpyxl = True
-except ImportError:
-    _has_openpyxl = False
 
 requires_eramer = pytest.mark.skipif(
-    not (ERAMER_HOME and _has_openpyxl),
-    reason="ERAMER not installed (set ERAMER_HOME to a clone with PWM.xlsx; "
-           "needs openpyxl)")
+    not ERAMER_HOME,
+    reason="ERAMER not installed (set ERAMER_HOME to a clone with PWM.xlsx)")
 
 
 @pytest.mark.requires_external_tool
@@ -246,3 +247,158 @@ def test_eramer_end_to_end_flanked():
     assert res.erap_trimming is not None
     assert res.erap_trimming.n_flank == "SGLEQLK"
     assert -2.0 < res.erap_trimming.score < 2.0
+
+
+def _col_letter(col_index: int) -> str:
+    letters = []
+    n = col_index
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        letters.append(chr(ord("A") + rem))
+    return "".join(reversed(letters))
+
+
+def _write_stdlib_pwm_xlsx(path: Path, lengths=range(9, 17), *, use_inline_str=False):
+    """Build a minimal OOXML .xlsx workbook using only Python's stdlib zipfile."""
+    aas = "ACDEFGHIKLMNPQRSTVWY"
+    ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    r_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    pkg_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+    sheet_entries = []
+    rel_entries = []
+    sheet_xmls = {}
+    for idx, length in enumerate(lengths, 1):
+        rid = f"rId{idx}"
+        sheet_entries.append(
+            f'<sheet name="Length {length}" sheetId="{idx}" r:id="{rid}"/>')
+        rel_entries.append(
+            f'<Relationship Id="{rid}" '
+            f'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+            f'Target="worksheets/sheet{idx}.xml"/>')
+        rows = ['<row r="1"><c r="B1" t="inlineStr"><is><t>AA</t></is></c></row>']
+        for aa_idx, aa in enumerate(aas):
+            row_num = aa_idx + 2
+            if use_inline_str:
+                cells = [f'<c r="B{row_num}" t="inlineStr"><is><t>{aa}</t></is></c>']
+            else:
+                cells = [f'<c r="B{row_num}" t="s"><v>{aa_idx}</v></c>']
+            for pos in range(length):
+                col = _col_letter(3 + pos)
+                val = (aa_idx + pos) * 1e-2
+                # Include scientific notation to test float parsing
+                val_str = f"{val:.6E}" if pos == 0 else f"{val}"
+                cells.append(f'<c r="{col}{row_num}"><v>{val_str}</v></c>')
+            rows.append(f'<row r="{row_num}">{"".join(cells)}</row>')
+        sheet_xmls[f"xl/worksheets/sheet{idx}.xml"] = (
+            f'<?xml version="1.0" encoding="UTF-8"?>'
+            f'<worksheet xmlns="{ns}"><sheetData>{"".join(rows)}</sheetData></worksheet>'
+        )
+
+    workbook_xml = (
+        f'<?xml version="1.0" encoding="UTF-8"?>'
+        f'<workbook xmlns="{ns}" xmlns:r="{r_ns}"><sheets>'
+        f'{"".join(sheet_entries)}</sheets></workbook>'
+    )
+    rels_xml = (
+        f'<?xml version="1.0" encoding="UTF-8"?>'
+        f'<Relationships xmlns="{pkg_ns}">{"".join(rel_entries)}</Relationships>'
+    )
+    sst_xml = (
+        f'<?xml version="1.0" encoding="UTF-8"?>'
+        f'<sst xmlns="{ns}">'
+        + "".join(f"<si><t>{aa}</t></si>" for aa in aas)
+        + "</sst>"
+    )
+
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("xl/workbook.xml", workbook_xml)
+        zf.writestr("xl/_rels/workbook.xml.rels", rels_xml)
+        if not use_inline_str:
+            zf.writestr("xl/sharedStrings.xml", sst_xml)
+        for member, content in sheet_xmls.items():
+            zf.writestr(member, content)
+
+
+@pytest.mark.parametrize("use_inline_str", [False, True])
+def test_load_pwm_stdlib_ooxml_without_openpyxl(tmp_path, monkeypatch, use_inline_str):
+    import sys
+
+    xlsx_path = tmp_path / f"PWM_{use_inline_str}.xlsx"
+    _write_stdlib_pwm_xlsx(xlsx_path, use_inline_str=use_inline_str)
+
+    # Block openpyxl completely to prove zero third-party dependency (#924).
+    monkeypatch.setitem(sys.modules, "openpyxl", None)
+    _PWM_CACHE.clear()
+    pwm = load_pwm(xlsx_path)
+    assert set(pwm) == set(range(9, 17))
+    assert pwm[9]["A"][0] == pytest.approx(0.0)
+    assert pwm[9]["A"][8] == pytest.approx(0.08)
+    assert pwm[16]["Y"][15] == pytest.approx((19 + 15) * 0.01)
+
+    # Missing sheet fails cleanly with ValueError.
+    bad_path = tmp_path / "missing_sheet.xlsx"
+    _write_stdlib_pwm_xlsx(bad_path, lengths=range(9, 15))
+    with pytest.raises(ValueError, match="missing sheet"):
+        load_pwm(bad_path)
+
+
+@pytest.mark.requires_external_tool
+@requires_eramer
+def test_stdlib_load_pwm_matches_openpyxl_exactly():
+    openpyxl = pytest.importorskip("openpyxl")
+    pwm_path = Path(ERAMER_HOME) / "PWM.xlsx"
+    _PWM_CACHE.clear()
+    stdlib_pwm = load_pwm(pwm_path)
+
+    wb = openpyxl.load_workbook(pwm_path, data_only=True, read_only=True)
+    try:
+        for length in range(9, 17):
+            ws = wb[f"Length {length}"]
+            for row in ws.iter_rows(
+                min_row=2, max_row=21, min_col=2, max_col=2 + length, values_only=True
+            ):
+                if not row or not row[0]:
+                    continue
+                aa = str(row[0]).strip().upper()
+                expected = [float(row[1 + pos]) for pos in range(length)]
+                assert stdlib_pwm[length][aa] == pytest.approx(expected, rel=0, abs=1e-12)
+    finally:
+        wb.close()
+
+
+def test_eramer_mature_internal_trimming_k0(tmp_path):
+    xlsx_path = tmp_path / "PWM.xlsx"
+    _write_stdlib_pwm_xlsx(xlsx_path)
+
+    # k=0 works in precursor_overhangs and via explicit predict_internal_trimming (#924)
+    pred_k0 = ERAMER(pwm_path=str(xlsx_path), precursor_overhangs=(0,))
+    assert pred_k0.protein_input_flank_lengths() == (0, 0)
+
+    pwm = load_pwm(xlsx_path)
+    assert eramer_internal_trimming_score("SIINFEKL", pwm) is None  # 8-mer protected
+    expected_9 = eramer_score("GILGFVFTL", 8, pwm)
+    expected_10 = eramer_score("YLQPRTFLLK", 9, pwm)
+    assert eramer_internal_trimming_score("GILGFVFTL", pwm) == pytest.approx(expected_9)
+    assert eramer_internal_trimming_score("YLQPRTFLLK", pwm) == pytest.approx(expected_10)
+
+    internal = pred_k0.predict_internal_trimming(["SIINFEKL", "GILGFVFTL", "YLQPRTFLLK"])
+    assert internal[0].erap_trimming is None
+    assert internal[0].preds[0].measurement_context.status == "missing"
+    assert internal[1].erap_trimming.score == pytest.approx(expected_9)
+    assert internal[2].erap_trimming.score == pytest.approx(expected_10)
+
+    # Flanked predict with precursor_overhangs=(0,) scores mature 9-16mers without flanks
+    flanked_k0 = pred_k0.predict(
+        ["SIINFEKL", "GILGFVFTL"], n_flanks=["", ""])
+    assert flanked_k0[0].erap_trimming is None
+    assert flanked_k0[1].erap_trimming.score == pytest.approx(expected_9)
+
+    # Mixed overhangs (0, 3) keep k=0 distinct from k=3 in predict_precursors
+    pred_mix = ERAMER(pwm_path=str(xlsx_path), precursor_overhangs=(0, 3))
+    rows = pred_mix.predict_precursors(["GILGFVFTL"], ["EQL"])
+    assert set(rows[0]) == {0, 3}
+    assert rows[0][0].peptide == "GILGFVFTL"
+    assert rows[0][0].score == pytest.approx(expected_9)
+    assert rows[0][3].peptide == "EQLGILGFVFTL"
+    assert rows[0][3].score == pytest.approx(eramer_score("EQLGILGFVFTL", 9, pwm))

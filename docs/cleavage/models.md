@@ -558,7 +558,6 @@ aminopeptidases and TAP transport all act at once.
 
 ```sh
 mhctools fetch eramer
-# Install openpyxl in the environment if it is not already available.
 mhctools cleavage --sequence LAAAFGAAA --model eramer-step
 ```
 
