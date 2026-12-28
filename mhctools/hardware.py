@@ -19,6 +19,8 @@ and parent worker pools stay lightweight and never initialize CUDA prematurely.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import asdict, dataclass
 import logging
@@ -30,6 +32,10 @@ import re
 import shutil
 import subprocess
 import threading
+from typing import TypeVar
+
+_T = TypeVar("_T")
+_R = TypeVar("_R")
 
 logger = logging.getLogger(__name__)
 
@@ -1047,3 +1053,63 @@ def plan_execution(
         )
         logger.log(level, "%s", plan.summary(predictor_name=label))
     return plan
+
+
+def shard_across_devices(
+        items: Sequence[_T],
+        devices: Sequence[str],
+        worker_fn: Callable[[str, list[_T]], Sequence[_R]],
+        *,
+        min_workload: int | None = None) -> list[_R]:
+    """Shard *items* across *devices* in parallel and concatenate outputs in order.
+
+    Parameters
+    ----------
+    items : sequence
+        Input work items to distribute across devices.
+    devices : sequence of str
+        Ordered target devices (e.g. ``("cuda:0", "cuda:1")``).
+    worker_fn : callable
+        ``worker_fn(device, shard)`` returning one output per item in *shard*.
+    min_workload : int, optional
+        Minimum ``len(items)`` before fanning out across multiple devices;
+        smaller workloads run directly on ``devices[0]``.
+
+    Returns
+    -------
+    list
+        Concatenated per-item outputs preserving exact input order.
+    """
+    device_list = list(devices)
+    if not device_list:
+        raise ValueError("devices must be non-empty")
+    item_list = list(items)
+    if not item_list:
+        return []
+    if (len(device_list) == 1
+            or len(item_list) == 1
+            or (min_workload is not None and len(item_list) < min_workload)):
+        return list(worker_fn(device_list[0], item_list))
+
+    n_shards = min(len(device_list), len(item_list))
+    active_devices = device_list[:n_shards]
+    base, rem = divmod(len(item_list), n_shards)
+    shards: list[tuple[str, list[_T]]] = []
+    offset = 0
+    for idx, dev in enumerate(active_devices):
+        size = base + (1 if idx < rem else 0)
+        shards.append((dev, item_list[offset:offset + size]))
+        offset += size
+
+    with ThreadPoolExecutor(max_workers=n_shards) as pool:
+        futures = [pool.submit(worker_fn, dev, shard) for dev, shard in shards]
+        merged: list[_R] = []
+        for (_, shard), future in zip(shards, futures, strict=True):
+            chunk_out = list(future.result())
+            if len(chunk_out) != len(shard):
+                raise RuntimeError(
+                    f"Device worker returned {len(chunk_out)} items for shard "
+                    f"of length {len(shard)}"
+                )
+            merged.extend(chunk_out)
+    return merged

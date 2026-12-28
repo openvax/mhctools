@@ -24,6 +24,7 @@ from mhctools import (
     detect_hardware,
     parse_cuda_visible_devices,
     plan_execution,
+    shard_across_devices,
 )
 from mhctools.cli.script import main
 from mhctools.hardware import (
@@ -725,3 +726,188 @@ def test_mixmhcpred_auto_sharding_preserves_order_and_sets_omp_threads(monkeypat
     detailed_dir = pred.predict_detailed(peptides, output_dir=out_dir)
     assert detailed_dir.table["Peptide"].tolist() == peptides
     assert len([line for line in log_file.read_text().splitlines() if line.strip()]) == 1
+
+
+def test_shard_across_devices_ordering_thresholds_and_validation():
+    assert shard_across_devices([], ("cuda:0", "cuda:1"), lambda d, s: s) == []
+    with pytest.raises(ValueError, match="non-empty"):
+        shard_across_devices([1, 2], (), lambda d, s: s)
+
+    seen_small: list[tuple[str, list[int]]] = []
+    out_small = shard_across_devices(
+        [10, 20, 30],
+        ("cuda:1", "cuda:0"),
+        lambda dev, shard: seen_small.append((dev, list(shard))) or [x * 2 for x in shard],
+        min_workload=10,
+    )
+    assert out_small == [20, 40, 60]
+    assert seen_small == [("cuda:1", [10, 20, 30])]
+
+    seen_multi: dict[str, list[int]] = {}
+
+    def worker(dev: str, shard: list[int]) -> list[str]:
+        seen_multi[dev] = list(shard)
+        return [f"{dev}:{x}" for x in shard]
+
+    out = shard_across_devices([0, 1, 2, 3, 4], ("cuda:1", "cuda:0"), worker)
+    assert out == ["cuda:1:0", "cuda:1:1", "cuda:1:2", "cuda:0:3", "cuda:0:4"]
+    assert seen_multi == {"cuda:1": [0, 1, 2], "cuda:0": [3, 4]}
+
+    with pytest.raises(RuntimeError, match="returned 1 items for shard of length 2"):
+        shard_across_devices([0, 1, 2, 3], ("cuda:0", "cuda:1"), lambda dev, shard: [0])
+
+
+def test_multi_gpu_sharding_fans_out_across_pytorch_predictors(monkeypatch, tmp_path):
+    from mhctools import AEGIS, BigMHC_EL, CapHLA_EL, GraphPMHC
+    from tests.snapshot_fixtures import populate_snapshot
+    from tests.test_aegis import _write_fake_aegis_tree
+    from tests.test_graph_pmhc import _make_fake_graph_pmhc_home
+
+    monkeypatch.delenv("MHCTOOLS_DEVICE", raising=False)
+    monkeypatch.delenv("MHCTOOLS_NUM_WORKERS", raising=False)
+
+    two_gpu_hw = HardwareProfile(
+        cuda_devices=(
+            _gpu(0, "NVIDIA L4", 24, 18),
+            _gpu(1, "NVIDIA L4", 24, 22),
+        ),
+        mps_available=False,
+        cpu_count=16,
+        host_ram_bytes=64 * GIB,
+        docker_available=True,
+    )
+    monkeypatch.setattr("mhctools.hardware.detect_hardware", lambda **kw: two_gpu_hw)
+
+    # BigMHC: num_workers=2 shards across ("cuda:1", "cuda:0") and restores exact order.
+    big_home = populate_snapshot(tmp_path / "bigmhc", "bigmhc")
+    big = BigMHC_EL(["HLA-A*02:01"], bigmhc_path=str(big_home), num_workers=2)
+    big_devices: list[tuple[str, int]] = []
+    monkeypatch.setattr(big, "_ensure_loaded", lambda: None)
+    monkeypatch.setattr(
+        big,
+        "_score_unique_on_device",
+        lambda shard, dev: (
+            big_devices.append((dev, len(shard)))
+            or [0.1 + 0.01 * i for i, _ in enumerate(shard)]
+        ),
+    )
+    big_res = big.predict(["SIINFEKL", "GILGFVFTL", "NLVPMVATV", "YLQPRTFLL"])
+    assert len(big_res) == 4
+    assert sorted(big_devices) == [("cuda:0", 2), ("cuda:1", 2)]
+
+    # CapHLA: num_workers=2 shards across both GPUs.
+    cap_home = populate_snapshot(tmp_path / "caphla", "caphla")
+    (cap_home / "HLA_library.csv").write_text(
+        "Allele Name,MHC pseudo-seq\nHLA-A*02:01," + ("A" * 34) + "\n",
+        encoding="utf-8",
+    )
+    cap = CapHLA_EL(["HLA-A*02:01"], caphla_path=str(cap_home), num_workers=2)
+    cap_devices: list[tuple[str, int]] = []
+    monkeypatch.setattr(cap, "_ensure_loaded", lambda: None)
+    monkeypatch.setattr(
+        cap,
+        "_score_unique_on_device",
+        lambda shard, dev, modes: (
+            cap_devices.append((dev, len(shard)))
+            or [(0.5,) for _ in shard]
+        ),
+    )
+    cap_res = cap.predict(["SIINFEKL", "GILGFVFTL", "NLVPMVATV", "YLQPRTFLL"])
+    assert len(cap_res) == 4
+    assert sorted(cap_devices) == [("cuda:0", 2), ("cuda:1", 2)]
+
+    # GraphPMHC: num_workers=2 shards across both GPUs.
+    gpmhc_home = _make_fake_graph_pmhc_home(tmp_path / "gpmhc")
+    gpmhc = GraphPMHC(["HLA-DRB1*01:01"], graph_pmhc_path=gpmhc_home, num_workers=2)
+    gpmhc_devices: list[tuple[str, int]] = []
+    monkeypatch.setattr(gpmhc, "_ensure_loaded", lambda: None)
+    monkeypatch.setattr(
+        gpmhc,
+        "_score_unique_on_device",
+        lambda shard, dev: (
+            gpmhc_devices.append((dev, len(shard)))
+            or [(1.5, 0) for _ in shard]
+        ),
+    )
+    gpmhc_res = gpmhc.predict([
+        "PKYVKQNTLKLAT", "SHLVEALYLVCGERG", "PVSKMRMATPLLMQA", "AAGIGILTVAAAAAA",
+    ])
+    assert len(gpmhc_res) == 4
+    assert sorted(gpmhc_devices) == [("cuda:0", 2), ("cuda:1", 2)]
+
+    # AEGIS: num_workers=2 shards across both GPUs.
+    aegis_home = _write_fake_aegis_tree(tmp_path / "aegis", seeds=(0,))
+    aegis = AEGIS(["HLA-DRB1*01:01"], aegis_path=aegis_home, seeds=(0,), num_workers=2)
+    aegis_devices: list[tuple[str, int]] = []
+    monkeypatch.setattr(aegis, "_ensure_loaded", lambda: None)
+    monkeypatch.setattr(
+        aegis,
+        "_score_unique_pairs_on_device",
+        lambda shard, dev: (
+            aegis_devices.append((dev, len(shard)))
+            or [(0.75, 0.01) for _ in shard]
+        ),
+    )
+    aegis_res = aegis.predict([
+        "PKYVKQNTLKLAT", "SHLVEALYLVCGERG", "PVSKMRMATPLLMQA", "AAGIGILTVAAAAAA",
+    ])
+    assert len(aegis_res) == 4
+    assert sorted(aegis_devices) == [("cuda:0", 2), ("cuda:1", 2)]
+
+
+def test_cli_device_and_num_workers_flags(monkeypatch, tmp_path):
+    from mhctools.annotate import parse_annotation_specs
+    from mhctools.cli.annotate_table import main as predict_table_main
+    from mhctools.cli.args import make_mhc_arg_parser, predictors_from_args
+    from tests.snapshot_fixtures import populate_snapshot
+
+    monkeypatch.delenv("MHCTOOLS_DEVICE", raising=False)
+    monkeypatch.delenv("MHCTOOLS_NUM_WORKERS", raising=False)
+
+    big_home = populate_snapshot(tmp_path / "bigmhc", "bigmhc")
+    parser = make_mhc_arg_parser()
+
+    args = parser.parse_args([
+        "--predictor", "bigmhc-el",
+        "--predictor-path", str(big_home),
+        "--mhc-alleles", "HLA-A*02:01",
+        "--device", "cpu",
+        "--num-workers", "2",
+    ])
+    [big_pred] = predictors_from_args(args)
+    assert big_pred.device == "cpu"
+    assert big_pred._requested_num_workers == 2
+
+    # Invalid --num-workers fails at argparse time.
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--predictor", "bigmhc-el", "--num-workers", "0"])
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--predictor", "bigmhc-el", "--num-workers", "many"])
+
+    # Unsupported predictor fails loudly when --device or --num-workers is passed.
+    bad_dev_args = parser.parse_args(["--predictor", "calis", "--device", "cpu"])
+    with pytest.raises(ValueError, match="--device is not supported"):
+        predictors_from_args(bad_dev_args)
+
+    bad_workers_args = parser.parse_args(["--predictor", "calis", "--num-workers", "2"])
+    with pytest.raises(ValueError, match="--num-workers is not supported"):
+        predictors_from_args(bad_workers_args)
+
+    # parse_annotation_specs forwards device and num_workers into factory.
+    monkeypatch.setenv("BIGMHC_DIR", str(big_home))
+    [spec] = parse_annotation_specs("bigmhc-el", device="cpu", num_workers=2)
+    built = spec.build_predictor(["HLA-A*02:01"])
+    assert built.device == "cpu"
+    assert built._requested_num_workers == 2
+
+    # predict-table CLI rejects --device on an incompatible predictor before running.
+    in_csv = tmp_path / "in.csv"
+    out_csv = tmp_path / "out.csv"
+    in_csv.write_text("peptide\nSIINFEKL\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        predict_table_main([
+            "--input", str(in_csv),
+            "--out", str(out_csv),
+            "--predictor", "calis",
+            "--device", "cpu",
+        ])

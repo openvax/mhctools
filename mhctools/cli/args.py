@@ -231,6 +231,26 @@ def _parse_predictor_names(value):
     return names
 
 
+def _parse_num_workers(value):
+    """Parse ``--num-workers`` as ``'auto'`` or a positive integer."""
+    from argparse import ArgumentTypeError
+
+    text = str(value).strip().lower()
+    if text == "auto":
+        return "auto"
+    try:
+        parsed = int(text)
+    except ValueError:
+        raise ArgumentTypeError(
+            f"--num-workers must be 'auto' or a positive integer, got {value!r}"
+        ) from None
+    if parsed < 1:
+        raise ArgumentTypeError(
+            f"--num-workers must be >= 1, got {parsed!r}"
+        )
+    return parsed
+
+
 def _complete_predictor_names(prefix, **kwargs):
     head, separator, tail = prefix.rpartition(",")
     return [head + separator + name for name in sorted(_predictor_names())
@@ -317,6 +337,20 @@ def add_mhc_args(arg_parser, *, predictor_required=True):
         "--mixmhcpred-python",
         help="Isolated pandas<3 Python executable for MixMHCpred or PRIME; "
              "overrides MIXMHCPRED_PYTHON without changing host dependencies.")
+
+    mhc_options_arg_group.add_argument(
+        "--device",
+        default=None,
+        help="Execution device override ('auto', 'cuda', 'cuda:<idx>', 'mps', "
+             "'cpu', or 'cpu:<workers>'). Defaults to 'auto' (or $MHCTOOLS_DEVICE).")
+
+    mhc_options_arg_group.add_argument(
+        "--num-workers",
+        type=_parse_num_workers,
+        default=None,
+        help="Worker count override ('auto' or positive integer) for "
+             "multi-process CPU or multi-GPU predictors. Defaults to 'auto' "
+             "(or $MHCTOOLS_NUM_WORKERS).")
 
     lengths = mhc_options_arg_group.add_mutually_exclusive_group()
     lengths.add_argument(
@@ -415,6 +449,15 @@ def _build_predictor(cls, name, alleles, peptide_lengths, args):
             kwargs["python_executable"] = args.mixmhcpred_python
         elif name == "prime":
             kwargs["mixmhcpred_python"] = args.mixmhcpred_python
+    device = getattr(args, "device", None)
+    if device is not None and _cls_accepts(cls, "device"):
+        kwargs["device"] = device
+    num_workers = getattr(args, "num_workers", None)
+    if num_workers is not None:
+        if _cls_accepts(cls, "num_workers"):
+            kwargs["num_workers"] = num_workers
+        elif _cls_accepts(cls, "process_limit"):
+            kwargs["process_limit"] = -1 if num_workers == "auto" else num_workers
     logger.info("Building predictor %s(%s)",
                 getattr(cls, "__name__", name), kwargs)
     return cls(**kwargs)
@@ -430,6 +473,24 @@ def predictors_from_args(args):
         raise ValueError("--mixmhcpred-python requires MixMHCpred or PRIME selection")
 
     resolved = {name: resolve_predictor(name) for name in dict.fromkeys(names)}
+
+    device = getattr(args, "device", None)
+    if device is not None:
+        if not str(device).strip():
+            raise ValueError("--device must be a non-empty string")
+        if not any(_cls_accepts(resolved[n], "device") for n in names):
+            raise ValueError(
+                f"--device is not supported by selected predictor(s): {', '.join(names)}"
+            )
+    num_workers = getattr(args, "num_workers", None)
+    if num_workers is not None and not any(
+        _cls_accepts(resolved[n], "num_workers")
+        or _cls_accepts(resolved[n], "process_limit")
+        for n in names
+    ):
+        raise ValueError(
+            f"--num-workers is not supported by selected predictor(s): {', '.join(names)}"
+        )
 
     for attr, parameters in PATH_PARAMETERS.items():
         path = getattr(args, attr, None)
