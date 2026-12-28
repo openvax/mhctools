@@ -5,7 +5,12 @@ import warnings
 import pytest
 import torch
 
-from mhctools.bigmhc import BigMHC, _BigMHCPairDataset, _import_bigmhc_modules
+from mhctools.bigmhc import (
+    BigMHC,
+    _BigMHCPairDataset,
+    _import_bigmhc_modules,
+    encode_bigmhc_peptides,
+)
 from mhctools.pred import COLUMNS, Kind, PeptideResult
 
 
@@ -239,3 +244,92 @@ def test_import_bigmhc_modules_skips_upstream_dataset_module(tmp_path):
                 sys.modules.pop(name, None)
             else:
                 sys.modules[name] = mod
+
+
+def _reference_encseq_dummy(seq: str) -> torch.Tensor:
+    order = "ACDEFGHIKLMNPQRSTVWY"
+    res = torch.zeros(20 * len(seq), dtype=torch.int8)
+    for pos, ch in enumerate(seq.upper()):
+        idx = order.find(ch)
+        if idx >= 0:
+            res[20 * pos + idx] = 1
+    return res
+
+
+def test_encode_bigmhc_peptides_matches_reference_encoding():
+    peptides = [
+        "ACDEFGHIKLMNPQRSTVWY",
+        "acdefghiklmnpqrstvwy",
+        "SIINFEKLXUO*12345678",
+        "GILGFVFTL\u00e9NLVPMVATVK",
+    ]
+    actual = encode_bigmhc_peptides(peptides)
+    expected = torch.stack([_reference_encseq_dummy(p) for p in peptides])
+    assert actual.dtype == torch.int8
+    assert actual.shape == (4, 20 * 20)
+    assert torch.equal(actual, expected)
+
+    assert encode_bigmhc_peptides([]).shape == (0, 0)
+    assert encode_bigmhc_peptides(["", ""]).shape == (2, 0)
+    with pytest.raises(ValueError, match="same length"):
+        encode_bigmhc_peptides(["SIINFEKL", "GILGFVFTL"])
+
+
+def test_bigmhc_vectorized_fast_path_caches_unique_alleles_and_matches_scores():
+    mhc_queries = []
+
+    class _CountingMHCEncoder:
+        def __getitem__(self, allele):
+            mhc_queries.append(allele)
+            code = 1 if "A*02:01" in allele else 2
+            return torch.tensor([code, code + 1], dtype=torch.int8)
+
+    seen_batches = []
+    predictor = BigMHC.__new__(BigMHC)
+    predictor.alleles = ["HLA-A*02:01", "HLA-B*07:02"]
+    predictor.mode = "el"
+    predictor.bigmhc_dir = "/stub/bigmhc"
+    predictor.device = "cpu"
+    predictor.max_batch_size = 2
+    predictor._mhcenc = _CountingMHCEncoder()
+    predictor._models = [
+        _StubBigMHCModel(0.0, seen_batches=seen_batches),
+        _StubBigMHCModel(1.0),
+    ]
+    # Passing encseq_mod=None selects the vectorized LUT + allele-bank fast path.
+    predictor._modules = (None, None, None)
+
+    peptides = [
+        "YLQPRTFLLK",  # 10 (row 0, starts with Y -> bit 19, bit 0 is 0)
+        "siinfekl",    # 8  (row 1, starts with S -> bit 0 is 0)
+        "AAAAAAAA",    # 8  (row 2, starts with A -> bit 0 is 1)
+        "AACDEFGH",    # 8  (row 3, starts with A -> bit 0 is 1)
+        "GILGFVFTL",   # 9  (row 4, starts with G -> bit 0 is 0)
+    ]
+    alleles = [
+        "HLA-A*02:01",
+        "HLA-B*07:02",
+        "HLA-A*02:01",
+        "HLA-B*07:02",
+        "HLA-A*02:01",
+    ]
+    scores = predictor._predict_raw(peptides, alleles)
+
+    # Each unique allele is queried from mhcenc exactly once (2 total, not 5).
+    assert mhc_queries == ["HLA-A*02:01", "HLA-B*07:02"]
+    assert seen_batches == [
+        ((2, 2), (2, 160)),
+        ((1, 2), (1, 160)),
+        ((1, 2), (1, 180)),
+        ((1, 2), (1, 200)),
+    ]
+    expected = []
+    for pep, allele in zip(peptides, alleles):
+        code = 1.0 if "A*02:01" in allele else 2.0
+        pep0 = 1.0 if pep[0].upper() == "A" else 0.0
+        base = code + pep0
+        expected.append(float(torch.mean(torch.stack([
+            torch.sigmoid(torch.tensor(base)),
+            torch.sigmoid(torch.tensor(base + 1.0)),
+        ]))))
+    assert scores == pytest.approx(expected, rel=1e-6)

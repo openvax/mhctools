@@ -331,3 +331,141 @@ def test_capabilities_validation_errors():
             default_batch_size_by_backend=(("cpu", 0),),
         )
     assert MIB == 1024 * 1024
+
+
+def test_pytorch_predictors_auto_plan_execution(monkeypatch, tmp_path):
+    from mhctools import (
+        AEGIS,
+        BigMHC,
+        BigMHC_EL,
+        CapHLA,
+        CapHLA_EL,
+        DeepMHCIIpro,
+        DeepTAP,
+        GraphPMHC,
+        HLAIIPred,
+        MHCPrime,
+        PREpiBind,
+        Pepsickle,
+    )
+    from tests.snapshot_fixtures import populate_snapshot
+    from tests.test_aegis import _write_fake_aegis_tree
+    from tests.test_deepmhciipro import _make_fake_deepmhciipro_home
+    from tests.test_graph_pmhc import _make_fake_graph_pmhc_home
+
+    monkeypatch.delenv("MHCTOOLS_DEVICE", raising=False)
+    monkeypatch.delenv("MHCTOOLS_NUM_WORKERS", raising=False)
+
+    bigmhc_home = populate_snapshot(tmp_path / "bigmhc", "bigmhc")
+    caphla_home = populate_snapshot(tmp_path / "caphla", "caphla")
+    (caphla_home / "HLA_library.csv").write_text(
+        "Allele Name,MHC pseudo-seq\nHLA-A*02:01," + ("A" * 34) + "\n",
+        encoding="utf-8",
+    )
+    graph_home = _make_fake_graph_pmhc_home(tmp_path / "gpmhc")
+    aegis_home = _write_fake_aegis_tree(tmp_path / "aegis", seeds=(0,))
+    dmhc_home = _make_fake_deepmhciipro_home(tmp_path / "dmhc")
+
+    cuda_hw = HardwareProfile(
+        cuda_devices=(_gpu(0, "NVIDIA L4", 24, 20),),
+        mps_available=False,
+        cpu_count=16,
+        host_ram_bytes=64 * GIB,
+        docker_available=True,
+    )
+    mps_hw = HardwareProfile(
+        cuda_devices=(),
+        mps_available=True,
+        cpu_count=10,
+        host_ram_bytes=32 * GIB,
+        docker_available=False,
+    )
+    cpu_hw = HardwareProfile(
+        cuda_devices=(),
+        mps_available=False,
+        cpu_count=8,
+        host_ram_bytes=16 * GIB,
+        docker_available=False,
+    )
+
+    # CUDA host auto-selects cuda:0 and GPU batch sizes.
+    monkeypatch.setattr("mhctools.hardware.detect_hardware", lambda **kw: cuda_hw)
+    big_cuda = BigMHC_EL(["HLA-A*02:01"], bigmhc_path=str(bigmhc_home))
+    assert big_cuda.device == "cuda:0"
+    assert big_cuda.max_batch_size == 8192
+    assert big_cuda.batch_size == 8192
+    cap_cuda = CapHLA_EL(["HLA-A*02:01"], caphla_path=str(caphla_home))
+    assert cap_cuda.device == "cuda:0" and cap_cuda.batch_size == 2048
+    gpmhc_cuda = GraphPMHC(["HLA-DRB1*01:01"], graph_pmhc_path=graph_home)
+    assert gpmhc_cuda.device == "cuda:0" and gpmhc_cuda.batch_size == 256
+    aegis_cuda = AEGIS(["HLA-DRB1*01:01"], aegis_path=aegis_home, seeds=(0,))
+    assert aegis_cuda.device == "cuda:0" and aegis_cuda.batch_size == 2048
+    dmhc_cuda = DeepMHCIIpro(["HLA-DRB1*01:01"], deepmhciipro_home=dmhc_home)
+    assert dmhc_cuda.device == "cuda:0" and dmhc_cuda.batch_size == 1024
+    prime_cuda = MHCPrime(["HLA-A*02:01"])
+    assert prime_cuda.device == "cuda:0" and prime_cuda.batch_size == 1024
+    hlaii_cuda = HLAIIPred(["HLA-DRB1*01:01"])
+    assert hlaii_cuda.device == "cuda:0" and hlaii_cuda.batch_size == 512
+    prepi_cuda = PREpiBind(["HLA-DRB1*01:01"])
+    assert prepi_cuda.device == "cuda:0" and prepi_cuda.batch_size == 256
+
+    # Apple Silicon MPS host picks MPS for MPS-safe models and CPU for PREpiBind.
+    monkeypatch.setattr("mhctools.hardware.detect_hardware", lambda **kw: mps_hw)
+    assert BigMHC(["HLA-A*02:01"], bigmhc_path=str(bigmhc_home)).device == "mps"
+    assert CapHLA(["HLA-A*02:01"], caphla_path=str(caphla_home)).batch_size == 1024
+    assert GraphPMHC(["HLA-DRB1*01:01"], graph_pmhc_path=graph_home).batch_size == 128
+    assert AEGIS(["HLA-DRB1*01:01"], aegis_path=aegis_home, seeds=(0,)).batch_size == 1024
+    assert DeepMHCIIpro(["HLA-DRB1*01:01"], deepmhciipro_home=dmhc_home).batch_size == 512
+    assert MHCPrime(["HLA-A*02:01"]).device == "mps"
+    assert HLAIIPred(["HLA-DRB1*01:01"]).device == "mps"
+    prepi_mps = PREpiBind(["HLA-DRB1*01:01"])
+    assert prepi_mps.device == "cpu" and prepi_mps.batch_size == 64
+
+    # CPU-only host selects CPU defaults and rejects explicit CUDA loudly.
+    monkeypatch.setattr("mhctools.hardware.detect_hardware", lambda **kw: cpu_hw)
+    big_cpu = BigMHC(["HLA-A*02:01"], bigmhc_path=str(bigmhc_home), batch_size=512)
+    assert big_cpu.device == "cpu" and big_cpu.max_batch_size == 512
+    with pytest.raises(ValueError, match="not both"):
+        BigMHC(
+            ["HLA-A*02:01"],
+            bigmhc_path=str(bigmhc_home),
+            max_batch_size=512,
+            batch_size=256,
+        )
+    for factory in (
+        lambda: BigMHC(["HLA-A*02:01"], bigmhc_path=str(bigmhc_home), device="cuda"),
+        lambda: CapHLA(["HLA-A*02:01"], caphla_path=str(caphla_home), device="cuda"),
+        lambda: GraphPMHC(["HLA-DRB1*01:01"], graph_pmhc_path=graph_home, device="cuda"),
+        lambda: AEGIS(["HLA-DRB1*01:01"], aegis_path=aegis_home, seeds=(0,), device="cuda"),
+        lambda: DeepMHCIIpro(["HLA-DRB1*01:01"], deepmhciipro_home=dmhc_home, device="cuda"),
+        lambda: MHCPrime(["HLA-A*02:01"], device="cuda"),
+    ):
+        with pytest.raises(RuntimeError, match="no CUDA GPU"):
+            factory()
+
+    assert DeepTAP.capabilities().supported_backends == ("cpu",)
+    assert Pepsickle.capabilities().supported_backends == ("cpu",)
+
+
+def test_checkpoint_models_forward_device_and_batch_size(monkeypatch, tmp_path):
+    from mhctools import HLAIIPred, MHCPrime, PREpiBind
+
+    monkeypatch.setenv("MHCTOOLS_DATA_DIR", str(tmp_path))
+    seen: list[tuple[str, str, int | None]] = []
+
+    def fake_run_checkpoint(status, pairs, checkpoint="", **kwargs):
+        seen.append((status.name, kwargs["device"], kwargs["batch_size"]))
+        if status.name == "mhcprime":
+            return [(-10.0, 2.0)] * len(pairs)
+        return [(0.5, None)] * len(pairs)
+
+    monkeypatch.setattr("mhctools.checkpoint_models.run_checkpoint", fake_run_checkpoint)
+
+    MHCPrime(["HLA-A*02:01"], device="cpu", batch_size=32).predict(["AAGIGILTV"])
+    HLAIIPred(["HLA-DRB1*01:01"], device="cpu", batch_size=16).predict(["PVSKMRMATPLLMQA"])
+    PREpiBind(["HLA-DRB1*01:01"], device="cpu", batch_size=8).predict(["PVSKMRMATPLLMQA"])
+    assert seen == [
+        ("mhcprime", "cpu", 32),
+        ("hlaiipred", "cpu", 16),
+        ("prepibind", "cpu", 8),
+    ]

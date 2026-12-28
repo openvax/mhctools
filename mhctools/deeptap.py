@@ -57,6 +57,7 @@ from .base_predictor import (
     _peptide_contexts,
 )
 from .cleanup_context import CleanupFiles
+from .hardware import GIB, PredictorCapabilities
 from .optional_backend import ModelIdentity
 from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 from .process_helpers import python_import_error, resolve_sidecar_python, run_command
@@ -207,6 +208,14 @@ class DeepTAP(AlleleFreePredictor):
         ``"max"`` (default; takes max ``score`` and min affinity ``value``) or
         ``"mean"``.
     """
+
+    @classmethod
+    def capabilities(cls) -> PredictorCapabilities:
+        """Return DeepTAP's hardware capabilities (upstream CLI runs on CPU)."""
+        return PredictorCapabilities(
+            supported_backends=("cpu",),
+            host_ram_per_worker_bytes=1 * GIB,
+        )
 
     @classmethod
     def fetch(cls, version=None, data_dir=None):

@@ -12,6 +12,7 @@ from mhcgnomes import ParseError
 from ._validation import normalize_pair_inputs, split_allele_inputs, validate_timeout
 from .allele_formats import checkpoint_allele_key, parse_allele
 from .artifacts import artifact_status, fetch, inference_source
+from .hardware import GIB, PredictorCapabilities, plan_execution
 from .model_bundles import BUNDLES, SOURCES
 from .optional_backend import run_python_sidecar
 from .pred import Kind, MeasurementContext, PeptideResult, Prediction, peptide_results_dataframe
@@ -28,7 +29,16 @@ PREPIBIND_CHECKPOINTS = {
 }
 
 
-def run_checkpoint(status, pairs, checkpoint="", *, python=None, data_dir=None, timeout=600):
+def run_checkpoint(
+        status,
+        pairs,
+        checkpoint="",
+        *,
+        python=None,
+        data_dir=None,
+        timeout=600,
+        device="cpu",
+        batch_size=None):
     """Run one ordered batch with verified sources and no network or persistent token cache."""
     timeout = validate_timeout(timeout)
     name = status.name
@@ -62,10 +72,13 @@ def run_checkpoint(status, pairs, checkpoint="", *, python=None, data_dir=None, 
                            PYTHONDONTWRITEBYTECODE="1", MPLBACKEND="Agg")
         environment.pop("PYTHONPATH", None)
         environment.pop("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", None)
+        sidecar_args = [name, status.path, checkpoint, str(device)]
+        if batch_size is not None:
+            sidecar_args.append(str(batch_size))
         try:
             run_python_sidecar(
                 name, interpreter, Path(__file__).with_name("checkpoint_inference.py"),
-                [name, status.path, checkpoint], cwd=work, timeout=timeout, environment=environment)
+                sidecar_args, cwd=work, timeout=timeout, environment=environment)
         except RuntimeError as error:
             if "has no pseudosequence" in str(error) or "has no research mapping" in str(error):
                 raise ValueError(str(error).splitlines()[-1] + ". Check the allele against the released HLA table.") from error
@@ -96,16 +109,33 @@ class CheckpointPredictor(NewModelPredictorMixin):
     kind = Kind.pMHC_presentation
 
     @classmethod
+    def capabilities(cls) -> PredictorCapabilities:
+        """Return hardware backend preferences for this checkpoint predictor."""
+        return PredictorCapabilities(
+            supported_backends=("cpu",),
+            host_ram_per_worker_bytes=2 * GIB,
+        )
+
+    @classmethod
     def class_kind_support(cls):
         return {cls.kind: {"mhc_dependence": "single_allele", "mhc_class": cls.mhc_class}}
 
-    def __init__(self, alleles, *, data_dir=None, python=None):
+    def __init__(self, alleles, *, data_dir=None, python=None, device="auto", batch_size="auto"):
         self.data_dir = data_dir
         self.python = python
         alleles = split_allele_inputs(alleles)
         if not alleles:
             raise ValueError(f"{self.name} requires at least one allele")
         self.alleles = list(dict.fromkeys(self.allele(allele)[0] for allele in alleles))
+        plan = plan_execution(
+            self.capabilities(),
+            device=device,
+            batch_size=batch_size,
+            predictor_name=type(self).__name__,
+        )
+        self.execution_plan = plan
+        self.device = plan.device
+        self.batch_size = plan.batch_size
 
     @classmethod
     def fetch(cls, data_dir=None):
@@ -154,7 +184,15 @@ class CheckpointPredictor(NewModelPredictorMixin):
             return []
         status = artifact_status(self.name, self.data_dir)
         keys = list(dict.fromkeys((p, native) for p, _, native in requests))
-        scores = run_checkpoint(status, keys, self.checkpoint, python=self.python, data_dir=self.data_dir)
+        scores = run_checkpoint(
+            status,
+            keys,
+            self.checkpoint,
+            python=self.python,
+            data_dir=self.data_dir,
+            device=self.device,
+            batch_size=self.batch_size,
+        )
         indexed = dict(zip(keys, scores, strict=True))
         context = MeasurementContext(estimate_type="ml_predicted", score_semantics=self.semantics)
         model = self.checkpoint or status.model_name
@@ -213,6 +251,15 @@ class MHCPrime(CheckpointPredictor):
     default_peptide_lengths = tuple(lengths)
     semantics = "MHCPrime raw MS score"
 
+    @classmethod
+    def capabilities(cls) -> PredictorCapabilities:
+        return PredictorCapabilities(
+            supported_backends=("cuda", "mps", "cpu"),
+            min_vram_bytes=2 * GIB,
+            host_ram_per_worker_bytes=2 * GIB,
+            default_batch_size_by_backend=(("cuda", 1024), ("mps", 512), ("cpu", 256)),
+        )
+
 
 class HLAIIPred(CheckpointPredictor):
     """HLAIIPred class II presentation ensemble, averaged over both released models.
@@ -225,6 +272,10 @@ class HLAIIPred(CheckpointPredictor):
         Managed installation root.
     python : path-like, optional
         Interpreter overriding HLAIIPRED_PYTHON.
+    device : str, default "auto"
+        PyTorch device passed to the isolated runtime.
+    batch_size : int or "auto", default "auto"
+        Inference batch size (512 on CUDA, 256 on MPS, 128 on CPU).
     """
 
     name = "hlaiipred"
@@ -233,9 +284,18 @@ class HLAIIPred(CheckpointPredictor):
     default_peptide_lengths = (15,)
     semantics = "HLAIIPred mean sigmoid presentation score"
 
+    @classmethod
+    def capabilities(cls) -> PredictorCapabilities:
+        return PredictorCapabilities(
+            supported_backends=("cuda", "mps", "cpu"),
+            min_vram_bytes=2 * GIB,
+            host_ram_per_worker_bytes=2 * GIB,
+            default_batch_size_by_backend=(("cuda", 512), ("mps", 256), ("cpu", 128)),
+        )
+
 
 class PREpiBind(CheckpointPredictor):
-    """PREpiBind research checkpoint with on-demand CPU ESMC encoding.
+    """PREpiBind research checkpoint with on-demand ESMC encoding.
 
     Parameters
     ----------
@@ -247,6 +307,10 @@ class PREpiBind(CheckpointPredictor):
         Managed installation root.
     python : path-like, optional
         Interpreter overriding PREPIBIND_PYTHON.
+    device : str, default "auto"
+        PyTorch device passed to the isolated runtime (CUDA or CPU).
+    batch_size : int or "auto", default "auto"
+        Inference batch size (256 on CUDA, 64 on CPU).
     """
 
     name = "prepibind"
@@ -255,14 +319,33 @@ class PREpiBind(CheckpointPredictor):
     lengths = range(15, 16)
     default_peptide_lengths = (15,)
 
-    def __init__(self, alleles, mode="qualitative", *, data_dir=None, python=None):
+    @classmethod
+    def capabilities(cls) -> PredictorCapabilities:
+        return PredictorCapabilities(
+            supported_backends=("cuda", "cpu"),
+            min_vram_bytes=4 * GIB,
+            host_ram_per_worker_bytes=4 * GIB,
+            default_batch_size_by_backend=(("cuda", 256), ("cpu", 64)),
+        )
+
+    def __init__(
+            self,
+            alleles,
+            mode="qualitative",
+            *,
+            data_dir=None,
+            python=None,
+            device="auto",
+            batch_size="auto"):
         if mode not in PREPIBIND_CHECKPOINTS:
             raise ValueError(f"Choose a PREpiBind mode from {sorted(PREPIBIND_CHECKPOINTS)}")
         self.mode = mode
         self.checkpoint = PREPIBIND_CHECKPOINTS[mode]
         self.kind = Kind.pMHC_presentation if mode == "ms" else Kind.pMHC_affinity
         self.semantics = f"PREpiBind {mode} sigmoid score"
-        super().__init__(alleles, data_dir=data_dir, python=python)
+        super().__init__(
+            alleles, data_dir=data_dir, python=python, device=device, batch_size=batch_size
+        )
 
     @property
     def prediction_method_name(self):
@@ -271,13 +354,22 @@ class PREpiBind(CheckpointPredictor):
         return f"{self.name}-{self.mode.replace('_', '-')}"
 
 
-def prepibind_ms(alleles, *, data_dir=None, python=None):
-    return PREpiBind(alleles, mode="ms", data_dir=data_dir, python=python)
+def prepibind_ms(alleles, *, data_dir=None, python=None, device="auto", batch_size="auto"):
+    return PREpiBind(
+        alleles, mode="ms", data_dir=data_dir, python=python,
+        device=device, batch_size=batch_size,
+    )
 
 
-def prepibind_ic50_500(alleles, *, data_dir=None, python=None):
-    return PREpiBind(alleles, mode="ic50_500", data_dir=data_dir, python=python)
+def prepibind_ic50_500(alleles, *, data_dir=None, python=None, device="auto", batch_size="auto"):
+    return PREpiBind(
+        alleles, mode="ic50_500", data_dir=data_dir, python=python,
+        device=device, batch_size=batch_size,
+    )
 
 
-def prepibind_ic50_1000(alleles, *, data_dir=None, python=None):
-    return PREpiBind(alleles, mode="ic50_1000", data_dir=data_dir, python=python)
+def prepibind_ic50_1000(alleles, *, data_dir=None, python=None, device="auto", batch_size="auto"):
+    return PREpiBind(
+        alleles, mode="ic50_1000", data_dir=data_dir, python=python,
+        device=device, batch_size=batch_size,
+    )

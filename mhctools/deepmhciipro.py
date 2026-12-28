@@ -51,6 +51,7 @@ from ._validation import (
 )
 from .allele_formats import netmhciipan_allele_name, parse_allele
 from .artifacts import artifact_status, data_path, fetch as fetch_artifact
+from .hardware import GIB, PredictorCapabilities, plan_execution
 from .model_bundles import BUNDLES, DEEPMHCIIPRO
 from .optional_backend import ModelIdentity, run_python_sidecar, sidecar_import_error
 from .pred import (
@@ -362,10 +363,12 @@ class DeepMHCIIpro(NewModelPredictorMixin):
         Number of checkpoints in the ensemble to average (1..25; default 25).
     start_id : int
         Starting checkpoint index (default 0).
-    device : str
-        PyTorch device passed to the isolated worker (default ``"cpu"``).
-    batch_size : int
-        Batch size per forward pass (default 128).
+    device : str, default "auto"
+        PyTorch device passed to the isolated worker (``"auto"``, ``"cuda"``,
+        ``"cuda:<idx>"``, ``"mps"``, or ``"cpu"``). ``"auto"`` selects CUDA,
+        Apple Silicon MPS, or CPU via :func:`~mhctools.plan_execution`.
+    batch_size : int or "auto", default "auto"
+        Batch size per forward pass (1024 on CUDA, 512 on MPS, 128 on CPU).
     deepmhciipro_home : path-like, optional
         Optional unpacked wheel/checkout or ``.whl`` path. Overrides
         ``DEEPMHCIIPRO_HOME`` and the managed ``mhctools fetch deepmhciipro``
@@ -384,6 +387,16 @@ class DeepMHCIIpro(NewModelPredictorMixin):
     mhc_dependence = "single_allele"
     uses_flanking_sequences = True
     default_peptide_lengths: tuple[int, ...] = (15,)
+
+    @classmethod
+    def capabilities(cls) -> PredictorCapabilities:
+        """Return DeepMHCIIpro's hardware backend preferences and batch-size defaults."""
+        return PredictorCapabilities(
+            supported_backends=("cuda", "mps", "cpu"),
+            min_vram_bytes=2 * GIB,
+            host_ram_per_worker_bytes=2 * GIB,
+            default_batch_size_by_backend=(("cuda", 1024), ("mps", 512), ("cpu", 128)),
+        )
 
     @classmethod
     def class_kind_support(cls):
@@ -412,8 +425,8 @@ class DeepMHCIIpro(NewModelPredictorMixin):
             reverse=True,
             num_models=DEEPMHCIIPRO_MAX_ENSEMBLE_MODELS,
             start_id=0,
-            device="cpu",
-            batch_size=128,
+            device="auto",
+            batch_size="auto",
             deepmhciipro_home=None,
             python=None,
             data_dir=None,
@@ -442,8 +455,13 @@ class DeepMHCIIpro(NewModelPredictorMixin):
                 f"start_id + num_models <= {DEEPMHCIIPRO_MAX_ENSEMBLE_MODELS}, "
                 f"got start_id={start_id!r}, num_models={num_models!r}"
             )
-        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
-            raise ValueError(f"batch_size must be a positive int, got {batch_size!r}")
+        plan = plan_execution(
+            self.capabilities(),
+            device=device,
+            batch_size=batch_size,
+            predictor_name=type(self).__name__,
+        )
+        assert plan.batch_size is not None
 
         self.mode = mode
         self.use_context = use_context
@@ -451,8 +469,9 @@ class DeepMHCIIpro(NewModelPredictorMixin):
         self.reverse = reverse
         self.start_id = start_id
         self.num_models = num_models
-        self.device = str(device)
-        self.batch_size = batch_size
+        self.execution_plan = plan
+        self.device = plan.device
+        self.batch_size: int = plan.batch_size
         self.timeout = validate_timeout(timeout)
         self.data_dir = data_dir
         self.python = resolve_sidecar_python(python, DEEPMHCIIPRO_PYTHON_ENV)

@@ -30,6 +30,7 @@ from .artifacts import resolve_artifact_path
 from .allele_formats import caphla_allele_key
 from .allele_normalization import parse_allele
 from .base_predictor import DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+from .hardware import GIB, PredictorCapabilities, plan_execution
 from .optional_backend import ModelIdentity
 from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 from .rank_calibration import resolve_rank_calibrator
@@ -86,10 +87,14 @@ class CapHLA(NewModelPredictorMixin):
     caphla_path : str, optional
         Manual CapHLA checkout. Otherwise uses ``CAPHLA_HOME``, ``~/CapHLA``,
         or the snapshot installed by :meth:`fetch`.
-    device : str
-        PyTorch device. Defaults to deterministic CPU inference.
-    batch_size : int
-        Number of explicit peptide/allele pairs per inference batch.
+    device : str, default "auto"
+        PyTorch device (``"auto"``, ``"cuda"``, ``"cuda:<idx>"``, ``"mps"``,
+        or ``"cpu"``). ``"auto"`` selects CUDA, Apple Silicon MPS, or CPU via
+        :func:`~mhctools.plan_execution`.
+    batch_size : int or "auto", default "auto"
+        Number of explicit peptide/allele pairs per inference batch. ``"auto"``
+        resolves from :meth:`capabilities` (2048 on CUDA, 1024 on MPS, 256 on
+        CPU).
     """
 
     VALID_MODES = ("el", "ba", "both")
@@ -97,6 +102,18 @@ class CapHLA(NewModelPredictorMixin):
     mhc_class = "both"
     mhc_dependence = "single_allele"
     default_peptide_lengths: tuple[int, ...] = (*DEFAULT_CLASS_I_PEPTIDE_LENGTHS, 15)
+
+    @classmethod
+    def capabilities(cls) -> PredictorCapabilities:
+        """Return CapHLA's hardware backend preferences and batch-size defaults."""
+        return PredictorCapabilities(
+            supported_backends=("cuda", "mps", "cpu"),
+            supports_multi_gpu=True,
+            min_vram_bytes=1 * GIB,
+            host_ram_per_worker_bytes=2 * GIB,
+            default_batch_size_by_backend=(("cuda", 2048), ("mps", 1024), ("cpu", 256)),
+            multi_gpu_min_workload=10_000,
+        )
 
     @classmethod
     def class_kind_support(cls):
@@ -122,8 +139,8 @@ class CapHLA(NewModelPredictorMixin):
             alleles,
             mode="both",
             caphla_path=None,
-            device="cpu",
-            batch_size=128,
+            device="auto",
+            batch_size="auto",
             rank_calibrator=None):
         alleles = split_allele_inputs(alleles)
         if not alleles:
@@ -131,13 +148,19 @@ class CapHLA(NewModelPredictorMixin):
         if mode not in self.VALID_MODES:
             raise ValueError(
                 "mode must be one of %s, got %r" % (self.VALID_MODES, mode))
-        if isinstance(batch_size, bool) or batch_size <= 0:
-            raise ValueError("batch_size must be positive")
+        plan = plan_execution(
+            self.capabilities(),
+            device=device,
+            batch_size=batch_size,
+            predictor_name=type(self).__name__,
+        )
+        assert plan.batch_size is not None
 
         self.mode = mode
         self.caphla_home = str(resolve_artifact_path("caphla", caphla_path))
-        self.device = device
-        self.batch_size = batch_size
+        self.execution_plan = plan
+        self.device = plan.device
+        self.batch_size: int = plan.batch_size
         self.predictor_version = CAPHLA_REVISION
         self.rank_calibrator = (
             resolve_rank_calibrator("caphla_el", rank_calibrator)
@@ -462,7 +485,7 @@ class CapHLA_EL(CapHLA):
         }
 
     def __init__(
-            self, alleles, caphla_path=None, device="cpu", batch_size=128,
+            self, alleles, caphla_path=None, device="auto", batch_size="auto",
             rank_calibrator=None):
         CapHLA.__init__(
             self,
@@ -487,7 +510,7 @@ class CapHLA_BA(CapHLA):
         }
 
     def __init__(
-            self, alleles, caphla_path=None, device="cpu", batch_size=128):
+            self, alleles, caphla_path=None, device="auto", batch_size="auto"):
         CapHLA.__init__(
             self,
             alleles=alleles,
