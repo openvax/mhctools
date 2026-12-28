@@ -52,6 +52,7 @@ if TYPE_CHECKING:
         caphla_allele_key as caphla_allele_key,
         deepimmuno_allele_name as deepimmuno_allele_name,
         format_allele as format_allele,
+        hlapollo_allele_name as hlapollo_allele_name,
         netmhc4_allele_name as netmhc4_allele_name,
         netmhc_allele_name as netmhc_allele_name,
         netmhciipan_allele_name as netmhciipan_allele_name,
@@ -452,6 +453,13 @@ if TYPE_CHECKING:
         BigMHC_EL as BigMHC_EL,
         BigMHC_IM as BigMHC_IM,
     )
+    from .hlapollo import (
+        HLApollo as HLApollo,
+        HLApolloResult as HLApolloResult,
+        format_hlapollo_flanks as format_hlapollo_flanks,
+        hlapollo_runtime_available as hlapollo_runtime_available,
+        resolve_hlapollo_path as resolve_hlapollo_path,
+    )
     from .benchmark import (
         binary_rank_metrics as binary_rank_metrics,
         sequence_substring_overlap as sequence_substring_overlap,
@@ -544,6 +552,7 @@ _LAZY_IMPORTS = {
     "caphla_allele_key": (".allele_formats", "caphla_allele_key"),
     "deepimmuno_allele_name": (".allele_formats", "deepimmuno_allele_name"),
     "format_allele": (".allele_formats", "format_allele"),
+    "hlapollo_allele_name": (".allele_formats", "hlapollo_allele_name"),
     "netmhc4_allele_name": (".allele_formats", "netmhc4_allele_name"),
     "netmhc_allele_name": (".allele_formats", "netmhc_allele_name"),
     "netmhciipan_allele_name": (".allele_formats", "netmhciipan_allele_name"),
@@ -788,6 +797,11 @@ _LAZY_IMPORTS = {
     "BigMHC": (".bigmhc", "BigMHC"),
     "BigMHC_EL": (".bigmhc", "BigMHC_EL"),
     "BigMHC_IM": (".bigmhc", "BigMHC_IM"),
+    "HLApollo": (".hlapollo", "HLApollo"),
+    "HLApolloResult": (".hlapollo", "HLApolloResult"),
+    "format_hlapollo_flanks": (".hlapollo", "format_hlapollo_flanks"),
+    "hlapollo_runtime_available": (".hlapollo", "hlapollo_runtime_available"),
+    "resolve_hlapollo_path": (".hlapollo", "resolve_hlapollo_path"),
     "binary_rank_metrics": (".benchmark", "binary_rank_metrics"),
     "sequence_substring_overlap": (".benchmark", "sequence_substring_overlap"),
     "audit_checkpoint_benchmark": (".checkpoint_audit", "audit_checkpoint_benchmark"),
@@ -855,7 +869,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.52.13"
+__version__ = "4.52.14"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

@@ -104,6 +104,7 @@ _PREDICTORS = {
     "bigmhc": _LazyPredictor(".bigmhc", "BigMHC"),
     "bigmhc-el": _LazyPredictor(".bigmhc", "BigMHC_EL"),
     "bigmhc-im": _LazyPredictor(".bigmhc", "BigMHC_IM"),
+    "hlapollo": _LazyPredictor(".hlapollo", "HLApollo"),
     "mhcprime": _LazyPredictor(".checkpoint_models", "MHCPrime"),
     "hlaiipred": _LazyPredictor(".checkpoint_models", "HLAIIPred"),
     "prepibind": _LazyPredictor(".checkpoint_models", "PREpiBind"),

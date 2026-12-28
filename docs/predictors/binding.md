@@ -365,9 +365,10 @@ mouse MHC class I and II, with peptides from 7–25 residues.
 
 The default wrapper emits both outputs for every peptide/allele pair: the EL
 `presentation_score` as `pMHC_presentation`, and the BA normalized score as
-`pMHC_affinity`. For BA, mhctools also inverts CapHLA's training transform to
-provide predicted IC50 nM in `value`. Upstream provides neither percentile
-ranks nor binder thresholds, so the wrapper does not invent them. `CapHLA_EL`
+`pMHC_affinity`. For EL, mhctools populates per-allele GRCh38 reference-proteome
+`percentile_rank` (`0..100`, lower is stronger; pass `rank_calibrator=False` to
+opt out). For BA, mhctools inverts CapHLA's training transform to provide
+predicted IC50 nM in `value` and leaves `percentile_rank` unset. `CapHLA_EL`
 and `CapHLA_BA` load only the five-fold ensemble they need.
 
 ```sh
@@ -400,6 +401,53 @@ mhcgnomes allele identity in its outputs.
 
 [CapHLA](#caphla)'s performance numbers are author-reported. Treat it as a complementary
 research predictor, not a default and not an independent validation.
+
+## HLApollo
+
+[HLApollo](#hlapollo) (Thrift et al., *Nature Machine Intelligence* 2024; Genentech) is a
+flank-aware pan-allelic Transformer ensemble predicting human HLA class I
+antigen presentation for 8-12mer peptides with 10-residue N- and C-terminal
+flanking sequences.
+
+HLApollo is distributed as a compiled Linux x86_64 binary (`HLA-Apollo`) and
+official `Dockerfile` under Genentech's non-commercial academic license, so
+mhctools does not bundle or redistribute upstream binaries or weights. Install
+the official binary from [Genentech/HLApollo](https://github.com/Genentech/HLApollo)
+and point `HLAPOLLO_PATH` (or `program_name=`) at it, or build the official
+Docker image and pass `backend="docker"` (`docker_image="hla-apollo"`;
+`--platform linux/amd64` is added automatically on ARM64 hosts):
+
+```python
+from mhctools import HLApollo
+
+predictor = HLApollo(
+    alleles=["HLA-A*02:01", "HLA-B*27:05"],
+    program_name="/path/to/HLA-Apollo",  # or backend="docker", docker_image="hla-apollo"
+    process_limit=4,                     # shards large batches across single-core workers
+)
+
+results = predictor.predict(
+    ["GILGFVFTL"],
+    n_flanks=["KGILG"],    # left-padded with '*' to 10 aa ("*****KGILG")
+    c_flanks=["TVPSER"],   # right-padded with '*' to 10 aa ("TVPSER****")
+)
+results[0].presentation.score            # mhc_pred_0 presentation logit (higher = stronger)
+results[0].presentation.percentile_rank  # mhc_pred_0_rank (global pan-allele rank on [0, 100])
+
+# Protein scanning automatically extracts 10-aa N- and C-terminal flanks.
+by_protein = predictor.predict_proteins({"M1": "SLLTEVETYVLSIIPSGPLKAEIAQRLEDVFAGKNTDLEVLMEWLKTRPILSPLTKGILGFVFTLTVPSERGLQRRRFVQNALNGNGDPNNMDKAVKLYRKLKREITFHGAKEISLSYSAGALASCMGLIYNRMGAVTTEVAFGLVCATCEQIADSQHRSHRQMVTTTNPLIRHENRMVLASTTAKAMEQMAGSSEQAAEAMEVASQARQMVQAMRTIGTHPSSSAGLKNDLLENLQAYQKRMGVQMQRFK"})
+
+# Detailed output retains upstream mhc_pred_0_rank and train_allele metadata.
+detailed = predictor.predict_detailed(["GILGFVFTL"], n_flanks=["KGILG"], c_flanks=["TVPSER"])
+detailed.table[["allele", "peptide", "mhc_pred_0", "mhc_pred_0_rank", "train_allele"]]
+```
+
+**Important calibration note**: upstream `mhc_pred_0_rank` is a **global
+pan-allele** rank on `[0, 100]`, not a per-allele rank, so median random-peptide
+ranks shift substantially across alleles (for example, ~12% for `HLA-C*07:01`
+vs. ~97% for `HLA-B*27:02`). For cross-allele ranking, pass a per-allele
+`RankCalibrator` built with `calibrate_predictor_ranks()` via `rank_calibrator=`
+(or `rank_calibrator=False` to leave `Prediction.percentile_rank` unset).
 
 ## MixMHCpred
 
