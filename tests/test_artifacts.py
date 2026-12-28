@@ -94,7 +94,7 @@ def test_curated_json_files_are_explicit_package_resources():
 def test_list_includes_native_and_packaged_artifacts(no_user_installs):
     statuses = {status.name: status for status in list_artifacts()}
     assert set(statuses) == {
-        "bigmhc", "calis", "caphla", "cleavenet", "deepimmuno", "deeptap", "eramer",
+        "bigmhc", "calis", "caphla", "cleavenet", "deepimmuno", "deepmhciipro", "deeptap", "eramer",
         "hlapollo", "mhcflurry", "mhcflurry-affinity", "mixmhc2pred", "mixmhcpred",
         "hlaiipred", "iedb-foreignness", "itcell", "mhcprime", "mixtcrpred",
         "neoag-gbm", "prepibind", "self-dissimilarity",

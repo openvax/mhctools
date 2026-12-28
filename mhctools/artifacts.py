@@ -924,7 +924,7 @@ def bundle_status(name, data_dir=None, *, use_cache=True):
         if spec.reference_env:
             path /= next(iter(spec.assets))
             detail = f"Verified {spec.model} reference"
-        else:
+        elif name in SOURCES:
             detail = f"Verified {spec.model} files."
             try:
                 inference_source(name, data_dir)
@@ -933,6 +933,9 @@ def bundle_status(name, data_dir=None, *, use_cache=True):
             else:
                 software = SOURCES[name].revision
                 detail += " Verified inference source."
+        else:
+            software = spec.revision
+            detail = f"Verified {spec.model} release bundle."
     else:
         state = "missing" if result.status == "missing" else "invalid"
         reason = result.error or "No installation found"

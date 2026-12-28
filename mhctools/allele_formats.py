@@ -128,7 +128,8 @@ def _with_species(allele, body):
 def _mouse_class2(pair):
     """
     ``("IA" | "IE", code)`` for a mouse class II pair whose chains share an
-    allele (mhcgnomes ``H2-AA*b/AB*b`` is ``H-2-IAb``), else ``None``.
+    allele (mhcgnomes ``H2-AA*b/AB*b`` is ``H-2-IAb``) or the NOD heterodimer
+    ``H2-AA*d/AB*g7`` (``H-2-IAg7``), else ``None``.
     """
     alpha, beta = pair.alpha, pair.beta
     if not (_is_mouse(alpha) and _is_mouse(beta)):
@@ -136,10 +137,15 @@ def _mouse_class2(pair):
     locus = {("AA", "AB"): "IA", ("EA", "EB"): "IE"}.get(
         (_gene(alpha), _gene(beta)))
     alpha_fields, beta_fields = _fields(alpha), _fields(beta)
-    if (locus is None or len(alpha_fields) != 1 or len(beta_fields) != 1
-            or alpha_fields[0].lower() != beta_fields[0].lower()):
+    if locus is None or len(alpha_fields) != 1 or len(beta_fields) != 1:
         return None
-    return locus, alpha_fields[0].lower()
+    a_code = alpha_fields[0].lower()
+    b_code = beta_fields[0].lower()
+    if a_code == b_code:
+        return locus, a_code
+    if locus == "IA" and a_code == "d" and b_code == "g7":
+        return "IA", "g7"
+    return None
 
 
 def _is_human_dr_alpha(allele):

@@ -24,6 +24,7 @@ mhctools runs in.
 | `PRIME_EXECUTABLE` | [PRIME](predictors/immunogenicity.md#prime) | Executable path or command on `PATH`. |
 | `BIGMHC_DIR` | [BigMHC](predictors/binding.md#bigmhc) | A BigMHC clone. |
 | `CAPHLA_HOME` | [CapHLA](predictors/binding.md#caphla) | A CapHLA snapshot. |
+| `DEEPMHCIIPRO_HOME` | [DeepMHCIIpro](predictors/binding.md#deepmhciipro) | An unpacked DeepMHCIIpro directory or `.whl` archive. |
 | `DEEPIMMUNO_HOME` | [DeepImmuno](predictors/immunogenicity.md#deepimmuno) | A DeepImmuno checkout. |
 | `DEEPTAP_HOME` | [DeepTAP](predictors/processing.md#deeptap) | A DeepTAP checkout. |
 | `ERAMER_HOME`, `ERAMER_PWM` | [ERAMER](predictors/processing.md#eramer), `eramer-step` | An ERAMER checkout, or the path to its `PWM.xlsx`. |
@@ -46,6 +47,7 @@ mhctools runs in.
 | `MHCPRIME_PYTHON` | [MHCPrime](predictors/binding.md#mhcprime) | Python with the `mhcprime` extra |
 | `HLAIIPRED_PYTHON` | [HLAIIPred](predictors/binding.md#hlaiipred) | Python with the `hlaiipred` extra |
 | `PREPIBIND_PYTHON` | [PREpiBind](predictors/binding.md#prepibind) | Python with the `prepibind` extra |
+| `DEEPMHCIIPRO_PYTHON` | [DeepMHCIIpro](predictors/binding.md#deepmhciipro) | Python with `torch` and `numpy` (isolated subprocess) |
 | `DEEPIMMUNO_PYTHON` | [DeepImmuno](predictors/immunogenicity.md#deepimmuno) | Optional legacy TensorFlow / `tf-keras` interpreter (unused by default; native NumPy inference needs no sidecar) |
 | `TLIMMUNO2_PYTHON` | [TLimmuno2](predictors/immunogenicity.md#tlimmuno2) | TensorFlow with Keras 2, or newer TensorFlow plus `tf-keras` |
 | `DEEPTAP_PYTHON` | [DeepTAP](predictors/processing.md#deeptap) | `torch`, `pytorch_lightning`, `numpy`, `pandas` |

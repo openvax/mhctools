@@ -114,6 +114,10 @@ _PREDICTORS = {
     "caphla": _LazyPredictor(".caphla", "CapHLA"),
     "caphla-ba": _LazyPredictor(".caphla", "CapHLA_BA"),
     "caphla-el": _LazyPredictor(".caphla", "CapHLA_EL"),
+    "deepmhciipro": _LazyPredictor(".deepmhciipro", "DeepMHCIIpro"),
+    "deepmhciipro-el": _LazyPredictor(".deepmhciipro", "DeepMHCIIpro_EL"),
+    "deepmhciipro-ba": _LazyPredictor(".deepmhciipro", "DeepMHCIIpro_BA"),
+    "deepmhciipro-epi": _LazyPredictor(".deepmhciipro", "DeepMHCIIpro_Epi"),
     "netchop": _LazyPredictor(".netchop", "NetChop"),
     "netcleave": _LazyPredictor(".netcleave", "NetCleave"),
     "netcleave-i": _LazyPredictor(".netcleave", "NetCleave_I"),
@@ -156,6 +160,7 @@ _PREDICTORS = {
 # Parser construction needs only names and must not initialize that registry.
 _HEAVY_PREDICTORS = frozenset((
     "bigmhc", "bigmhc-el", "bigmhc-im", "caphla", "caphla-ba", "caphla-el",
+    "deepmhciipro", "deepmhciipro-el", "deepmhciipro-ba", "deepmhciipro-epi",
     "mhcflurry", "mhcflurry-affinity", "mhcflurry-processing",
     "class1-processing", "class1-presentation",
 ))

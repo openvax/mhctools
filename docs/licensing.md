@@ -65,9 +65,12 @@ pinned snapshot, but only after `--accept-license`; the recorded manifest says
 
 ## Copyleft tools
 
-[ERAMER](predictors/processing.md#eramer), [Tulip](predictors/tcr.md#tulip) and [PlifePred2](predictors/peptide-pk.md#plifepred2) are GPLv3. mhctools vendors none of them and
-does not import them into its own interpreter: ERAMER's workbook is read at
-runtime, TULIP runs out of process through its own `predict.py`, and
+[ERAMER](predictors/processing.md#eramer), [Tulip](predictors/tcr.md#tulip),
+[PlifePred2](predictors/peptide-pk.md#plifepred2) and
+[DeepMHCIIpro](predictors/binding.md#deepmhciipro) are GPLv3. mhctools vendors
+none of them and does not import them into its own interpreter: ERAMER's
+workbook is read at runtime, TULIP runs out of process through its own
+`predict.py`, DeepMHCIIpro runs in an isolated subprocess sidecar, and
 PlifePred2 and Pfeature run in a separate interpreter.
 
 ## Ambiguous upstream licenses

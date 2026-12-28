@@ -139,6 +139,7 @@ mhctools predictors mhcprime hlaiipred prepibind --check located --strict
 | `mhcprime` | [MHCPrime](https://github.com/ntranoslab/MHCPrime) class I base checkpoint, pseudosequences, feature table and background scores | 98.9 MiB |
 | `hlaiipred` | [HLAIIPred](https://github.com/pfizer-opensource/HLAIIPred) class II checkpoints, configuration and both chain references | 8.7 MiB |
 | `prepibind` | [PREpiBind](https://huggingface.co/daylight-00/prepibind) four FP32 research checkpoints, [FP16 ESMC backbone](https://huggingface.co/daylight-00/esmc-300m-2024-12) and [full-length HLA embeddings](https://huggingface.co/datasets/daylight-00/prepibind-embeddings) | 1.58 GiB |
+| `deepmhciipro` | [DeepMHCIIpro](https://github.com/ZhuLab-Fudan/DeepMHCIIpro) v1.0.2 wheel with 25-model `PMC` and `PMC-Context` class II ensembles, 11,053 pseudosequences, and `%Rank` thresholds | 144.1 MiB |
 | `neoag-gbm` | [NeoAgGBM](predictors/immunogenicity.md#neoag-gbm) ensemble shipped in the wheel | None |
 | `itcell` | All nine [ITCell](cleavage/itcell.md) profiles shipped in the wheel | None |
 

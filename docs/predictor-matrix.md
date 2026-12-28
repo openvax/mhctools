@@ -26,6 +26,7 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 | [Class1Presentation](predictors/binding.md#class1presentation) | I | peptides + alleles (optional flanks and alt_tpm) |
 | [BigMHC](predictors/binding.md#bigmhc) | I | peptides + alleles |
 | [CapHLA](predictors/binding.md#caphla) | I and II | peptides + alleles |
+| [DeepMHCIIpro](predictors/binding.md#deepmhciipro) | II | 9-21mer peptides + class II alleles (optional 3-aa N/C flanks) |
 | [HLApollo](predictors/binding.md#hlapollo) | I | 8-12mer peptides + HLA-A/B/C alleles (optional 10-aa N/C flanks) |
 | [MixMHCpred](predictors/binding.md#mixmhcpred) | I | peptides + alleles |
 | [MixMHC2pred](predictors/binding.md#mixmhc2pred) | II | peptides + alleles |
@@ -134,6 +135,15 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 - Prediction kinds: `pMHC_affinity`, `pMHC_presentation`
 - Default scanning lengths: (7-25 supported)
 - Installation: `mhctools fetch caphla` (runtime installed with mhctools)
+- License: open
+
+### DeepMHCIIpro
+
+- Python classes: `DeepMHCIIpro`, `DeepMHCIIpro_EL`, `DeepMHCIIpro_BA`, `DeepMHCIIpro_Epi`
+- CLI names: `deepmhciipro`, `deepmhciipro-el`, `deepmhciipro-ba`, `deepmhciipro-epi`
+- Prediction kinds: `pMHC_presentation`, `pMHC_affinity`, `immunogenicity`
+- Default scanning lengths: 15 (9-21 supported)
+- Installation: `mhctools fetch deepmhciipro` + PyTorch (isolated subprocess)
 - License: open
 
 ### HLApollo

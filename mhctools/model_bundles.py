@@ -46,6 +46,7 @@ IEDB = "0126b82b1b4c0d44b6e3f5559c43e6022b8cdbd3"
 MHCPRIME = "ec46830290a72d55875292e8c7f56e29c2d21145"
 HLAIIPRED = "abe39f4fb0738faa7fd7bf0c8ae33c836aba2139"
 PREPIBIND = "7fe14ea7385f17156991e827b46347b383c3556e"
+DEEPMHCIIPRO = "1.0.2"
 
 BUNDLES = {
     "iedb-foreignness": ModelBundle(
@@ -110,6 +111,12 @@ BUNDLES = {
             "e94fe6c542c242d69db64c087926a1e727bbffd5",
             ("emb_hla_esmc_small_0430.h5", 133104384,
              "6d1891a488fc1616d29e816e83b5ca44eeb152ed9a60df892710f20df6b9fa86"))),
+    "deepmhciipro": ModelBundle(
+        "DeepMHCIIpro v1.0.2", DEEPMHCIIPRO,
+        release_files(
+            f"https://github.com/ZhuLab-Fudan/DeepMHCIIpro/releases/download/v{DEEPMHCIIPRO}",
+            (f"deepmhcpro-{DEEPMHCIIPRO}-py3-none-any.whl", 151076576,
+             "ef6dd8f23fdb2ac7dc10d84ded0402c5525da3512056db50d52af4aa29840ec8"))),
 }
 
 

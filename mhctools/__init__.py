@@ -487,6 +487,15 @@ if TYPE_CHECKING:
         CapHLA_BA as CapHLA_BA,
         CapHLA_EL as CapHLA_EL,
     )
+    from .deepmhciipro import (
+        DeepMHCIIpro as DeepMHCIIpro,
+        DeepMHCIIproResult as DeepMHCIIproResult,
+        DeepMHCIIpro_BA as DeepMHCIIpro_BA,
+        DeepMHCIIpro_EL as DeepMHCIIpro_EL,
+        DeepMHCIIpro_Epi as DeepMHCIIpro_Epi,
+        format_deepmhciipro_context as format_deepmhciipro_context,
+        normalize_deepmhciipro_allele as normalize_deepmhciipro_allele,
+    )
     from .mhcflurry import (
         MHCflurry as MHCflurry,
         MHCflurry_Affinity as MHCflurry_Affinity,
@@ -819,6 +828,13 @@ _LAZY_IMPORTS = {
     "CapHLA": (".caphla", "CapHLA"),
     "CapHLA_BA": (".caphla", "CapHLA_BA"),
     "CapHLA_EL": (".caphla", "CapHLA_EL"),
+    "DeepMHCIIpro": (".deepmhciipro", "DeepMHCIIpro"),
+    "DeepMHCIIproResult": (".deepmhciipro", "DeepMHCIIproResult"),
+    "DeepMHCIIpro_BA": (".deepmhciipro", "DeepMHCIIpro_BA"),
+    "DeepMHCIIpro_EL": (".deepmhciipro", "DeepMHCIIpro_EL"),
+    "DeepMHCIIpro_Epi": (".deepmhciipro", "DeepMHCIIpro_Epi"),
+    "format_deepmhciipro_context": (".deepmhciipro", "format_deepmhciipro_context"),
+    "normalize_deepmhciipro_allele": (".deepmhciipro", "normalize_deepmhciipro_allele"),
     "MHCflurry": (".mhcflurry", "MHCflurry"),
     "MHCflurry_Affinity": (".mhcflurry", "MHCflurry_Affinity"),
     "MHCflurry_Processing": (".mhcflurry", "MHCflurry_Processing"),
@@ -869,7 +885,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.52.14"
+__version__ = "4.52.15"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;
