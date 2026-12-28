@@ -469,3 +469,259 @@ def test_checkpoint_models_forward_device_and_batch_size(monkeypatch, tmp_path):
         ("hlaiipred", "cpu", 16),
         ("prepibind", "cpu", 8),
     ]
+
+
+def test_commandline_predictor_num_workers_env_overrides_and_caps(monkeypatch, tmp_path):
+    from mhctools import (
+        NetMHC3,
+        NetMHCIIpan43,
+        NetMHCpan42,
+        NetMHCstabpan,
+    )
+    from mhctools.base_commandline_predictor import BaseCommandlinePredictor
+    from mhctools.pred import Kind, Prediction
+
+    monkeypatch.delenv("MHCTOOLS_DEVICE", raising=False)
+    monkeypatch.delenv("MHCTOOLS_NUM_WORKERS", raising=False)
+
+    assert BaseCommandlinePredictor.capabilities().supports_multiprocess is True
+    assert NetMHCpan42.capabilities().supported_backends == ("cpu_multiprocess", "cpu")
+    assert NetMHCIIpan43.capabilities().supported_backends == ("cpu_multiprocess", "cpu")
+    assert NetMHCstabpan.capabilities().supported_backends == ("cpu_multiprocess", "cpu")
+    assert NetMHC3.capabilities().supports_multiprocess is False
+    assert NetMHC3.capabilities().supported_backends == ("cpu",)
+
+    # Simulate 16-CPU container with 3 GiB RAM (usable 1 GiB -> 2 workers at 512 MiB/worker).
+    tight_ram_hw = HardwareProfile(
+        cuda_devices=(),
+        mps_available=False,
+        cpu_count=16,
+        host_ram_bytes=3 * GIB,
+        docker_available=True,
+    )
+    monkeypatch.setattr("mhctools.hardware.detect_hardware", lambda **kw: tight_ram_hw)
+    monkeypatch.setattr(
+        BaseCommandlinePredictor,
+        "_determine_supported_alleles",
+        staticmethod(lambda *args: frozenset({"HLA-A02:01", "HLA-B07:02", "HLA-C07:02"})),
+    )
+
+    with pytest.raises(ValueError, match="not both"):
+        BaseCommandlinePredictor(
+            program_name="fakepan",
+            alleles=["HLA-A*02:01"],
+            parse_output_fn=None,
+            supported_alleles_flag="-listMHC",
+            input_file_flag="-f",
+            length_flag="-l",
+            allele_flag="-a",
+            process_limit=2,
+            num_workers=4,
+        )
+
+    captured_calls: list[dict] = []
+
+    def fake_run(commands, **kwargs):
+        captured_calls.append({
+            "n_commands": len(commands),
+            "process_limit": kwargs.get("process_limit"),
+            "env": kwargs.get("env"),
+        })
+        for output, cmd in commands.items():
+            alleles = cmd[cmd.index("-a") + 1].split(",")
+            output.write(json.dumps(alleles))
+            output.flush()
+
+    monkeypatch.setattr(
+        "mhctools.base_commandline_predictor.run_multiple_commands_redirect_stdout",
+        fake_run,
+    )
+
+    def parse_preds(stdout, sequence_key_mapping, predictor_name):
+        return [
+            Prediction(
+                kind=Kind.pMHC_affinity,
+                score=0.9,
+                value=25.0,
+                peptide="SIINFEKL",
+                allele=allele.replace("HLA-A02:01", "HLA-A*02:01")
+                             .replace("HLA-B07:02", "HLA-B*07:02")
+                             .replace("HLA-C07:02", "HLA-C*07:02"),
+                predictor_name=predictor_name,
+            )
+            for allele in json.loads(stdout)
+        ]
+
+    # 3 alleles, max_alleles_per_command=1 -> 3 commands, clamped to 2 workers by RAM.
+    pred = BaseCommandlinePredictor(
+        program_name="fakepan",
+        alleles=["HLA-A*02:01", "HLA-B*07:02", "HLA-C*07:02"],
+        parse_output_fn=None,
+        parse_to_preds_fn=parse_preds,
+        supported_alleles_flag="-listMHC",
+        input_file_flag="-f",
+        length_flag="-l",
+        allele_flag="-a",
+        max_alleles_per_command=1,
+        num_workers="auto",
+    )
+    pred.predict(["SIINFEKL"])
+    assert len(captured_calls) == 1
+    assert captured_calls[0]["n_commands"] == 3
+    assert captured_calls[0]["process_limit"] == 2
+    assert captured_calls[0]["env"]["OMP_NUM_THREADS"] == "1"
+    assert captured_calls[0]["env"]["MKL_NUM_THREADS"] == "1"
+    assert captured_calls[0]["env"]["OPENBLAS_NUM_THREADS"] == "1"
+    assert pred._auto_allele_group_size(n_alleles=6, n_input_files=1) == 3
+
+    # Single-command run clamps to 1 worker and does not inject thread overrides.
+    captured_calls.clear()
+    single = BaseCommandlinePredictor(
+        program_name="fakepan",
+        alleles=["HLA-A*02:01"],
+        parse_output_fn=None,
+        parse_to_preds_fn=parse_preds,
+        supported_alleles_flag="-listMHC",
+        input_file_flag="-f",
+        length_flag="-l",
+        allele_flag="-a",
+        max_alleles_per_command=1,
+    )
+    single.predict(["SIINFEKL"])
+    assert captured_calls[0]["process_limit"] == 1
+    assert captured_calls[0]["env"] is None
+
+    # MHCTOOLS_NUM_WORKERS override is honored when process_limit=-1.
+    monkeypatch.setenv("MHCTOOLS_NUM_WORKERS", "3")
+    captured_calls.clear()
+    pred_env = BaseCommandlinePredictor(
+        program_name="fakepan",
+        alleles=["HLA-A*02:01", "HLA-B*07:02", "HLA-C*07:02"],
+        parse_output_fn=None,
+        parse_to_preds_fn=parse_preds,
+        supported_alleles_flag="-listMHC",
+        input_file_flag="-f",
+        length_flag="-l",
+        allele_flag="-a",
+        max_alleles_per_command=1,
+    )
+    pred_env.predict(["SIINFEKL"])
+    assert captured_calls[0]["process_limit"] == 3
+
+
+def test_hlapollo_auto_num_workers_clamps_by_ram_and_workload(monkeypatch, tmp_path):
+    from mhctools import HLApollo
+    from tests.test_hlapollo import _fake_hlapollo_binary
+
+    monkeypatch.delenv("MHCTOOLS_DEVICE", raising=False)
+    monkeypatch.delenv("MHCTOOLS_NUM_WORKERS", raising=False)
+
+    # 8 GiB RAM -> 6 GiB usable -> max 3 HLApollo workers (2 GiB/worker).
+    low_ram_hw = HardwareProfile(
+        cuda_devices=(),
+        mps_available=False,
+        cpu_count=16,
+        host_ram_bytes=8 * GIB,
+        docker_available=True,
+    )
+    monkeypatch.setattr("mhctools.hardware.detect_hardware", lambda **kw: low_ram_hw)
+
+    log_file = tmp_path / "hlapollo.log"
+    fake_bin = _fake_hlapollo_binary(tmp_path, log_file=log_file)
+
+    with pytest.raises(ValueError, match="not both"):
+        HLApollo(
+            alleles=["HLA-A*02:01"],
+            program_name=fake_bin,
+            process_limit=2,
+            num_workers=4,
+        )
+
+    pred = HLApollo(
+        alleles=["HLA-A*02:01", "HLA-B*27:05"],
+        program_name=fake_bin,
+        chunk_size=2,
+    )
+    assert pred.capabilities().supports_multiprocess is True
+
+    # Small workload (1 peptide x 2 alleles = 2 rows <= chunk_size): 1 worker.
+    pred.predict(["GILGFVFTL"])
+    assert len(log_file.read_text().splitlines()) == 1
+
+    # Larger workload (6 peptides x 2 alleles = 12 rows): clamped to 3 RAM-safe workers.
+    log_file.write_text("", encoding="utf-8")
+    peptides = [
+        "GILGFVFTL", "NLVPMVATV", "SIINFEKLL",
+        "YLQPRTFLL", "ELAGIGILTV", "SLLMWITQC",
+    ]
+    res = pred.predict(peptides)
+    assert len(res) == 6
+    assert [r.preds[0].peptide for r in res] == peptides
+    assert len(log_file.read_text().splitlines()) == 3
+    assert pred.execution_plan.num_workers == 3
+
+
+def test_mixmhcpred_auto_sharding_preserves_order_and_sets_omp_threads(monkeypatch, tmp_path):
+    import stat
+    import sys
+    import textwrap
+    from mhctools import MixMHCpred
+
+    monkeypatch.delenv("MHCTOOLS_DEVICE", raising=False)
+    monkeypatch.delenv("MHCTOOLS_NUM_WORKERS", raising=False)
+
+    log_file = tmp_path / "mix.log"
+    fake_mix = tmp_path / "MixMHCpred"
+    fake_mix.write_text(
+        f"#!{sys.executable}\n"
+        + textwrap.dedent(f"""\
+            import os, sys
+            args = sys.argv[1:]
+            if "--help" in args:
+                print("MixMHCpred (v3.0)")
+                sys.exit(0)
+            in_path = args[args.index("-i") + 1]
+            out_path = args[args.index("-o") + 1]
+            peps = [line.strip() for line in open(in_path) if line.strip()]
+            with open({str(log_file)!r}, "a") as lf:
+                lf.write(
+                    f"n={{len(peps)}} omp={{os.environ.get('OMP_NUM_THREADS')}} "
+                    f"mkl={{os.environ.get('MKL_NUM_THREADS')}} "
+                    f"blas={{os.environ.get('OPENBLAS_NUM_THREADS')}}\\n"
+                )
+            with open(out_path, "w") as out:
+                out.write("# Output from MixMHCpred (v3.0)\\n")
+                out.write("Peptide\\tScore_bestAllele\\tBestAllele\\t%Rank_bestAllele\\tScore_A0201\\t%Rank_A0201\\n")
+                for pep in peps:
+                    score = round(sum(ord(c) for c in pep) / 1000.0, 4)
+                    out.write(f"{{pep}}\\t{{score}}\\tA0201\\t1.0\\t{{score}}\\t1.0\\n")
+        """),
+        encoding="utf-8",
+    )
+    fake_mix.chmod(fake_mix.stat().st_mode | stat.S_IXUSR)
+
+    pred = MixMHCpred(
+        alleles=["HLA-A*02:01"],
+        program_name=str(fake_mix),
+        num_workers=2,
+        chunk_size=2,
+    )
+    assert pred.capabilities().supports_multiprocess is True
+
+    peptides = [
+        "SIINFEKL", "GILGFVFTL", "NLVPMVATV",
+        "YLQPRTFLL", "SLLMWITQC", "LLGATCMFV",
+    ]
+    detailed = pred.predict_detailed(peptides)
+    assert detailed.table["Peptide"].tolist() == peptides
+    assert [r.preds[0].peptide for r in detailed.predictions] == peptides
+    lines = [line for line in log_file.read_text().splitlines() if line.strip()]
+    assert len(lines) == 2
+    assert all("omp=1 mkl=1 blas=1" in line for line in lines)
+
+    # Persistent output_dir stays single-process to avoid clobbering files.
+    log_file.write_text("", encoding="utf-8")
+    out_dir = tmp_path / "artifacts"
+    detailed_dir = pred.predict_detailed(peptides, output_dir=out_dir)
+    assert detailed_dir.table["Peptide"].tolist() == peptides
+    assert len([line for line in log_file.read_text().splitlines() if line.strip()]) == 1

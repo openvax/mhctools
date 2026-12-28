@@ -112,7 +112,8 @@ def NetMHCpan(
         extra_flags=(),
         max_peptides_per_file=10 ** 4,
         max_alleles_per_command="auto",
-        mode="binding_affinity"):
+        mode="binding_affinity",
+        num_workers=None):
     """
     Auto-detecting wrapper for any installed version of NetMHCpan.
 
@@ -144,6 +145,7 @@ def NetMHCpan(
         "extra_flags": extra_flags,
         "max_peptides_per_file": max_peptides_per_file,
         "max_alleles_per_command": max_alleles_per_command,
+        "num_workers": num_workers,
     }
 
     cls = dict(_VERSION_MAP).get(version_tuple) if version_tuple else None

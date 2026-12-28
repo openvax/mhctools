@@ -23,7 +23,6 @@ from copy import copy
 from dataclasses import replace
 from inspect import Parameter, signature
 import logging
-from multiprocessing import cpu_count
 import os
 import re
 import shutil
@@ -43,6 +42,7 @@ from .allele_normalization import (
 )
 
 from .base_predictor import BasePredictor, DEFAULT_CLASS_I_PEPTIDE_LENGTHS
+from .hardware import MIB, PredictorCapabilities, plan_execution
 from .mhcseqs_alleles import (
     MHCSEQS_CLI_PREFIX,
     MHCSEQS_HLAPSEUDO_PREFIX,
@@ -204,6 +204,17 @@ class BaseCommandlinePredictor(BasePredictor):
     _mhcseqs_uses_allname: bool = False
     _mhcseqs_tool: str = "netmhcpan"
 
+    @classmethod
+    def capabilities(cls) -> PredictorCapabilities:
+        """Return CPU multi-process execution capabilities for this external tool."""
+        return PredictorCapabilities(
+            supported_backends=("cpu_multiprocess", "cpu"),
+            supports_multiprocess=True,
+            threads_per_worker=1,
+            host_ram_per_worker_bytes=512 * MIB,
+            min_items_per_worker=1,
+        )
+
     def __init__(
             self,
             program_name: str,
@@ -219,6 +230,7 @@ class BaseCommandlinePredictor(BasePredictor):
             max_peptides_per_file: int = 10 ** 4,
             max_alleles_per_command: int | Literal["auto"] | None = 1,
             process_limit: int = -1,
+            num_workers: int | Literal["auto"] | None = None,
             default_peptide_lengths: int | Iterable[int] | None = None,
             group_peptides_by_length: bool = False,
             min_peptide_length: int | None = 8,
@@ -342,7 +354,20 @@ class BaseCommandlinePredictor(BasePredictor):
         self.max_alleles_per_command = max_alleles_per_command
 
         require_type(process_limit, int, "Maximum number of processes")
+        if num_workers is not None and process_limit != -1:
+            raise ValueError("Pass either num_workers or process_limit, not both")
+        if num_workers is not None:
+            # Validate num_workers early so bad overrides fail at construction.
+            self.execution_plan = plan_execution(
+                self.capabilities(),
+                num_workers=num_workers,
+                predictor_name=type(self).__name__,
+                log_plan=False,
+            )
+        else:
+            self.execution_plan = None
         self.process_limit = process_limit
+        self._requested_num_workers = num_workers
 
         self.parse_output_fn = parse_output_fn
         self.parse_to_preds_fn = parse_to_preds_fn
@@ -720,6 +745,47 @@ class BaseCommandlinePredictor(BasePredictor):
             return resolved
         return self.prepare_allele_name(allele_name)
 
+    def _resolve_worker_plan(
+            self,
+            workload_size: int | None = None,
+            *,
+            log_plan: bool = False) -> tuple[int, dict[str, str] | None]:
+        """Resolve effective CPU worker concurrency and thread env overrides."""
+        requested = getattr(self, "_requested_num_workers", None)
+        if requested is not None:
+            plan = plan_execution(
+                self.capabilities(),
+                num_workers=requested,
+                workload_size=workload_size,
+                predictor_name=type(self).__name__,
+                log_plan=log_plan,
+            )
+            self.execution_plan = plan
+            return plan.num_workers, (dict(plan.env_overrides) if plan.env_overrides else None)
+
+        limit = getattr(self, "process_limit", -1)
+        if limit == 0:
+            # Legacy "unlimited" mode; still pin OpenMP/BLAS threads when sharding.
+            if workload_size is None or workload_size > 1:
+                t = str(self.capabilities().threads_per_worker)
+                return 0, {
+                    "OMP_NUM_THREADS": t,
+                    "MKL_NUM_THREADS": t,
+                    "OPENBLAS_NUM_THREADS": t,
+                }
+            return 0, None
+
+        effective_req: int | str = int(limit) if limit > 0 else "auto"
+        plan = plan_execution(
+            self.capabilities(),
+            num_workers=effective_req,
+            workload_size=workload_size,
+            predictor_name=type(self).__name__,
+            log_plan=log_plan,
+        )
+        self.execution_plan = plan
+        return plan.num_workers, (dict(plan.env_overrides) if plan.env_overrides else None)
+
     def _auto_allele_group_size(self, n_alleles, n_input_files):
         """
         Group size for max_alleles_per_command="auto": batch alleles to
@@ -728,10 +794,14 @@ class BaseCommandlinePredictor(BasePredictor):
         command runner will use, and (b) never exceed
         AUTO_MAX_ALLELES_PER_COMMAND, past which batching stops paying off.
         """
-        if self.process_limit and self.process_limit > 0:
-            target = self.process_limit
-        else:
-            target = cpu_count()
+        target, _ = self._resolve_worker_plan(workload_size=None, log_plan=False)
+        if target <= 0:
+            target = plan_execution(
+                self.capabilities(),
+                num_workers="auto",
+                predictor_name=type(self).__name__,
+                log_plan=False,
+            ).num_workers
         n_input_files = max(1, n_input_files)
         # allele groups per file needed to reach `target` processes (ceil div)
         groups_per_file = max(1, -(-target // n_input_files))
@@ -861,12 +931,23 @@ class BaseCommandlinePredictor(BasePredictor):
                 filenames=filenames_to_delete,
                 directories=temp_dir_list):
             try:
+                effective_limit, env_overrides = self._resolve_worker_plan(
+                    workload_size=len(commands),
+                    log_plan=True,
+                )
+                run_kwargs: dict = dict(
+                    print_commands=True,
+                    process_limit=effective_limit,
+                    redirect_stderr_to_stdout=True,
+                )
+                if env_overrides:
+                    child_env = dict(os.environ)
+                    child_env.update(env_overrides)
+                    run_kwargs["env"] = child_env
                 try:
                     run_multiple_commands_redirect_stdout(
                         commands,
-                        print_commands=True,
-                        process_limit=self.process_limit,
-                        redirect_stderr_to_stdout=True)
+                        **run_kwargs)
                 except CalledProcessError as error:
                     outputs = _read_command_outputs(commands)
                     raise RuntimeError(

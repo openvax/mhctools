@@ -23,7 +23,8 @@ from subprocess import Popen, CalledProcessError, STDOUT, TimeoutExpired
 import tempfile
 import time
 import sys
-from multiprocessing import cpu_count
+
+from .hardware import detect_cpu_count
 
 logger = logging.getLogger(__name__)
 
@@ -442,7 +443,7 @@ def run_multiple_commands_redirect_stdout(
     assert all(len(args) > 0 for args in multiple_args_dict.values())
     assert all(hasattr(f, 'name') for f in multiple_args_dict)
     if process_limit < 0:
-        process_limit = cpu_count()
+        process_limit = detect_cpu_count()
         logger.debug("Using %d processes", process_limit)
     kwargs.setdefault("terminate_process_group", True)
 

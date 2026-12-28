@@ -13,6 +13,7 @@
 """Wrapper for the NetMHC 3.x command-line class I binding predictor."""
 
 from .base_commandline_predictor import BaseCommandlinePredictor
+from .hardware import MIB, PredictorCapabilities
 from .parsing import parse_netmhc3_stdout
 
 
@@ -30,6 +31,16 @@ class NetMHC3(BaseCommandlinePredictor):
     """
 
     predictor_version = "3.4"
+
+    @classmethod
+    def capabilities(cls) -> PredictorCapabilities:
+        """NetMHC 3.x lacks a custom tempdir flag and runs single-process only."""
+        return PredictorCapabilities(
+            supported_backends=("cpu",),
+            supports_multiprocess=False,
+            threads_per_worker=1,
+            host_ram_per_worker_bytes=512 * MIB,
+        )
 
     def __init__(
             self,

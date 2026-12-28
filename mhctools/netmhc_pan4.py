@@ -34,7 +34,8 @@ class NetMHCpan4(NetMHCpan4Base):
             mode="binding_affinity",
             extra_flags=(),
             max_peptides_per_file=10 ** 4,
-            max_alleles_per_command="auto"):
+            max_alleles_per_command="auto",
+            num_workers=None):
         """
         Wrapper for NetMHCpan 4.0.
 
@@ -50,7 +51,8 @@ class NetMHCpan4(NetMHCpan4Base):
             mode=mode,
             extra_flags=extra_flags,
             max_peptides_per_file=max_peptides_per_file,
-            max_alleles_per_command=max_alleles_per_command)
+            max_alleles_per_command=max_alleles_per_command,
+            num_workers=num_workers)
 
 
 class NetMHCpan4_EL(NetMHCpan4):
@@ -64,7 +66,8 @@ class NetMHCpan4_EL(NetMHCpan4):
             process_limit=-1,
             extra_flags=(),
             max_peptides_per_file=10 ** 4,
-            max_alleles_per_command="auto"):
+            max_alleles_per_command="auto",
+            num_workers=None):
         NetMHCpan4.__init__(
             self,
             alleles=alleles,
@@ -74,7 +77,8 @@ class NetMHCpan4_EL(NetMHCpan4):
             mode="elution_score",
             extra_flags=extra_flags,
             max_peptides_per_file=max_peptides_per_file,
-            max_alleles_per_command=max_alleles_per_command)
+            max_alleles_per_command=max_alleles_per_command,
+            num_workers=num_workers)
 
 
 class NetMHCpan4_BA(NetMHCpan4):
@@ -88,7 +92,8 @@ class NetMHCpan4_BA(NetMHCpan4):
             process_limit=-1,
             extra_flags=(),
             max_peptides_per_file=10 ** 4,
-            max_alleles_per_command="auto"):
+            max_alleles_per_command="auto",
+            num_workers=None):
         NetMHCpan4.__init__(
             self,
             alleles=alleles,
@@ -98,4 +103,5 @@ class NetMHCpan4_BA(NetMHCpan4):
             mode="binding_affinity",
             extra_flags=extra_flags,
             max_peptides_per_file=max_peptides_per_file,
-            max_alleles_per_command=max_alleles_per_command)
+            max_alleles_per_command=max_alleles_per_command,
+            num_workers=num_workers)
