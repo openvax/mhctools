@@ -440,11 +440,13 @@ def test_pytorch_predictors_auto_plan_execution(monkeypatch, tmp_path):
         lambda: AEGIS(["HLA-DRB1*01:01"], aegis_path=aegis_home, seeds=(0,), device="cuda"),
         lambda: DeepMHCIIpro(["HLA-DRB1*01:01"], deepmhciipro_home=dmhc_home, device="cuda"),
         lambda: MHCPrime(["HLA-A*02:01"], device="cuda"),
+        lambda: DeepTAP(deeptap_home=str(populate_snapshot(tmp_path / "deeptap", "deeptap")), device="cuda"),
     ):
         with pytest.raises(RuntimeError, match="no CUDA GPU"):
             factory()
 
-    assert DeepTAP.capabilities().supported_backends == ("cpu",)
+    assert DeepTAP.capabilities().supported_backends == ("cuda", "mps", "cpu")
+    assert DeepTAP.capabilities().supports_multi_gpu is True
     assert Pepsickle.capabilities().supported_backends == ("cpu",)
 
 

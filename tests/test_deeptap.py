@@ -451,6 +451,123 @@ def test_deeptap_flanked_clips_overhangs_and_returns_missing_for_overlong_peptid
         pred.predict([pep18])
 
 
+def _write_fake_deeptap_checkpoints(root, task_type="cla", *, hidden_size=8):
+    torch = pytest.importorskip("torch")
+    from mhctools.deeptap import _create_deeptap_module
+
+    model_dir = root / "model" / f"{task_type}_model"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    cfg = {
+        "task_type": "classification" if task_type == "cla" else "regression",
+        "batch_size": 32,
+        "dropout": 0.0,
+        "hidden_size": hidden_size,
+        "model_type": "GRU",
+        "bidirection": True,
+        "attention": False,
+    }
+    for fold in range(1, 6):
+        torch.manual_seed(100 + fold)
+        net = _create_deeptap_module(torch, cfg)
+        sd = dict(net.state_dict())
+        # Include an unused lstm.* tensor matching real upstream Lightning ckpts.
+        sd["lstm.weight_ih_l0"] = torch.zeros(4 * hidden_size, 21)
+        torch.save(
+            {"hyper_parameters": cfg, "state_dict": sd},
+            model_dir / f"{fold}.ckpt",
+        )
+    return root
+
+
+def test_deeptap_native_pytorch_cla_reg_and_encoding_parity(tmp_path, monkeypatch):
+    """Native PyTorch BiGRU scores in-process without subprocess or Lightning."""
+    pytest.importorskip("torch")
+    import numpy as np
+    from mhctools.deeptap import (
+        _DEEPTAP_AA_IDX,
+        _score_to_affinity_nm,
+        encode_deeptap_peptides,
+    )
+
+    monkeypatch.delenv("DEEPTAP_PYTHON", raising=False)
+    peps = ["SIINFEKL", "AEASAAAAY", "X" * 17]
+    encoded = encode_deeptap_peptides(peps)
+    assert encoded.shape == (3, 17)
+    for row_i, pep in enumerate(peps):
+        expected = [_DEEPTAP_AA_IDX[c] for c in pep] + [0] * (17 - len(pep))
+        assert encoded[row_i].tolist() == expected
+
+    home = populate_snapshot(tmp_path / "dt", "deeptap")
+    _write_fake_deeptap_checkpoints(home, "cla")
+    _write_fake_deeptap_checkpoints(home, "reg")
+
+    # Ensure subprocess run_command is NEVER called on the native path.
+    monkeypatch.setattr(
+        "mhctools.deeptap.run_command",
+        lambda *a, **kw: pytest.fail("run_command must not run on native PyTorch path"),
+    )
+
+    cla_pred = DeepTAP(
+        task_type="cla",
+        deeptap_home=str(home),
+        device="cpu",
+        batch_size=2,
+        precision="fp32",
+    )
+    assert cla_pred._use_native_backend() is True
+    cla_res = cla_pred.predict(["SIINFEKL", "AEASAAAAY", "SIINFEKL"])
+    assert len(cla_res) == 3
+    assert cla_res[0].tap_transport.score == cla_res[2].tap_transport.score
+    assert all(0.0 <= r.tap_transport.score <= 1.0 for r in cla_res)
+    assert all(r.tap_transport.value is None for r in cla_res)
+
+    reg_pred = DeepTAP(
+        task_type="reg",
+        deeptap_home=str(home),
+        device="cpu",
+        batch_size=2,
+        precision="bf16",
+    )
+    reg_res = reg_pred.predict(["SIINFEKL", "AEASAAAAY"])
+    for r in reg_res:
+        score = r.tap_transport.score
+        assert -1.0 <= score <= 1.0
+        assert r.tap_transport.value == pytest.approx(_score_to_affinity_nm(score))
+
+    # Multi-GPU sharding path preserves exact order across devices.
+    from mhctools.hardware import GpuDevice, HardwareProfile
+
+    dual_gpu = HardwareProfile(
+        cuda_devices=(
+            GpuDevice(0, "L4", 24 * (1 << 30), 22 * (1 << 30)),
+            GpuDevice(1, "L4", 24 * (1 << 30), 22 * (1 << 30)),
+        ),
+        mps_available=False,
+        cpu_count=8,
+        host_ram_bytes=64 * (1 << 30),
+        docker_available=False,
+    )
+    monkeypatch.setattr("mhctools.hardware.detect_hardware", lambda **kw: dual_gpu)
+    sharded_pred = DeepTAP(
+        task_type="cla",
+        deeptap_home=str(home),
+        device="auto",
+        num_workers=2,
+    )
+    seen_devs = []
+    monkeypatch.setattr(
+        sharded_pred,
+        "_score_unique_on_device",
+        lambda shard, dev: (
+            seen_devs.append((dev, len(shard))) or [0.42] * len(shard)
+        ),
+    )
+    out = sharded_pred.predict(["SIINFEKL", "AEASAAAAY", "GILGFVFTL", "NLVPMVATV"])
+    assert len(out) == 4
+    assert sorted(seen_devs) == [("cuda:0", 2), ("cuda:1", 2)]
+    assert np.allclose([r.tap_transport.score for r in out], 0.42)
+
+
 @pytest.mark.requires_external_tool
 @requires_deeptap
 def test_deeptap_end_to_end_flanked_precursors():

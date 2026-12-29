@@ -233,11 +233,14 @@ peptide with an empty `allele`. `score` is in 0-1 (higher = stronger TAP
 binding); in `task_type="reg"` mode the predicted affinity in nM is also
 surfaced as `value` (lower = stronger).
 
-DeepTAP ships its weights in-repo and is Apache-2.0, but pins an old
-`pytorch-lightning`, so mhctools shells out to DeepTAP's own CLI in a separate
-interpreter. (The checkpoints load fine under modern Lightning too.) Run
-`mhctools fetch deeptap`; if the current interpreter lacks torch, set
-`DEEPTAP_PYTHON` to one that has it. `DEEPTAP_HOME` selects a manual checkout.
+DeepTAP ships its 5-fold BiGRU checkpoints in-repo (Apache-2.0). By default,
+mhctools loads the checkpoints directly in-process in PyTorch
+(`weights_only=True`; no `pytorch-lightning` required) on CUDA, Apple Silicon
+MPS, or CPU with vectorized encoding, cached weights, optional mixed precision
+(`precision="bf16"` / `"auto"`), and multi-GPU sharding. Run
+`mhctools fetch deeptap` (`DEEPTAP_HOME` selects a manual checkout). Setting
+`DEEPTAP_PYTHON` (or `backend="subprocess"`) keeps the legacy upstream
+`deeptap.py` CLI fallback.
 
 ```python
 from mhctools import DeepTAP
