@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.52.0 · 2026-12-27**
+**MHCTools 4.52.24 · 2026-12-28**
 
 ## Composition and occurrence identity
 
@@ -500,6 +500,99 @@ screened them against all 17 pinned PREpiBind tables (63,146 unique peptides,
 `classify_ic50_threshold()` encode these exact censoring-bound, peptide/protein
 9-mer, and study/donor provenance checks so future post-export human class II
 IC50 cohorts can be audited reproducibly before any model scoring.
+
+## Uncataloged IPD-MHC alleles and percentile-rank calibration
+
+Versions 4.52.11 and 4.52.12 extend [NetMHCpan](predictors/binding.md#netmhcpan)
+and [NetMHCIIpan](predictors/binding.md#netmhciipan) to alleles outside the
+bundled DTU catalogs (such as canine `DLA-88*001:01`, `DLA-DRB1*001:01`, feline
+`FLA-E*003:01`, and macaque `Mafa-*` alleles) using
+[mhcseqs](https://github.com/openvax/mhcseqs), an OpenVax catalog of curated MHC
+groove and pseudosequence records normalized with
+[mhcgnomes](https://github.com/openvax/mhcgnomes). Resolution enforces class
+matching, complete groove coverage, and non-pseudogene status before accepting
+an uncataloged allele. When a matching 34-residue threshold file already exists
+in the DTU installation (for example, `Mafa-A1*001:01` sharing the
+`Mamu-A1*001:01` pseudosequence), MHCTools invokes `-hlapseudo` and matches
+native `-a` scores to six decimal places. For novel pseudosequences without
+precomputed DTU `.thr` files, MHCTools passes `-hlaseq` (and `-hlaseqA` for
+class II alpha chains), remaps `USER_DEF` back to the canonical allele name,
+and preserves missing DTU ranks (`NA` or `-99.900`) as `None`.
+
+Version 4.52.13 adds [RankCalibrator](api.md#percentile-rank-calibration) with
+bundled GRCh38 reference-proteome quantile tables for `BigMHC_EL` and
+`CapHLA_EL`. Version 4.52.23 adds `RankCalibrator.fit_from_scores()` and
+optional `rank_calibrator=` wiring on `NetMHCpan*` and `NetMHCIIpan*` so
+callers can supply empirical reference-proteome quantile tables for novel
+`-hlaseq` pseudosequences. Calibration fills only missing `percentile_rank`
+values and never overwrites native DTU percentile ranks or applies EL knots to
+binding-affinity predictions in `-BA` dual-output runs.
+
+We tested predicting `.thr.el` tail knots directly from the 34-residue
+pseudosequence without running empirical background peptides (1-NN and 5-NN
+BLOSUM62 and BLOSUM62 ridge regression across random 800-allele holdouts and a
+leave-DLA-out canine split). Pseudosequence-only prediction remained noisy in
+the strong- and weak-binder tails (0.5% and 2.0% rank), particularly
+cross-species on DLA where single pocket substitutions shift NetMHCpan's EL
+score scale non-linearly. Empirical calibration on random reference peptides
+(scored once per novel pseudosequence and serialized via
+`RankCalibrator.to_dict()`) avoids tail-extrapolation error and is the
+recommended path.
+
+## Additional Class I, Class II, and processing backends
+
+Versions 4.52.14 through 4.52.18 add four presentation models and remove the
+external workbook dependency from [ERAMER](predictors/processing.md#eramer):
+
+- **ERAMER (4.52.14)**: parses upstream `PWM.xlsx` with Python's standard
+  library (`zipfile` and `xml.etree.ElementTree`), removing the `openpyxl`
+  runtime dependency while preserving the clean-room GPL boundary.
+- **DeepMHCIIpro (4.52.15)**: class II EL, BA, and epitope predictor with
+  optional 3-residue N/C flanking context, executed in an isolated worker
+  subprocess to keep its GPL-3.0 runtime separate from Apache-2.0 MHCTools.
+- **Graph-pMHC (4.52.16)**: class II presentation model with optional
+  5-residue N/C flanking context; inference runs in pure PyTorch without
+  requiring DGL.
+- **AEGIS (4.52.17)**: CC-BY-4.0 class II presentation ensemble covering human
+  HLA-DR/DP/DQ and NOD mouse `H2-IAg7` (9-33 residues); checkpoints load
+  directly with PyTorch (`weights_only=True`) without PyTorch Lightning or
+  Hydra.
+- **HLApollo (4.52.18)**: class I flanked presentation wrapper (10-residue N/C
+  flanks, 8-12 residues) supporting local Linux x86_64 binaries and Docker
+  execution.
+
+## Hardware-aware execution and proteome-scoring primitives
+
+Versions 4.52.19 through 4.52.23 align execution planning across PyTorch and
+command-line predictors and expose low-level primitives consumed by downstream
+whole-proteome pipelines in [Topiary](https://github.com/openvax/topiary):
+
+- **Hardware planning and multi-GPU sharding (`mhctools.hardware`)**:
+  `detect_hardware()` probes CUDA GPUs, free VRAM, Apple Silicon MPS,
+  cgroup-aware CPU counts, host RAM, and Docker availability. Each predictor
+  declares a `PredictorCapabilities` manifest consumed by `plan_execution()`,
+  with uniform `device="auto"`, `num_workers="auto"`, and `batch_size="auto"`
+  defaults and CLI flags (`--device`, `--num-workers`, `mhctools hardware`).
+  `BigMHC`, `CapHLA`, `GraphPMHC`, and `AEGIS` support multi-GPU data-parallel
+  sharding via `shard_across_devices()`, and sharded CPU subprocesses pin
+  `OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1`, and `OPENBLAS_NUM_THREADS=1`.
+- **Vectorized BigMHC encoding (4.52.20)**: `BigMHC` replaces per-peptide
+  Python encoding with a `(256, 20)` NumPy lookup table and caches the encoded
+  unique-allele bank per device.
+- **Declarative predictor metadata (`mhctools.metadata`, 4.52.23)**:
+  `predictor_metadata()` and `list_predictor_metadata()` return frozen
+  `PredictorMetadata` records describing N/C flank radii, mature peptide and
+  N-extended precursor length bounds, minimum C-flank lengths, allele
+  dependence, MHC class, and canonical license tier without importing PyTorch
+  or TensorFlow.
+- **Single-pass multi-mode cleavage and aligned TAP precursors (4.52.23)**:
+  `ProcessingPredictor.predict_multi_mode()` and
+  `predict_proteins_multi_mode()` evaluate multiple cleavage aggregation modes
+  (`cterm`, `nterm_cterm`, `internal_survival`, `cterm_max_internal`) from a
+  single `cleavage_batch()` pass while preserving Pepsickle's three-residue
+  C-flank guard per mode. `DeepTAP.predict_precursors()` now clips overhangs to
+  at most 17 residues and emits missing placeholders for over-length peptides
+  in flanked batches, matching `TAPSMM` and `ERAMER`.
 
 ## Reproducing the split counts
 

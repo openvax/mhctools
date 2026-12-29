@@ -12,6 +12,9 @@ first prediction, start with [getting started](getting-started.md).
 | Add predictions to a table | [Table annotation](#annotating-tables) | [Annotation recipe](recipes.md) |
 | Spell an allele for a tool | [Allele spellings](#allele-spellings) | [Allele names](alleles.md#in-each-tools-spelling) |
 | Download or inspect models | [Models and artifacts](#models-and-artifacts) | [Getting models](artifacts.md) |
+| Inspect predictor flanks, lengths, and license tiers | [Predictor metadata](#predictor-metadata) | [Predictor matrix](predictor-matrix.md) |
+| Calibrate percentile ranks | [Percentile-rank calibration](#percentile-rank-calibration) | [Technical report](technical-report.md#uncataloged-ipd-mhc-alleles-and-percentile-rank-calibration) |
+| Plan CPU/GPU execution | [Hardware execution planning](#hardware-execution-planning) | [CLI reference](cli.md) |
 | See one enzyme's methods and predictions | [Peptidase activity](#peptidase-activity) | [Enzyme-centered guide](cleavage/enzyme-predictor.md) |
 | Assess individual peptide bonds | [Peptidase activity](#peptidase-activity) | [Activity guide](cleavage/index.md) |
 | Model conditional vaccine exposure | [Vaccine trajectories](#vaccine-trajectories) | [Run, report and compare](vaccine-comparison.md) |
@@ -243,6 +246,73 @@ and [integration checks](https://github.com/openvax/mhctools/blob/master/mhctool
 ::: mhctools.list_artifacts
 
 ::: mhctools.integration_status
+
+## Predictor metadata
+
+[`predictor_metadata()`][mhctools.predictor_metadata] resolves a CLI name,
+predictor class, or live instance to a frozen
+[`PredictorMetadata`][mhctools.PredictorMetadata] record covering N/C flanking
+radii, peptide and precursor length limits, minimum C-flank length, allele
+dependence, MHC class, and license tier without importing PyTorch or
+TensorFlow.
+
+Source: [predictor metadata](https://github.com/openvax/mhctools/blob/master/mhctools/metadata.py).
+
+::: mhctools.PredictorMetadata
+
+::: mhctools.predictor_metadata
+
+::: mhctools.list_predictor_metadata
+
+## Percentile-rank calibration
+
+[`RankCalibrator`][mhctools.RankCalibrator] maps raw presentation or affinity
+scores onto reference-proteome `%Rank` curves stored as
+[`AlleleRankTable`][mhctools.AlleleRankTable] quantile knots. Use
+[`load_el_rank_calibration()`][mhctools.load_el_rank_calibration] for bundled
+GRCh38 tables (`BigMHC_EL`, `CapHLA_EL`),
+[`calibrate_predictor_ranks()`][mhctools.calibrate_predictor_ranks] to score a
+custom background, or `RankCalibrator.fit_from_scores()` to build curves from
+precomputed score arrays (for example, novel `-hlaseq` alleles in
+`NetMHCpan` and `NetMHCIIpan`).
+
+Source: [rank calibration](https://github.com/openvax/mhctools/blob/master/mhctools/rank_calibration.py).
+
+::: mhctools.RankCalibrator
+
+::: mhctools.AlleleRankTable
+
+::: mhctools.build_allele_rank_table
+
+::: mhctools.load_el_rank_calibration
+
+::: mhctools.calibrate_predictor_ranks
+
+## Hardware execution planning
+
+[`detect_hardware()`][mhctools.detect_hardware] inspects available CUDA GPUs,
+Apple Silicon MPS, cgroup-aware CPU counts, host RAM, and Docker.
+[`plan_execution()`][mhctools.plan_execution] matches a
+[`HardwareProfile`][mhctools.HardwareProfile] against a predictor's
+[`PredictorCapabilities`][mhctools.PredictorCapabilities], and
+[`shard_across_devices()`][mhctools.shard_across_devices] distributes batches
+across multiple GPUs.
+
+Source: [hardware planner](https://github.com/openvax/mhctools/blob/master/mhctools/hardware.py).
+
+::: mhctools.HardwareProfile
+
+::: mhctools.GpuDevice
+
+::: mhctools.PredictorCapabilities
+
+::: mhctools.ExecutionPlan
+
+::: mhctools.detect_hardware
+
+::: mhctools.plan_execution
+
+::: mhctools.shard_across_devices
 
 <a id="cleavage"></a>
 
