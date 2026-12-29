@@ -440,11 +440,13 @@ def test_pytorch_predictors_auto_plan_execution(monkeypatch, tmp_path):
         lambda: AEGIS(["HLA-DRB1*01:01"], aegis_path=aegis_home, seeds=(0,), device="cuda"),
         lambda: DeepMHCIIpro(["HLA-DRB1*01:01"], deepmhciipro_home=dmhc_home, device="cuda"),
         lambda: MHCPrime(["HLA-A*02:01"], device="cuda"),
+        lambda: DeepTAP(deeptap_home=str(populate_snapshot(tmp_path / "deeptap", "deeptap")), device="cuda"),
     ):
         with pytest.raises(RuntimeError, match="no CUDA GPU"):
             factory()
 
-    assert DeepTAP.capabilities().supported_backends == ("cpu",)
+    assert DeepTAP.capabilities().supported_backends == ("cuda", "mps", "cpu")
+    assert DeepTAP.capabilities().supports_multi_gpu is True
     assert Pepsickle.capabilities().supported_backends == ("cpu",)
 
 
@@ -911,3 +913,98 @@ def test_cli_device_and_num_workers_flags(monkeypatch, tmp_path):
             "--predictor", "calis",
             "--device", "cpu",
         ])
+
+
+def test_resolve_precision_and_inference_autocast(monkeypatch):
+    from contextlib import nullcontext
+    from mhctools.hardware import (
+        VALID_PRECISIONS,
+        inference_autocast,
+        move_tensor_to_device,
+        resolve_precision,
+    )
+
+    monkeypatch.delenv("MHCTOOLS_PRECISION", raising=False)
+    assert VALID_PRECISIONS == ("fp32", "bf16", "fp16", "auto")
+    assert resolve_precision(None) == "fp32"
+    assert resolve_precision("float32") == "fp32"
+    assert resolve_precision("bfloat16") == "bf16"
+    assert resolve_precision("float16") == "fp16"
+    assert resolve_precision("AUTO") == "auto"
+
+    monkeypatch.setenv("MHCTOOLS_PRECISION", "bf16")
+    assert resolve_precision(None) == "bf16"
+    assert resolve_precision("fp32") == "fp32"
+
+    with pytest.raises(ValueError, match="precision must be one of"):
+        resolve_precision("int8")
+    with pytest.raises(ValueError, match="precision must be one of"):
+        resolve_precision("")
+
+    torch = pytest.importorskip("torch")
+    assert isinstance(inference_autocast(torch, torch.device("cpu"), "fp32"), nullcontext)
+    assert isinstance(inference_autocast(torch, torch.device("cpu"), "auto"), nullcontext)
+
+    # bf16 autocast executes cleanly under inference_mode on CPU.
+    linear = torch.nn.Linear(8, 4)
+    x = torch.randn(6, 8)
+    with torch.inference_mode(), inference_autocast(torch, torch.device("cpu"), "bf16"):
+        y = linear(x)
+    assert y.shape == (6, 4)
+    assert not y.requires_grad
+
+    # move_tensor_to_device is a no-op when already on target device.
+    same = move_tensor_to_device(x, torch.device("cpu"))
+    assert same is x
+
+
+def test_vectorized_aegis_graph_pmhc_and_spearmint_encoding_parity(tmp_path):
+    """Vectorized NumPy LUT + cached allele encoders match scalar references bit-for-bit."""
+    import numpy as np
+    from mhctools.aegis import _encode_aegis_pair, encode_aegis_pairs
+    from mhctools.graph_pmhc import GraphPMHC
+    from mhctools.spearmint import (
+        CANONICAL_SPEARMINT_MHC_SEQUENCES,
+        _ESM_CLS_IDX,
+        _ESM_EOS_IDX,
+        _ESM_TOK_TO_IDX,
+        _ESM_UNK_IDX,
+        _encode_esm_array,
+    )
+
+    pairs = [
+        ("PKYVKQNTLKLAT", "QEFFIASGAAVDAIMWLFLECYDLQRATYHVGFT"),
+        ("SHLVEALYLVCGERG", "QEFFIASGAAVDAIMESSYDYFDLQKRNYHVVFT"),
+        ("AAGIGILTVAAAAAA", "QEFFIASGAAVDAIMWLFLECYDLQRATYHVGFT"),
+    ]
+    pseq_cache: dict[str, np.ndarray] = {}
+    vec = encode_aegis_pairs(pairs, pseq_cache=pseq_cache)
+    ref = np.asarray([_encode_aegis_pair(p, s) for p, s in pairs], dtype=np.int64)
+    assert np.array_equal(vec, ref)
+    assert len(pseq_cache) == 2
+
+    # GraphPMHC vectorized slot encoding matches _encode_slot_row exactly.
+    stub = GraphPMHC.__new__(GraphPMHC)
+    stub._mhc_slot_size = 43
+    chunk = [
+        ("PKYVKQNTLKLAT", 0, "QEFFIASGAAVDAIMWLFLECYDLQRATYHVGFT", "AAA", "GGG"),
+        ("SHLVEALYLVCGERG", 1, "QEFFIASGAAVDAIMESSYDYFDLQKRNYHVVFT", "$", "$"),
+        ("AAGIGILTVAAAAAA", 0, "QEFFIASGAAVDAIMWLFLECYDLQRATYHVGFT", "M", "KLM"),
+    ]
+    g_cache: dict[str, np.ndarray] = {}
+    g_vec = stub._encode_slot_batch(chunk, g_cache)
+    g_ref = np.asarray(
+        [stub._encode_slot_row(p, nf, cf, ps) for p, _, ps, nf, cf in chunk],
+        dtype=np.int64,
+    )
+    assert np.array_equal(g_vec, g_ref)
+    assert len(g_cache) == 2
+
+    # SPEARMINT vectorized ESM array encoding matches scalar reference.
+    seq = CANONICAL_SPEARMINT_MHC_SEQUENCES["HLA-A*02:01"] + "JX"
+    expected_esm = (
+        [_ESM_CLS_IDX]
+        + [_ESM_TOK_TO_IDX.get(ch, _ESM_UNK_IDX) for ch in seq.replace("J", "L")]
+        + [_ESM_EOS_IDX]
+    )
+    assert _encode_esm_array(seq).tolist() == expected_esm

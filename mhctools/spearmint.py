@@ -53,7 +53,10 @@ from .artifacts import artifact_status
 from .hardware import (
     GIB,
     PredictorCapabilities,
+    inference_autocast,
+    move_tensor_to_device,
     plan_execution,
+    resolve_precision,
     shard_across_devices,
 )
 from .mhcseqs_alleles import is_complete_mhcseqs_record, load_mhcseqs_catalog
@@ -102,6 +105,12 @@ _ESM_PAD_IDX = _ESM_TOK_TO_IDX["<pad>"]
 _ESM_EOS_IDX = _ESM_TOK_TO_IDX["<eos>"]
 _ESM_UNK_IDX = _ESM_TOK_TO_IDX["<unk>"]
 _ESM_MASK_IDX = _ESM_TOK_TO_IDX["<mask>"]
+_ESM_ASCII_LUT = np.full(256, _ESM_UNK_IDX, dtype=np.int64)
+for _tok, _idx in _ESM_TOK_TO_IDX.items():
+    if len(_tok) == 1:
+        _ESM_ASCII_LUT[ord(_tok)] = _idx
+_ESM_ASCII_LUT[ord("J")] = _ESM_TOK_TO_IDX["L"]
+_ESM_ASCII_LUT.setflags(write=False)
 _ASSAY_TO_IDX = {name: idx for idx, name in enumerate(SPEARMINT_ASSAY_TYPES)}
 
 # Canonical full MHC class I heavy-chain consensus sequences (from MIT-licensed
@@ -462,12 +471,17 @@ def resolve_spearmint_home(
     return bundle_dir, config_path, weights_path, csv_path, identity
 
 
+def _encode_esm_array(seq: str) -> np.ndarray:
+    body = _ESM_ASCII_LUT[np.frombuffer(seq.encode("ascii"), dtype=np.uint8)]
+    out = np.empty(body.shape[0] + 2, dtype=np.int64)
+    out[0] = _ESM_CLS_IDX
+    out[1:-1] = body
+    out[-1] = _ESM_EOS_IDX
+    return out
+
+
 def _encode_esm_sequence(seq: str) -> list[int]:
-    normalized = seq.replace("J", "L")
-    tokens = [_ESM_CLS_IDX]
-    tokens.extend(_ESM_TOK_TO_IDX.get(ch, _ESM_UNK_IDX) for ch in normalized)
-    tokens.append(_ESM_EOS_IDX)
-    return tokens
+    return _encode_esm_array(seq).tolist()
 
 
 def _create_spearmint_module(torch_mod: Any, config: Mapping[str, Any], stage: int) -> Any:
@@ -891,6 +905,7 @@ class SPEARMINT(NewModelPredictorMixin):
             num_workers: int | Literal["auto"] = "auto",
             batch_size: int | Literal["auto"] = "auto",
             dtype: str = "float32",
+            precision: str | None = None,
             rank_calibrator: RankCalibrator | bool | None = None,
             default_peptide_lengths: Iterable[int] | None = None) -> None:
         alleles_list = split_allele_inputs(alleles)
@@ -948,6 +963,11 @@ class SPEARMINT(NewModelPredictorMixin):
         self.assay = assay
         self.temperature_c = temp_val
         self.dtype = dtype
+        self.precision = (
+            resolve_precision(precision)
+            if (precision is not None or dtype == "float32")
+            else "fp32"
+        )
         self._requested_device = device
         self._requested_num_workers = num_workers
         self.execution_plan = plan
@@ -1090,30 +1110,43 @@ class SPEARMINT(NewModelPredictorMixin):
         torch, model = self._load_model_for_device(device_str)
         target_device = next(model.parameters()).device
         assay_idx = _ASSAY_TO_IDX[self.assay]
+        mhc_tok_cache: dict[str, np.ndarray] = {}
         raw_logits: list[float] = []
 
-        with torch.no_grad():
+        with torch.inference_mode(), inference_autocast(
+            torch, target_device, getattr(self, "precision", "fp32")
+        ):
             for start in range(0, len(unique_keys), self.batch_size):
                 chunk = unique_keys[start:start + self.batch_size]
-                chains_list: list[list[int]] = []
-                chain_ids_list: list[list[int]] = []
+                encoded_pairs: list[tuple[np.ndarray, np.ndarray]] = []
+                max_len = 0
                 for pep, mhc_seq in chunk:
-                    pep_toks = _encode_esm_sequence(pep)
-                    mhc_toks = _encode_esm_sequence(mhc_seq)
-                    chains_list.append(pep_toks + mhc_toks)
-                    chain_ids_list.append([0] * len(pep_toks) + [1] * len(mhc_toks))
+                    pep_arr = _encode_esm_array(pep)
+                    mhc_arr = mhc_tok_cache.get(mhc_seq)
+                    if mhc_arr is None:
+                        mhc_arr = _encode_esm_array(mhc_seq)
+                        mhc_tok_cache[mhc_seq] = mhc_arr
+                    total = int(pep_arr.shape[0] + mhc_arr.shape[0])
+                    if total > max_len:
+                        max_len = total
+                    encoded_pairs.append((pep_arr, mhc_arr))
 
-                max_len = max(len(c) for c in chains_list)
-                bsz = len(chains_list)
-                padded_chains = torch.full(
-                    (bsz, max_len), _ESM_PAD_IDX, dtype=torch.int64, device=target_device
+                bsz = len(encoded_pairs)
+                chains_np = np.full((bsz, max_len), _ESM_PAD_IDX, dtype=np.int64)
+                chain_ids_np = np.zeros((bsz, max_len), dtype=np.int32)
+                for i, (pep_arr, mhc_arr) in enumerate(encoded_pairs):
+                    p_len = pep_arr.shape[0]
+                    m_len = mhc_arr.shape[0]
+                    chains_np[i, :p_len] = pep_arr
+                    chains_np[i, p_len:p_len + m_len] = mhc_arr
+                    chain_ids_np[i, p_len:p_len + m_len] = 1
+
+                padded_chains = move_tensor_to_device(
+                    torch.from_numpy(chains_np), target_device
                 )
-                padded_chain_ids = torch.zeros(
-                    (bsz, max_len), dtype=torch.int32, device=target_device
+                padded_chain_ids = move_tensor_to_device(
+                    torch.from_numpy(chain_ids_np), target_device
                 )
-                for i, (c, cid) in enumerate(zip(chains_list, chain_ids_list, strict=True)):
-                    padded_chains[i, :len(c)] = torch.tensor(c, dtype=torch.int64, device=target_device)
-                    padded_chain_ids[i, :len(cid)] = torch.tensor(cid, dtype=torch.int32, device=target_device)
 
                 if self.stage == 3:
                     assay_t = torch.full((bsz,), assay_idx, dtype=torch.long, device=target_device)
@@ -1341,6 +1374,7 @@ class SPEARMINT_Stage2(SPEARMINT):
             num_workers: int | Literal["auto"] = "auto",
             batch_size: int | Literal["auto"] = "auto",
             dtype: str = "float32",
+            precision: str | None = None,
             rank_calibrator: RankCalibrator | bool | None = None,
             default_peptide_lengths: Iterable[int] | None = None) -> None:
         super().__init__(
@@ -1356,6 +1390,7 @@ class SPEARMINT_Stage2(SPEARMINT):
             num_workers=num_workers,
             batch_size=batch_size,
             dtype=dtype,
+            precision=precision,
             rank_calibrator=rank_calibrator,
             default_peptide_lengths=default_peptide_lengths,
         )

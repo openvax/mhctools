@@ -16,6 +16,7 @@ mhctools runs in.
 | `OPENVAX_OFFLINE`, `DATACACHE_OFFLINE` | `fetch`, PhageScout, MixTCRpred | Set to `1` / `true` to forbid remote artifact downloads while still allowing verified cache hits. |
 | `MHCTOOLS_DEVICE` | `plan_execution()`, hardware-aware predictors | Default execution device when `device="auto"` (`auto`, `cuda`, `cuda:0`, `mps`, `cpu`, `cpu:4`). |
 | `MHCTOOLS_NUM_WORKERS` | `plan_execution()`, hardware-aware predictors | Default worker count when `num_workers="auto"` (positive integer). |
+| `MHCTOOLS_PRECISION` | `resolve_precision()`, PyTorch predictors | Default inference precision when `precision=None` (`fp32`, `bf16`, `fp16`, or `auto`; defaults to `fp32`). |
 | `NETMHC_BUNDLE_HOME` | [NetChop](predictors/processing.md#netchop), NetMHCpan | Shared DTU bundle directory. NetChop looks for `netchop-3.1/bin/netChop` here. NetMHCpan checks `bin/`. |
 | `NETCHOP_HOME` | NetChop | Installation directory containing an executable `bin/netChop`. |
 | `MHCTOOLS_IEDB_EPITOPES_FASTA` | [IEDBForeignness](predictors/foreignness.md#iedbforeignness) | Reference FASTA overriding the installed IEDB subset. |
@@ -55,7 +56,7 @@ mhctools runs in.
 | `DEEPMHCIIPRO_PYTHON` | [DeepMHCIIpro](predictors/binding.md#deepmhciipro) | Python with `torch` and `numpy` (isolated subprocess) |
 | `DEEPIMMUNO_PYTHON` | [DeepImmuno](predictors/immunogenicity.md#deepimmuno) | Optional legacy TensorFlow / `tf-keras` interpreter (unused by default; native NumPy inference needs no sidecar) |
 | `TLIMMUNO2_PYTHON` | [TLimmuno2](predictors/immunogenicity.md#tlimmuno2) | TensorFlow with Keras 2, or newer TensorFlow plus `tf-keras` |
-| `DEEPTAP_PYTHON` | [DeepTAP](predictors/processing.md#deeptap) | `torch`, `pytorch_lightning`, `numpy`, `pandas` |
+| `DEEPTAP_PYTHON` | [DeepTAP](predictors/processing.md#deeptap) | Optional legacy subprocess interpreter (`torch`, `pytorch_lightning`, `numpy`, `pandas`); unused by default because native PyTorch inference runs in-process |
 | `MIXTCRPRED_PYTHON` | [MixTCRpred](predictors/tcr.md#mixtcrpred) | `torch`, `torchvision`, `pytorch_lightning`, `numpy`, `pandas`, `scipy`, `sklearn` |
 | `TULIP_PYTHON` | [Tulip](predictors/tcr.md#tulip) | An isolated Python 3.11 with `torch` and `transformers==4.32.1` |
 | `PEPTIVERSE_PYTHON` | [PeptiVerse half-life](predictors/peptide-pk.md#peptiverse), [CPP](predictors/uptake.md#peptiverse-cpp) | torch, `transformers==4.46.0`, xgboost, lightning; CPP requires `scikit-learn==1.7.2` |

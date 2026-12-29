@@ -100,10 +100,13 @@ if TYPE_CHECKING:
         GpuDevice as GpuDevice,
         HardwareProfile as HardwareProfile,
         PredictorCapabilities as PredictorCapabilities,
+        VALID_PRECISIONS as VALID_PRECISIONS,
         clear_hardware_cache as clear_hardware_cache,
         detect_hardware as detect_hardware,
+        inference_autocast as inference_autocast,
         parse_cuda_visible_devices as parse_cuda_visible_devices,
         plan_execution as plan_execution,
+        resolve_precision as resolve_precision,
         shard_across_devices as shard_across_devices,
     )
     from .metadata import (
@@ -634,10 +637,13 @@ _LAZY_IMPORTS = {
     "GpuDevice": (".hardware", "GpuDevice"),
     "HardwareProfile": (".hardware", "HardwareProfile"),
     "PredictorCapabilities": (".hardware", "PredictorCapabilities"),
+    "VALID_PRECISIONS": (".hardware", "VALID_PRECISIONS"),
     "clear_hardware_cache": (".hardware", "clear_hardware_cache"),
     "detect_hardware": (".hardware", "detect_hardware"),
+    "inference_autocast": (".hardware", "inference_autocast"),
     "parse_cuda_visible_devices": (".hardware", "parse_cuda_visible_devices"),
     "plan_execution": (".hardware", "plan_execution"),
+    "resolve_precision": (".hardware", "resolve_precision"),
     "shard_across_devices": (".hardware", "shard_across_devices"),
     "PredictorMetadata": (".metadata", "PredictorMetadata"),
     "list_predictor_metadata": (".metadata", "list_predictor_metadata"),
@@ -941,7 +947,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.52.27"
+__version__ = "4.52.29"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

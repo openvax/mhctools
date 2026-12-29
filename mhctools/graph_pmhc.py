@@ -52,7 +52,15 @@ from ._validation import (
 )
 from .allele_normalization import parse_allele
 from .artifacts import resolve_artifact_path
-from .hardware import GIB, PredictorCapabilities, plan_execution, shard_across_devices
+from .hardware import (
+    GIB,
+    PredictorCapabilities,
+    inference_autocast,
+    move_tensor_to_device,
+    plan_execution,
+    resolve_precision,
+    shard_across_devices,
+)
 from .optional_backend import ModelIdentity, sha256_file
 from .pred import (
     Kind,
@@ -110,6 +118,10 @@ _TOKEN_MAP = {
     "[": 27,
     "]": 29,
 }
+_GRAPH_PMHC_ASCII_LUT = np.zeros(256, dtype=np.uint8)
+for _ch, _tok in _TOKEN_MAP.items():
+    _GRAPH_PMHC_ASCII_LUT[ord(_ch)] = _tok
+_GRAPH_PMHC_ASCII_LUT.setflags(write=False)
 
 # Exact IMGT concatenation offsets used by Genentech/gpmhc/data.py.
 _CONCAT_OFFSETS = (229, 229, 232)  # DR, DP, DQ
@@ -715,6 +727,7 @@ class GraphPMHC(NewModelPredictorMixin):
             device="auto",
             batch_size="auto",
             num_workers="auto",
+            precision=None,
             rank_calibrator=None,
             data_dir=None):
         alleles = split_allele_inputs(alleles)
@@ -727,6 +740,7 @@ class GraphPMHC(NewModelPredictorMixin):
                 "rank_calibrator must be a RankCalibrator, False, or None, got "
                 f"{type(rank_calibrator).__name__}"
             )
+        resolved_precision = resolve_precision(precision)
         plan = plan_execution(
             self.capabilities(),
             device=device,
@@ -745,6 +759,7 @@ class GraphPMHC(NewModelPredictorMixin):
         self.device = plan.device
         self.num_workers = plan.num_workers
         self.batch_size: int = plan.batch_size
+        self.precision = resolved_precision
         self.rank_calibrator = rank_calibrator if isinstance(rank_calibrator, RankCalibrator) else None
         self.predictor_version = GRAPH_PMHC_REVISION
         self._config, self._full_seqs, self._weights_sha256 = _load_assets(
@@ -871,22 +886,58 @@ class GraphPMHC(NewModelPredictorMixin):
                 cached = self._edge_cache.setdefault(key, built)
         return cached
 
+    def _encode_slot_batch(
+            self,
+            chunk: list[tuple[str, int, str, str, str]],
+            pseq_cache: dict[str, np.ndarray]) -> np.ndarray:
+        """Vectorized NumPy slot-token encoding with cached per-allele MHC rows."""
+        pep_block_len = (
+            GRAPH_PMHC_FLANK_LENGTH
+            + GRAPH_PMHC_MAX_PEPTIDE_LENGTH
+            + GRAPH_PMHC_FLANK_LENGTH
+        )
+        total_len = pep_block_len + self._mhc_slot_size
+        n = len(chunk)
+        out = np.empty((n, total_len), dtype=np.int64)
+        pep_str = "".join(
+            nf.rjust(GRAPH_PMHC_FLANK_LENGTH, GRAPH_PMHC_PAD_TOKEN)
+            + pep.ljust(GRAPH_PMHC_MAX_PEPTIDE_LENGTH, GRAPH_PMHC_PAD_TOKEN)
+            + cf.ljust(GRAPH_PMHC_FLANK_LENGTH, GRAPH_PMHC_PAD_TOKEN)
+            for pep, _locus, _pseq, nf, cf in chunk
+        )
+        pep_raw = np.frombuffer(pep_str.encode("ascii"), dtype=np.uint8).reshape(
+            n, pep_block_len
+        )
+        out[:, :pep_block_len] = _GRAPH_PMHC_ASCII_LUT[pep_raw]
+        for row_i, (_pep, _locus, pseq, _nf, _cf) in enumerate(chunk):
+            mhc_arr = pseq_cache.get(pseq)
+            if mhc_arr is None:
+                padded_pseq = pseq.ljust(self._mhc_slot_size, GRAPH_PMHC_PAD_TOKEN)
+                mhc_arr = _GRAPH_PMHC_ASCII_LUT[
+                    np.frombuffer(padded_pseq.encode("ascii"), dtype=np.uint8)
+                ]
+                pseq_cache[pseq] = mhc_arr
+            out[row_i, pep_block_len:] = mhc_arr
+        return out
+
     def _score_unique_on_device(
             self,
             unique_items: list[tuple[str, int, str, str, str]],
             device_str: str) -> list[tuple[float, int]]:
         torch_mod, model = self._load_model_for_device(device_str)
         device = torch_mod.device(device_str)
+        pseq_cache: dict[str, np.ndarray] = {}
 
         results: list[tuple[float, int]] = []
-        with torch_mod.no_grad():
+        with torch_mod.inference_mode(), inference_autocast(
+            torch_mod, device, getattr(self, "precision", "fp32")
+        ):
             for start in range(0, len(unique_items), self.batch_size):
                 chunk = unique_items[start:start + self.batch_size]
-                slot_rows = [
-                    self._encode_slot_row(pep, nf, cf, pseq)
-                    for pep, _locus, pseq, nf, cf in chunk
-                ]
-                slot_tokens = torch_mod.tensor(slot_rows, dtype=torch_mod.long, device=device)
+                slot_arr = self._encode_slot_batch(chunk, pseq_cache)
+                slot_tokens = move_tensor_to_device(
+                    torch_mod.from_numpy(slot_arr), device
+                )
                 embedded = model.embed_slots(slot_tokens)  # (B, 83, 64)
 
                 node_chunks = []
@@ -918,18 +969,22 @@ class GraphPMHC(NewModelPredictorMixin):
                     pair_graph_slices.append((g_start, graph_idx))
 
                 node_feats = torch_mod.cat(node_chunks, dim=0)
-                src_t = torch_mod.tensor(src_list, dtype=torch_mod.long, device=device)
-                dst_t = torch_mod.tensor(dst_list, dtype=torch_mod.long, device=device)
-                edge_feats_t = torch_mod.tensor(
-                    edge_feat_list, dtype=torch_mod.float32, device=device
+                src_t = move_tensor_to_device(
+                    torch_mod.tensor(src_list, dtype=torch_mod.long), device
                 )
-                node_graph_t = torch_mod.tensor(
-                    node_graph_ids, dtype=torch_mod.long, device=device
+                dst_t = move_tensor_to_device(
+                    torch_mod.tensor(dst_list, dtype=torch_mod.long), device
+                )
+                edge_feats_t = move_tensor_to_device(
+                    torch_mod.tensor(edge_feat_list, dtype=torch_mod.float32), device
+                )
+                node_graph_t = move_tensor_to_device(
+                    torch_mod.tensor(node_graph_ids, dtype=torch_mod.long), device
                 )
 
                 logits = model.score_graphs(
                     src_t, dst_t, node_graph_t, graph_idx, node_feats, edge_feats_t
-                ).detach().cpu().numpy()
+                ).float().detach().cpu().numpy()
 
                 for g_start, g_stop in pair_graph_slices:
                     core_logits = logits[g_start:g_stop]

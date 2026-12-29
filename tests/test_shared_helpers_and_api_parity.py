@@ -291,6 +291,7 @@ def test_checkpoint_predictor_comma_alleles_protein_scan_and_prepibind_exports(m
         timeout=600,
         device="cpu",
         batch_size=None,
+        precision="fp32",
     ):
         calls.append((status.name, list(pairs), checkpoint, python, data_dir))
         return [(0.8, 1.5 if status.name == "mhcprime" else None) for _ in pairs]
