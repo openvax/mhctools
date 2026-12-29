@@ -68,6 +68,10 @@ For nonhuman or mixed mammalian inputs, select `human_only=False` explicitly.
 [Upstream](https://github.com/pdxgx/pepsickle) describes the smaller human
 training set as experimental. Both digestion families still default to
 all-mammal weights. Only `in-vitro-2` supports human-only digestion weights.
+Both PyTorch neural families (`epitope` and `in-vitro-2`) run vectorized
+sliding-window batching across all sequences on CUDA, Apple Silicon MPS, or CPU
+(`device="auto"`, `batch_size="auto"`, optional `precision=`), while legacy
+`in-vitro` gradient boosting remains CPU-only.
 
 ### Setup
 

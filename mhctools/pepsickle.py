@@ -26,10 +26,14 @@ from .process_helpers import resolve_sidecar_python
 from .cleavage import (
     CleavageModel, CleavageResult, CleavageSite, QuantitativeCleavageMixin,
     coerce_peptide)
-from .hardware import MIB, PredictorCapabilities
+from .hardware import MIB, PredictorCapabilities, plan_execution, resolve_precision
 from .processing_predictor import score_internal_survival
 from .proteasome_predictor import ProteasomePredictor
-from .pepsickle_runtime import load_pepsickle_model, runtime_identity
+from .pepsickle_runtime import (
+    load_pepsickle_model,
+    predict_pepsickle_neural_batch,
+    runtime_identity,
+)
 from .unsupported_residue import UnsupportedResidueError
 
 # Upstream pepsickle supports the 25 uppercase residue codes in its feature table
@@ -240,10 +244,16 @@ class Pepsickle(ProteasomePredictor):
 
     @classmethod
     def capabilities(cls) -> PredictorCapabilities:
-        """Return Pepsickle's hardware capabilities (CPU-only)."""
+        """Return Pepsickle's hardware capabilities (GPU/MPS/CPU for neural models)."""
         return PredictorCapabilities(
-            supported_backends=("cpu",),
+            supported_backends=("cuda", "mps", "cpu"),
+            min_vram_bytes=128 * MIB,
             host_ram_per_worker_bytes=512 * MIB,
+            default_batch_size_by_backend=(
+                ("cuda", 16384),
+                ("mps", 8192),
+                ("cpu", 4096),
+            ),
         )
 
     def __init__(
@@ -256,12 +266,31 @@ class Pepsickle(ProteasomePredictor):
             subprocess_timeout=PEPSICKLE_SUBPROCESS_TIMEOUT_SECONDS,
             model_type="epitope",
             proteasome_type=None,
-            python_executable=None):
+            python_executable=None,
+            *,
+            device="auto",
+            batch_size="auto",
+            precision=None):
         self.human_only = resolve_pepsickle_human_only(model_type, human_only)
         if model_type == "epitope" and proteasome_type is not None:
             raise ValueError("The epitope model is proteasome-type agnostic")
         if model_type != "epitope" and proteasome_type not in ("C", "I"):
             raise ValueError("Digestion models require proteasome_type C or I")
+        caps = (
+            PredictorCapabilities(
+                supported_backends=("cpu",),
+                host_ram_per_worker_bytes=512 * MIB,
+            )
+            if model_type == "in-vitro"
+            else self.capabilities()
+        )
+        resolved_precision = resolve_precision(precision)
+        plan = plan_execution(
+            caps,
+            device=device,
+            batch_size=batch_size,
+            predictor_name=type(self).__name__,
+        )
         ProteasomePredictor.__init__(
             self,
             default_peptide_lengths=default_peptide_lengths,
@@ -273,6 +302,10 @@ class Pepsickle(ProteasomePredictor):
         self.subprocess_timeout = subprocess_timeout
         self.model_type = model_type
         self.proteasome_type = proteasome_type
+        self.execution_plan = plan
+        self.device = plan.device
+        self.batch_size = plan.batch_size or 4096
+        self.precision = resolved_precision
         self._model = None
 
     def __str__(self):
@@ -464,7 +497,11 @@ class Pepsickle(ProteasomePredictor):
 
     def _load_model(self):
         if self._model is None:
-            cache_key = (self.human_only, self.model_type)
+            cache_key = (
+                self.human_only,
+                self.model_type,
+                getattr(self, "device", "cpu"),
+            )
             if cache_key not in _model_cache:
                 _model_cache[cache_key] = load_pepsickle_model(self.human_only, self.model_type)
             self._model = _model_cache[cache_key]
@@ -547,16 +584,39 @@ class Pepsickle(ProteasomePredictor):
             scores = self._cleavage_probs_many_subprocess(unique_sequences, identity)
         else:
             try:
-                scores = {
-                    sequence: self._cleavage_probs_in_process(sequence)
-                    for sequence in unique_sequences
-                }
+                if self.model_type in ("epitope", "in-vitro-2"):
+                    model, _ = self._load_model()
+                    scores = predict_pepsickle_neural_batch(
+                        unique_sequences,
+                        model,
+                        model_type=self.model_type,
+                        proteasome_type=self.proteasome_type or "C",
+                        device=getattr(self, "device", "cpu"),
+                        batch_size=getattr(self, "batch_size", 4096),
+                        precision=getattr(self, "precision", "fp32"),
+                    )
+                else:
+                    scores = {
+                        sequence: self._cleavage_probs_in_process(sequence)
+                        for sequence in unique_sequences
+                    }
             except (ImportError, OSError) as error:
                 raise RuntimeError("Pepsickle runtime unavailable: %s. %s" % (
                     error, PEPSICKLE_SETUP)) from error
         return {raw: scores[cleaned] for raw, cleaned in normalized_by_raw.items()}, metadata
 
     def _cleavage_probs_in_process(self, sequence):
+        if self.model_type in ("epitope", "in-vitro-2"):
+            model, _ = self._load_model()
+            return predict_pepsickle_neural_batch(
+                [sequence],
+                model,
+                model_type=self.model_type,
+                proteasome_type=self.proteasome_type or "C",
+                device=getattr(self, "device", "cpu"),
+                batch_size=getattr(self, "batch_size", 4096),
+                precision=getattr(self, "precision", "fp32"),
+            )[sequence]
         model, predict = self._load_model()
         preds_raw = predict(
             sequence,
@@ -568,13 +628,18 @@ class Pepsickle(ProteasomePredictor):
         return [entry[2] for entry in preds_raw]
 
     def _cleavage_probs_many_subprocess(self, sequences, expected_identity):
-        payload = json.dumps({
+        request_obj = {
             "model_type": self.model_type,
             "proteasome_type": self.proteasome_type,
             "human_only": bool(self.human_only),
             "threshold": float(self.threshold),
             "sequences": sequences,
-        })
+        }
+        if self.model_type in ("epitope", "in-vitro-2"):
+            request_obj["device"] = getattr(self, "device", "cpu")
+            request_obj["batch_size"] = int(getattr(self, "batch_size", 4096))
+            request_obj["precision"] = getattr(self, "precision", "fp32")
+        payload = json.dumps(request_obj)
         try:
             result = subprocess.run(
                 [self.python_executable or sys.executable, "-c", _PEPSICKLE_SUBPROCESS_SCRIPT],
@@ -657,11 +722,8 @@ class PepsickleCleavage(QuantitativeCleavageMixin):
 
     @classmethod
     def capabilities(cls) -> PredictorCapabilities:
-        """Return Pepsickle's hardware capabilities (CPU-only)."""
-        return PredictorCapabilities(
-            supported_backends=("cpu",),
-            host_ram_per_worker_bytes=512 * MIB,
-        )
+        """Return Pepsickle's hardware capabilities (GPU/MPS/CPU for neural models)."""
+        return Pepsickle.capabilities()
 
     def __init__(self, **kwargs):
         kwargs.setdefault("isolate_subprocess", True)
