@@ -92,11 +92,15 @@ def make_arg_parser():
         help="Overwrite output columns if they already exist in the input.")
     parser.add_argument(
         "--device",
+        "--mhc-device",
+        dest="device",
         default=None,
         help="Execution device override ('auto', 'cuda', 'cuda:<idx>', 'mps', "
              "'cpu', or 'cpu:<workers>'). Defaults to 'auto' (or $MHCTOOLS_DEVICE).")
     parser.add_argument(
         "--num-workers",
+        "--mhc-num-workers",
+        dest="num_workers",
         type=_parse_num_workers,
         default=None,
         help="Worker count override ('auto' or positive integer) for "

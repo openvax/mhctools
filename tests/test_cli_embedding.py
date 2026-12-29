@@ -214,3 +214,73 @@ def test_repeated_predictor_flags_accumulate_in_order():
     predictors = predictors_from_args(args)
     assert [type(p).__name__ for p in predictors] == [
         "RandomBindingPredictor", "Calis", "CavacoHalfLife", "Pepsickle"]
+
+
+def test_embedded_parser_does_not_collide_with_host_num_workers_or_device(tmp_path):
+    """Regression test for #947: host CLIs (isovar/vaxrank) own --num-workers."""
+    from tests.snapshot_fixtures import populate_snapshot
+
+    host_parser = ArgumentParser()
+    host_parser.add_argument("--num-workers", type=int, default=1)
+    host_parser.add_argument("--device", default="host-default")
+    add_mhc_args(host_parser, predictor_required=False)
+
+    # Host defaults must not bleed into predictors_from_args() or crash
+    # predictors that do not accept device/num_workers (e.g. random, calis).
+    args = host_parser.parse_args([
+        "--mhc-predictor", "random",
+        "--mhc-alleles", "HLA-A*02:01",
+    ])
+    assert args.num_workers == 1
+    assert args.device == "host-default"
+    assert args.mhc_num_workers is None
+    assert args.mhc_device is None
+    [pred] = predictors_from_args(args)
+    assert type(pred).__name__ == "RandomBindingPredictor"
+
+    # Host parser also stays collision-free when host flags are added AFTER
+    # add_mhc_args().
+    reverse_parser = ArgumentParser()
+    add_mhc_args(reverse_parser, predictor_required=False)
+    reverse_parser.add_argument("--num-workers", type=int, default=4)
+    reverse_parser.add_argument("--device", default="host-gpu")
+
+    big_home = populate_snapshot(tmp_path / "bigmhc", "bigmhc")
+    rev_args = reverse_parser.parse_args([
+        "--num-workers", "8",
+        "--device", "host-cpu",
+        "--mhc-predictor", "bigmhc-el",
+        "--mhc-predictor-path", str(big_home),
+        "--mhc-alleles", "HLA-A*02:01",
+        "--mhc-device", "cpu",
+        "--mhc-num-workers", "2",
+    ])
+    assert rev_args.num_workers == 8
+    assert rev_args.device == "host-cpu"
+    assert rev_args.mhc_device == "cpu"
+    assert rev_args.mhc_num_workers == 2
+    [big_pred] = predictors_from_args(rev_args)
+    assert big_pred.device == "cpu"
+    assert big_pred._requested_num_workers == 2
+
+    # Unsupported predictor still rejects explicit --mhc-num-workers / --mhc-device.
+    bad_args = host_parser.parse_args([
+        "--mhc-predictor", "calis",
+        "--mhc-num-workers", "2",
+    ])
+    with pytest.raises(ValueError, match="--mhc-num-workers"):
+        predictors_from_args(bad_args)
+
+    # Standalone parser keeps both prefixed and unprefixed aliases.
+    standalone_args = make_mhc_arg_parser().parse_args([
+        "--predictor", "bigmhc-el",
+        "--predictor-path", str(big_home),
+        "--mhc-alleles", "HLA-A*02:01",
+        "--mhc-device", "cpu",
+        "--mhc-num-workers", "3",
+    ])
+    assert standalone_args.mhc_device == "cpu"
+    assert standalone_args.mhc_num_workers == 3
+    [standalone_pred] = predictors_from_args(standalone_args)
+    assert standalone_pred.device == "cpu"
+    assert standalone_pred._requested_num_workers == 3

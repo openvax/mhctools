@@ -85,13 +85,18 @@ Repeating it replaces the previous values and emits a warning.
 
 Use `--predictor-path` for an executable or a BigMHC, CapHLA or NetCleave
 installation. Use `--predictor-models-path` for MHCflurry, WEIRDO or
-NetCleave model files. Use `--device` (`auto`, `cuda`, `cuda:<idx>`, `mps`,
-`cpu`, or `cpu:<workers>`) and `--num-workers` (`auto` or a positive integer)
-to override hardware auto-detection (both also work on `mhctools predict-table`
-and honor `MHCTOOLS_DEVICE` / `MHCTOOLS_NUM_WORKERS`; run `mhctools hardware`
-to inspect detected GPUs, MPS, cgroup-aware CPUs, and host RAM). In a mixed
-panel each override applies to every compatible predictor. If no selected
-predictor accepts it, the CLI fails before loading a model.
+NetCleave model files. Use `--mhc-device` (`--device` on standalone
+`mhctools` and `mhctools predict-table`; accepts `auto`, `cuda`, `cuda:<idx>`,
+`mps`, `cpu`, or `cpu:<workers>`) and `--mhc-num-workers` (`--num-workers` on
+standalone `mhctools` and `mhctools predict-table`; accepts `auto` or a
+positive integer) to override hardware auto-detection (both honor
+`MHCTOOLS_DEVICE` / `MHCTOOLS_NUM_WORKERS`; run `mhctools hardware` to
+inspect detected GPUs, MPS, cgroup-aware CPUs, and host RAM). Host CLIs that
+embed `add_mhc_args()` only receive the `--mhc-device` / `--mhc-num-workers`
+flags so they never collide with a host application's own `--num-workers` or
+`--device` options. In a mixed panel each override applies to every
+compatible predictor. If no selected predictor accepts it, the CLI fails
+before loading a model.
 
 ## Predict for peptides you supply
 
