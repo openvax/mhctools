@@ -29,6 +29,7 @@ inference executes out-of-process via :mod:`mhctools.deepmhciipro_sidecar`.
 
 from __future__ import annotations
 
+from contextlib import suppress
 from dataclasses import dataclass
 import errno
 import json
@@ -38,8 +39,10 @@ from pathlib import Path
 import shutil
 import tempfile
 import threading
+from uuid import uuid4
 import zipfile
 
+import numpy as np
 import pandas as pd
 
 from ._validation import (
@@ -51,9 +54,20 @@ from ._validation import (
 )
 from .allele_formats import netmhciipan_allele_name, parse_allele
 from .artifacts import artifact_status, data_path, fetch as fetch_artifact
-from .hardware import GIB, PredictorCapabilities, plan_execution, resolve_precision
+from .hardware import (
+    GIB,
+    PredictorCapabilities,
+    plan_execution,
+    resolve_precision,
+    shard_across_devices,
+)
 from .model_bundles import BUNDLES, DEEPMHCIIPRO
-from .optional_backend import ModelIdentity, run_python_sidecar, sidecar_import_error
+from .optional_backend import (
+    ModelIdentity,
+    _OFFLINE_BOOTSTRAP,
+    sidecar_environment,
+    sidecar_import_error,
+)
 from .pred import (
     Kind,
     MeasurementContext,
@@ -64,6 +78,7 @@ from .pred import (
 from .process_helpers import resolve_sidecar_python
 from .unsupported_allele import UnsupportedAllele
 from .unsupported_residue import UnsupportedResidueError
+from .warm_worker import WarmSidecarWorker, WarmWorkerPool
 from .wrapper_base import NewModelPredictorMixin, scan_protein_windows
 
 
@@ -82,6 +97,7 @@ _NO_CONTEXT_TOKEN = "XXXXXXXXXXXX"
 
 _CACHE_LOCK = threading.Lock()
 _ALLELE_SET_CACHE: dict[tuple[str, int, int], frozenset[str]] = {}
+_DEEPMHCIIPRO_WORKER_POOL = WarmWorkerPool()
 
 
 @dataclass
@@ -368,7 +384,9 @@ class DeepMHCIIpro(NewModelPredictorMixin):
         ``"cuda:<idx>"``, ``"mps"``, or ``"cpu"``). ``"auto"`` selects CUDA,
         Apple Silicon MPS, or CPU via :func:`~mhctools.plan_execution`.
     batch_size : int or "auto", default "auto"
-        Batch size per forward pass (1024 on CUDA, 512 on MPS, 128 on CPU).
+        Batch size per forward pass (4096 on CUDA, 1024 on MPS, 256 on CPU).
+    num_workers : int or "auto", default "auto"
+        Number of GPUs to shard large batches across (when ``device="auto"``).
     deepmhciipro_home : path-like, optional
         Optional unpacked wheel/checkout or ``.whl`` path. Overrides
         ``DEEPMHCIIPRO_HOME`` and the managed ``mhctools fetch deepmhciipro``
@@ -393,9 +411,11 @@ class DeepMHCIIpro(NewModelPredictorMixin):
         """Return DeepMHCIIpro's hardware backend preferences and batch-size defaults."""
         return PredictorCapabilities(
             supported_backends=("cuda", "mps", "cpu"),
+            supports_multi_gpu=True,
             min_vram_bytes=2 * GIB,
             host_ram_per_worker_bytes=2 * GIB,
-            default_batch_size_by_backend=(("cuda", 1024), ("mps", 512), ("cpu", 128)),
+            default_batch_size_by_backend=(("cuda", 4096), ("mps", 1024), ("cpu", 256)),
+            multi_gpu_min_workload=10_000,
         )
 
     @classmethod
@@ -427,6 +447,7 @@ class DeepMHCIIpro(NewModelPredictorMixin):
             start_id=0,
             device="auto",
             batch_size="auto",
+            num_workers="auto",
             precision=None,
             deepmhciipro_home=None,
             python=None,
@@ -459,6 +480,7 @@ class DeepMHCIIpro(NewModelPredictorMixin):
         plan = plan_execution(
             self.capabilities(),
             device=device,
+            num_workers=num_workers,
             batch_size=batch_size,
             predictor_name=type(self).__name__,
         )
@@ -470,8 +492,11 @@ class DeepMHCIIpro(NewModelPredictorMixin):
         self.reverse = reverse
         self.start_id = start_id
         self.num_models = num_models
+        self._requested_device = device
+        self._requested_num_workers = num_workers
         self.execution_plan = plan
         self.device = plan.device
+        self.num_workers = plan.num_workers
         self.batch_size: int = plan.batch_size
         self.precision = resolve_precision(precision)
         self.timeout = validate_timeout(timeout)
@@ -546,51 +571,122 @@ class DeepMHCIIpro(NewModelPredictorMixin):
             self,
             unique_items: list[tuple[str, str, str]],
             *,
-            use_context: bool) -> list[dict]:
-        payload = {
-            "package_root": str(self.package_root),
-            "use_context": use_context,
-            "reverse": self.reverse,
-            "start_id": self.start_id,
-            "num_models": self.num_models,
-            "batch_size": self.batch_size,
-            "device": self.device,
-            "precision": self.precision,
-            "items": [
-                {"peptide": pep, "allele_key": key, "context": ctx}
-                for pep, key, ctx in unique_items
-            ],
-        }
-        with tempfile.TemporaryDirectory(prefix="mhctools-deepmhciipro-") as tmp:
-            work = Path(tmp)
-            req_path = work / "request.json"
-            resp_path = work / "response.json"
-            req_path.write_text(json.dumps(payload), encoding="utf-8")
-            env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+            use_context: bool,
+            device: str | None = None) -> list[dict]:
+        target_device = self.device if device is None else str(device)
+        script_path = Path(__file__).with_name("deepmhciipro_sidecar.py").resolve()
+        worker_key = (
+            os.path.realpath(self.python),
+            os.path.realpath(str(self.package_root)),
+            bool(use_context),
+            int(self.start_id),
+            int(self.num_models),
+            target_device,
+            self.precision,
+            "PMC",
+        )
+
+        def _start_worker() -> WarmSidecarWorker:
+            work = Path(tempfile.mkdtemp(prefix="mhctools-deepmhciipro-warm-"))
+            env = sidecar_environment(dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
             env.pop("PYTHONPATH", None)
-            run_python_sidecar(
-                "deepmhciipro",
+            command = [
                 self.python,
-                Path(__file__).with_name("deepmhciipro_sidecar.py"),
-                [str(req_path), str(resp_path)],
-                cwd=work,
+                "-c",
+                _OFFLINE_BOOTSTRAP,
+                str(script_path),
+                "--serve",
+                str(self.package_root),
+                "1" if use_context else "0",
+                str(self.start_id),
+                str(self.num_models),
+                target_device,
+                self.precision,
+                "PMC",
+            ]
+            try:
+                return WarmSidecarWorker(
+                    "deepmhciipro",
+                    command,
+                    cwd=work,
+                    environment=env,
+                    cleanup_dir=work,
+                )
+            except Exception:
+                shutil.rmtree(work, ignore_errors=True)
+                raise
+
+        worker = _DEEPMHCIIPRO_WORKER_POOL.get_or_start(worker_key, _start_worker)
+        req_id = uuid4().hex
+        in_path = worker.cwd / f"req_{req_id}.tsv"
+        out_path = worker.cwd / f"resp_{req_id}.npz"
+        try:
+            with in_path.open("w", encoding="utf-8") as handle:
+                for pep, key, ctx in unique_items:
+                    handle.write(f"{pep}\t{key}\t{ctx}\n")
+            response = worker.call(
+                {
+                    "op": "predict",
+                    "input_path": str(in_path),
+                    "output_path": str(out_path),
+                    "batch_size": self.batch_size,
+                    "reverse": self.reverse,
+                },
                 timeout=self.timeout,
-                environment=env,
             )
-            response = json.loads(resp_path.read_text(encoding="utf-8"))
-        rows = response.get("rows")
-        if not isinstance(rows, list) or len(rows) != len(unique_items):
+            if not response.get("ok"):
+                err_msg = str(response.get("error") or "unknown sidecar error")
+                tb = str(response.get("traceback") or "").strip()
+                detail = f"{err_msg}\n{tb}" if tb else err_msg
+                raise RuntimeError(f"deepmhciipro inference failed:\n{detail}")
+            with np.load(out_path, allow_pickle=False) as data:
+                el_scores = data["el_score"].tolist()
+                el_ranks = data["el_rank"].tolist()
+                ba_scores = data["ba_score"].tolist()
+                ba_ranks = data["ba_rank"].tolist()
+                core_starts = data["core_start"].tolist()
+                reverse_flags = data["reverse_binding"].tolist()
+        except RuntimeError:
+            if not worker.is_alive:
+                _DEEPMHCIIPRO_WORKER_POOL.evict(worker_key, worker)
+            raise
+        finally:
+            for temp_file in (in_path, out_path):
+                if temp_file.exists():
+                    with suppress(OSError):
+                        temp_file.unlink()
+
+        if len(el_scores) != len(unique_items):
             raise RuntimeError(
-                f"DeepMHCIIpro worker returned {0 if not isinstance(rows, list) else len(rows)} "
+                f"DeepMHCIIpro worker returned {len(el_scores)} "
                 f"rows for {len(unique_items)} inputs"
             )
-        for row in rows:
-            for key in ("el_score", "el_rank", "ba_score", "ba_rank"):
-                val = float(row[key])
+        rows: list[dict] = []
+        for idx, (pep, _key, _ctx) in enumerate(unique_items):
+            el_score = float(el_scores[idx])
+            el_rank = float(el_ranks[idx])
+            ba_score = float(ba_scores[idx])
+            ba_rank = float(ba_ranks[idx])
+            for metric_name, val in (
+                ("el_score", el_score),
+                ("el_rank", el_rank),
+                ("ba_score", ba_score),
+                ("ba_rank", ba_rank),
+            ):
                 if not math.isfinite(val):
                     raise ValueError(
-                        f"DeepMHCIIpro returned non-finite {key}: {val!r}"
+                        f"DeepMHCIIpro returned non-finite {metric_name}: {val!r}"
                     )
+            core_start = int(core_starts[idx])
+            rows.append({
+                "el_score": el_score,
+                "el_rank": el_rank,
+                "ba_score": ba_score,
+                "ba_rank": ba_rank,
+                "core_start": core_start,
+                "binding_core": pep[core_start:core_start + 9],
+                "reverse_binding": bool(reverse_flags[idx]),
+            })
         return rows
 
     def _score_pairs_detailed(
@@ -644,10 +740,34 @@ class DeepMHCIIpro(NewModelPredictorMixin):
         ]
 
         batch_keys = list(zip(peptide_list, allele_keys, contexts, strict=True))
-        scored_rows = deduplicate_batch(
-            batch_keys,
-            lambda unique: self._run_sidecar(unique, use_context=context_used),
-        )
+
+        def _score_unique(unique: list[tuple[str, str, str]]) -> list[dict]:
+            req_dev = getattr(self, "_requested_device", None)
+            if req_dev is not None:
+                run_plan = plan_execution(
+                    self.capabilities(),
+                    device=req_dev,
+                    num_workers=getattr(self, "_requested_num_workers", "auto"),
+                    batch_size=self.batch_size,
+                    workload_size=len(unique),
+                    predictor_name=type(self).__name__,
+                    log_plan=False,
+                )
+                self.execution_plan = run_plan
+                devices = run_plan.devices
+            else:
+                devices = (self.device,)
+            if len(devices) == 1 and devices[0] == self.device:
+                return self._run_sidecar(unique, use_context=context_used)
+            return shard_across_devices(
+                unique,
+                devices,
+                lambda dev, shard: self._run_sidecar(
+                    shard, use_context=context_used, device=dev
+                ),
+            )
+
+        scored_rows = deduplicate_batch(batch_keys, _score_unique)
 
         variant = "PMC-Context" if context_used else "PMC"
         identity_fields = ModelIdentity(

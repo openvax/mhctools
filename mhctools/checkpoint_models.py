@@ -1,23 +1,33 @@
 """Class I and II predictors with separately verified source and checkpoint releases."""
 
+from contextlib import suppress
 import hashlib
-import json
 import math
 import os
 from pathlib import Path
+import shutil
 import tempfile
+from uuid import uuid4
 
+import numpy as np
 from mhcgnomes import ParseError
 
 from ._validation import normalize_pair_inputs, split_allele_inputs, validate_timeout
 from .allele_formats import checkpoint_allele_key, parse_allele
 from .artifacts import artifact_status, fetch, inference_source
-from .hardware import GIB, PredictorCapabilities, plan_execution, resolve_precision
+from .hardware import (
+    GIB,
+    PredictorCapabilities,
+    plan_execution,
+    resolve_precision,
+    shard_across_devices,
+)
 from .model_bundles import BUNDLES, SOURCES
-from .optional_backend import run_python_sidecar
+from .optional_backend import _OFFLINE_BOOTSTRAP, sidecar_environment
 from .pred import Kind, MeasurementContext, PeptideResult, Prediction, peptide_results_dataframe
 from .process_helpers import resolve_sidecar_python
 from .unsupported_residue import UnsupportedResidueError
+from .warm_worker import WarmSidecarWorker, WarmWorkerPool
 from .wrapper_base import NewModelPredictorMixin, scan_protein_windows
 
 
@@ -27,6 +37,63 @@ PREPIBIND_CHECKPOINTS = {
     "ic50_500": "prepibind_ic50_500_s128_f2.pt",
     "ic50_1000": "prepibind_ic50_1000_s42_f1.pt",
 }
+
+_CHECKPOINT_WORKER_POOL = WarmWorkerPool()
+
+
+def _stage_verified_checkpoint_sources(status, data_dir=None) -> Path:
+    """Copy and SHA-256-verify manifest sources once into a private worker dir."""
+    name = status.name
+    source = inference_source(name, data_dir)
+    work = Path(tempfile.mkdtemp(prefix=f"mhctools-{name}-warm-"))
+    try:
+        # Import only manifest files. Untracked modules and __pycache__ in the
+        # shared cache must never become executable. Leave large weights in place.
+        files = [
+            (source / filename, work / filename, spec)
+            for filename, spec in SOURCES[name].assets.items()
+        ]
+        if name == "mhcprime":
+            # importlib.resources expects the packaged feature and ranking tables.
+            files.extend(
+                (Path(status.path) / filename, work / "src/mhcprime" / filename, spec)
+                for filename, spec in BUNDLES[name].assets.items()
+                if Path(filename).parent == Path("data")
+            )
+        for src, target, spec in files:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            digest = hashlib.sha256()
+            with src.open("rb") as reader, target.open("wb") as writer:
+                for chunk in iter(lambda: reader.read(1024 * 1024), b""):
+                    digest.update(chunk)
+                    writer.write(chunk)
+            if digest.hexdigest() != spec["sha256"]:
+                raise ValueError(
+                    f"Invalid SHA-256 for {src}. Run mhctools fetch {name} --runtime."
+                )
+        return work
+    except Exception:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+
+
+def _write_pairs_tsv(path: Path, pairs) -> None:
+    with path.open("w", encoding="utf-8") as handle:
+        for pep, allele in pairs:
+            handle.write(f"{pep}\t{allele}\n")
+
+
+def _read_scores_npz(path: Path) -> list[tuple[float, float | None]]:
+    with np.load(path, allow_pickle=False) as data:
+        scores = data["scores"].tolist()
+        has_ranks = bool(data["has_ranks"])
+        if has_ranks:
+            ranks = data["ranks"].tolist()
+            return [
+                (float(s), None if math.isnan(r) else float(r))
+                for s, r in zip(scores, ranks, strict=True)
+            ]
+        return [(float(s), None) for s in scores]
 
 
 def run_checkpoint(
@@ -40,56 +107,110 @@ def run_checkpoint(
         device="cpu",
         batch_size=None,
         precision="fp32"):
-    """Run one ordered batch with verified sources and no network or persistent token cache."""
+    """Run one ordered batch on a persistent warm sidecar worker with compact binary IPC."""
     timeout = validate_timeout(timeout)
     name = status.name
     if status.status != "ready":
         raise ValueError(f"{status.detail} Include --runtime to install the inference source.")
-    source = inference_source(name, data_dir)
     variable = name.upper() + "_PYTHON"
     interpreter = resolve_sidecar_python(python, variable)
-    with tempfile.TemporaryDirectory(prefix=f"mhctools-{name}-") as tmp:
-        work = Path(tmp)
-        # Import only manifest files. Untracked modules and __pycache__ in the
-        # shared cache must never become executable. Leave large weights in place.
-        files = [(source / filename, work / filename, spec)
-                 for filename, spec in SOURCES[name].assets.items()]
-        if name == "mhcprime":
-            # importlib.resources expects the packaged feature and ranking tables.
-            files.extend((Path(status.path) / filename, work / "src/mhcprime" / filename, spec)
-                         for filename, spec in BUNDLES[name].assets.items()
-                         if Path(filename).parent == Path("data"))
-        for src, target, spec in files:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            digest = hashlib.sha256()
-            with src.open("rb") as reader, target.open("wb") as writer:
-                for chunk in iter(lambda: reader.read(1024 * 1024), b""):
-                    digest.update(chunk)
-                    writer.write(chunk)
-            if digest.hexdigest() != spec["sha256"]:
-                raise ValueError(f"Invalid SHA-256 for {src}. Run mhctools fetch {name} --runtime.")
-        (work / "pairs.json").write_text(json.dumps(pairs))
-        environment = dict(os.environ, TORCH_FORCE_WEIGHTS_ONLY_LOAD="1",
-                           PYTHONDONTWRITEBYTECODE="1", MPLBACKEND="Agg")
+    resolved_precision = resolve_precision(precision)
+    script_path = Path(__file__).with_name("checkpoint_inference.py").resolve()
+    worker_key = (
+        name,
+        os.path.realpath(interpreter),
+        os.path.realpath(status.path),
+        checkpoint,
+        str(device),
+        resolved_precision,
+        "" if data_dir is None else os.path.realpath(str(data_dir)),
+    )
+
+    def _start_worker() -> WarmSidecarWorker:
+        work = _stage_verified_checkpoint_sources(status, data_dir=data_dir)
+        environment = sidecar_environment(
+            dict(
+                os.environ,
+                TORCH_FORCE_WEIGHTS_ONLY_LOAD="1",
+                PYTHONDONTWRITEBYTECODE="1",
+                MPLBACKEND="Agg",
+            )
+        )
         environment.pop("PYTHONPATH", None)
         environment.pop("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", None)
-        resolved_precision = resolve_precision(precision)
-        sidecar_args = [name, status.path, checkpoint, str(device)]
-        if batch_size is not None or resolved_precision != "fp32":
-            sidecar_args.append("" if batch_size is None else str(batch_size))
-        if resolved_precision != "fp32":
-            sidecar_args.append(resolved_precision)
+        command = [
+            interpreter,
+            "-c",
+            _OFFLINE_BOOTSTRAP,
+            str(script_path),
+            "--serve",
+            name,
+            str(status.path),
+            checkpoint,
+            str(device),
+            resolved_precision,
+        ]
         try:
-            run_python_sidecar(
-                name, interpreter, Path(__file__).with_name("checkpoint_inference.py"),
-                sidecar_args, cwd=work, timeout=timeout, environment=environment)
-        except RuntimeError as error:
-            if "has no pseudosequence" in str(error) or "has no research mapping" in str(error):
-                raise ValueError(str(error).splitlines()[-1] + ". Check the allele against the released HLA table.") from error
+            return WarmSidecarWorker(
+                name,
+                command,
+                cwd=work,
+                environment=environment,
+                cleanup_dir=work,
+            )
+        except Exception:
+            shutil.rmtree(work, ignore_errors=True)
+            raise
+
+    worker = _CHECKPOINT_WORKER_POOL.get_or_start(worker_key, _start_worker)
+    req_id = uuid4().hex
+    in_path = worker.cwd / f"req_{req_id}.tsv"
+    out_path = worker.cwd / f"resp_{req_id}.npz"
+    try:
+        _write_pairs_tsv(in_path, pairs)
+        response = worker.call(
+            {
+                "op": "predict",
+                "input_path": str(in_path),
+                "output_path": str(out_path),
+                "batch_size": batch_size,
+            },
+            timeout=timeout,
+        )
+        if not response.get("ok"):
+            err_msg = str(response.get("error") or "unknown sidecar error")
+            if "has no pseudosequence" in err_msg or "has no research mapping" in err_msg:
+                raise ValueError(
+                    err_msg.splitlines()[-1] + ". Check the allele against the released HLA table."
+                )
+            tb = str(response.get("traceback") or "").strip()
+            detail = f"{err_msg}\n{tb}" if tb else err_msg
             raise RuntimeError(
-                f"{error}\nCheck {variable} or install the runtime with "
-                f"`{interpreter} -m pip install 'mhctools[{name}]'`.") from error
-        output = json.loads((work / "scores.json").read_text())
+                f"{name} inference failed:\n{detail}\nCheck {variable} or install the runtime with "
+                f"`{interpreter} -m pip install 'mhctools[{name}]'`."
+            )
+        output = _read_scores_npz(out_path)
+    except (ValueError,):
+        raise
+    except RuntimeError as error:
+        if not worker.is_alive:
+            _CHECKPOINT_WORKER_POOL.evict(worker_key, worker)
+        if "has no pseudosequence" in str(error) or "has no research mapping" in str(error):
+            raise ValueError(
+                str(error).splitlines()[-1] + ". Check the allele against the released HLA table."
+            ) from error
+        if f"Check {variable}" in str(error):
+            raise
+        raise RuntimeError(
+            f"{error}\nCheck {variable} or install the runtime with "
+            f"`{interpreter} -m pip install 'mhctools[{name}]'`."
+        ) from error
+    finally:
+        for temp_file in (in_path, out_path):
+            if temp_file.exists():
+                with suppress(OSError):
+                    temp_file.unlink()
+
     if len(output) != len(pairs):
         raise ValueError(f"{name} returned {len(output)} scores for {len(pairs)} pairs")
     for score, rank in output:
@@ -132,6 +253,7 @@ class CheckpointPredictor(NewModelPredictorMixin):
             python=None,
             device="auto",
             batch_size="auto",
+            num_workers="auto",
             precision=None):
         self.data_dir = data_dir
         self.python = python
@@ -143,11 +265,15 @@ class CheckpointPredictor(NewModelPredictorMixin):
         plan = plan_execution(
             self.capabilities(),
             device=device,
+            num_workers=num_workers,
             batch_size=batch_size,
             predictor_name=type(self).__name__,
         )
+        self._requested_device = device
+        self._requested_num_workers = num_workers
         self.execution_plan = plan
         self.device = plan.device
+        self.num_workers = plan.num_workers
         self.batch_size = plan.batch_size
         self.precision = resolved_precision
 
@@ -198,15 +324,34 @@ class CheckpointPredictor(NewModelPredictorMixin):
             return []
         status = artifact_status(self.name, self.data_dir)
         keys = list(dict.fromkeys((p, native) for p, _, native in requests))
-        scores = run_checkpoint(
-            status,
+        req_dev = getattr(self, "_requested_device", None)
+        if req_dev is not None:
+            run_plan = plan_execution(
+                self.capabilities(),
+                device=req_dev,
+                num_workers=getattr(self, "_requested_num_workers", "auto"),
+                batch_size=self.batch_size,
+                workload_size=len(keys),
+                predictor_name=type(self).__name__,
+                log_plan=False,
+            )
+            self.execution_plan = run_plan
+            devices = run_plan.devices
+        else:
+            devices = (self.device,)
+        scores = shard_across_devices(
             keys,
-            self.checkpoint,
-            python=self.python,
-            data_dir=self.data_dir,
-            device=self.device,
-            batch_size=self.batch_size,
-            precision=self.precision,
+            devices,
+            lambda dev, shard: run_checkpoint(
+                status,
+                shard,
+                self.checkpoint,
+                python=self.python,
+                data_dir=self.data_dir,
+                device=dev,
+                batch_size=self.batch_size,
+                precision=self.precision,
+            ),
         )
         indexed = dict(zip(keys, scores, strict=True))
         context = MeasurementContext(estimate_type="ml_predicted", score_semantics=self.semantics)
@@ -270,9 +415,11 @@ class MHCPrime(CheckpointPredictor):
     def capabilities(cls) -> PredictorCapabilities:
         return PredictorCapabilities(
             supported_backends=("cuda", "mps", "cpu"),
+            supports_multi_gpu=True,
             min_vram_bytes=2 * GIB,
             host_ram_per_worker_bytes=2 * GIB,
-            default_batch_size_by_backend=(("cuda", 1024), ("mps", 512), ("cpu", 256)),
+            default_batch_size_by_backend=(("cuda", 4096), ("mps", 1024), ("cpu", 256)),
+            multi_gpu_min_workload=10_000,
         )
 
 
@@ -290,7 +437,7 @@ class HLAIIPred(CheckpointPredictor):
     device : str, default "auto"
         PyTorch device passed to the isolated runtime.
     batch_size : int or "auto", default "auto"
-        Inference batch size (512 on CUDA, 256 on MPS, 128 on CPU).
+        Inference batch size (2048 on CUDA, 512 on MPS, 128 on CPU).
     """
 
     name = "hlaiipred"
@@ -303,9 +450,11 @@ class HLAIIPred(CheckpointPredictor):
     def capabilities(cls) -> PredictorCapabilities:
         return PredictorCapabilities(
             supported_backends=("cuda", "mps", "cpu"),
+            supports_multi_gpu=True,
             min_vram_bytes=2 * GIB,
             host_ram_per_worker_bytes=2 * GIB,
-            default_batch_size_by_backend=(("cuda", 512), ("mps", 256), ("cpu", 128)),
+            default_batch_size_by_backend=(("cuda", 2048), ("mps", 512), ("cpu", 128)),
+            multi_gpu_min_workload=10_000,
         )
 
 
@@ -325,7 +474,7 @@ class PREpiBind(CheckpointPredictor):
     device : str, default "auto"
         PyTorch device passed to the isolated runtime (CUDA or CPU).
     batch_size : int or "auto", default "auto"
-        Inference batch size (256 on CUDA, 64 on CPU).
+        Inference batch size (512 on CUDA, 64 on CPU).
     """
 
     name = "prepibind"
@@ -338,9 +487,11 @@ class PREpiBind(CheckpointPredictor):
     def capabilities(cls) -> PredictorCapabilities:
         return PredictorCapabilities(
             supported_backends=("cuda", "cpu"),
+            supports_multi_gpu=True,
             min_vram_bytes=4 * GIB,
             host_ram_per_worker_bytes=4 * GIB,
-            default_batch_size_by_backend=(("cuda", 256), ("cpu", 64)),
+            default_batch_size_by_backend=(("cuda", 512), ("cpu", 64)),
+            multi_gpu_min_workload=5_000,
         )
 
     def __init__(
@@ -352,6 +503,7 @@ class PREpiBind(CheckpointPredictor):
             python=None,
             device="auto",
             batch_size="auto",
+            num_workers="auto",
             precision=None):
         if mode not in PREPIBIND_CHECKPOINTS:
             raise ValueError(f"Choose a PREpiBind mode from {sorted(PREPIBIND_CHECKPOINTS)}")
@@ -365,6 +517,7 @@ class PREpiBind(CheckpointPredictor):
             python=python,
             device=device,
             batch_size=batch_size,
+            num_workers=num_workers,
             precision=precision,
         )
 
@@ -376,24 +529,27 @@ class PREpiBind(CheckpointPredictor):
 
 
 def prepibind_ms(
-        alleles, *, data_dir=None, python=None, device="auto", batch_size="auto", precision=None):
+        alleles, *, data_dir=None, python=None, device="auto",
+        batch_size="auto", num_workers="auto", precision=None):
     return PREpiBind(
         alleles, mode="ms", data_dir=data_dir, python=python,
-        device=device, batch_size=batch_size, precision=precision,
+        device=device, batch_size=batch_size, num_workers=num_workers, precision=precision,
     )
 
 
 def prepibind_ic50_500(
-        alleles, *, data_dir=None, python=None, device="auto", batch_size="auto", precision=None):
+        alleles, *, data_dir=None, python=None, device="auto",
+        batch_size="auto", num_workers="auto", precision=None):
     return PREpiBind(
         alleles, mode="ic50_500", data_dir=data_dir, python=python,
-        device=device, batch_size=batch_size, precision=precision,
+        device=device, batch_size=batch_size, num_workers=num_workers, precision=precision,
     )
 
 
 def prepibind_ic50_1000(
-        alleles, *, data_dir=None, python=None, device="auto", batch_size="auto", precision=None):
+        alleles, *, data_dir=None, python=None, device="auto",
+        batch_size="auto", num_workers="auto", precision=None):
     return PREpiBind(
         alleles, mode="ic50_1000", data_dir=data_dir, python=python,
-        device=device, batch_size=batch_size, precision=precision,
+        device=device, batch_size=batch_size, num_workers=num_workers, precision=precision,
     )
