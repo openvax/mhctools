@@ -535,6 +535,11 @@ if TYPE_CHECKING:
         SPEARMINT_Stage2 as SPEARMINT_Stage2,
         normalize_spearmint_allele as normalize_spearmint_allele,
     )
+    from .tlstab import (
+        TLStab as TLStab,
+        TLStabResult as TLStabResult,
+        normalize_tlstab_allele as normalize_tlstab_allele,
+    )
     from .mhcflurry import (
         MHCflurry as MHCflurry,
         MHCflurry_Affinity as MHCflurry_Affinity,
@@ -901,6 +906,9 @@ _LAZY_IMPORTS = {
     "SPEARMINTResult": (".spearmint", "SPEARMINTResult"),
     "SPEARMINT_Stage2": (".spearmint", "SPEARMINT_Stage2"),
     "normalize_spearmint_allele": (".spearmint", "normalize_spearmint_allele"),
+    "TLStab": (".tlstab", "TLStab"),
+    "TLStabResult": (".tlstab", "TLStabResult"),
+    "normalize_tlstab_allele": (".tlstab", "normalize_tlstab_allele"),
     "MHCflurry": (".mhcflurry", "MHCflurry"),
     "MHCflurry_Affinity": (".mhcflurry", "MHCflurry_Affinity"),
     "MHCflurry_Processing": (".mhcflurry", "MHCflurry_Processing"),
@@ -951,7 +959,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.52.32"
+__version__ = "4.52.33"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

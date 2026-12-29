@@ -59,7 +59,7 @@ The DTU downloads ([NetMHCpan](predictors/binding.md#netmhcpan), [NetMHC](predic
 email, affiliation and acceptance, then sends a private link, so those
 installations stay `manual` in `mhctools ls` and `fetch` will not install them.
 
-[NetCleave](predictors/processing.md#netcleave) and [TLimmuno2](predictors/immunogenicity.md#tlimmuno2) publish no license at all. mhctools can fetch a
+[NetCleave](predictors/processing.md#netcleave), [TLimmuno2](predictors/immunogenicity.md#tlimmuno2), and [TLStab](predictors/binding.md#tlstab) publish no license at all. mhctools can fetch a
 pinned snapshot, but only after `--accept-license`; the recorded manifest says
 `"license": "none published"`.
 

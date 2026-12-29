@@ -106,6 +106,7 @@ _NO_RUNTIME_PROBE = {
     "phagescout": "PhageScout profile loading is not probed",
     "spearmint": "SPEARMINT PyTorch model loading is not probed automatically",
     "spearmint-stage2": "SPEARMINT Stage 2 PyTorch model loading is not probed automatically",
+    "tlstab": "TLStab PyTorch model loading is not probed automatically",
     "tulip": "TULIP's isolated transformer runtime is not probed",
 }
 

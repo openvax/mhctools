@@ -310,6 +310,26 @@ _SNAPSHOTS = {
         environment_variable="TLIMMUNO2_HOME",
         checkout_names=("TLimmuno2",),
     ),
+    "tlstab": _Snapshot(
+        repository="https://github.com/KavrakiLab/TL-MHC.git",
+        revision="ec58087383f59f8afa9c1e8fbc8c5bb68e752ccb",
+        sparse_paths=(
+            "/TLStab/models/weights/TLStab_*.pt",
+            "/TLStab/misc/updated_pseudosequences.csv",
+        ),
+        sparse_cone=False,
+        required_paths=(
+            "TLStab/misc/updated_pseudosequences.csv",
+            *(f"TLStab/models/weights/TLStab_{fold}.pt" for fold in range(1, 11)),
+        ),
+        license_url=(
+            "https://github.com/KavrakiLab/TL-MHC/tree/"
+            "ec58087383f59f8afa9c1e8fbc8c5bb68e752ccb"),
+        acceptance_required=True,
+        unlicensed=True,
+        environment_variable="TLSTAB_HOME",
+        checkout_names=("TL-MHC", "TLStab"),
+    ),
     "tulip": _Snapshot(
         repository="https://github.com/barthelemymp/TULIP-TCR.git",
         revision="798fab97a3b13d08dcbfc381ea643e8dc14297c2",
