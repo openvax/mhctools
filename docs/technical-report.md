@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.52.33 · 2026-12-29**
+**MHCTools 4.52.34 · 2026-12-29**
 
 ## Composition and occurrence identity
 
@@ -500,6 +500,29 @@ screened them against all 17 pinned PREpiBind tables (63,146 unique peptides,
 `classify_ic50_threshold()` encode these exact censoring-bound, peptide/protein
 9-mer, and study/donor provenance checks so future post-export human class II
 IC50 cohorts can be audited reproducibly before any model scoring.
+
+## NetMHCpan and NetMHCIIpan protein context
+
+MHCTools 4.52.34 uses [source-protein context](predictors/binding.md#protein-context-for-class-i-and-class-ii)
+for NetMHCpan 4.2c and later 4.2 builds and NetMHCIIpan 4.3 when flanks
+are available. Earlier wrappers discarded these inputs. The
+[class I study](https://doi.org/10.3389/fimmu.2025.1616113) found an
+improvement for eluted ligands that did not carry over to CD8 epitope
+prediction. The [class II study](https://doi.org/10.1126/sciadv.adj6367)
+found gains for eluted ligands at DR, DP and DQ, largest at DQ. Its CD4
+epitope benchmark used no context. The calibrated class I composite
+continues to use its original peptide-only NetMHCpan inputs.
+
+The adapters key predictions by peptide and the 12 residues spanning
+its two boundaries. They map native row positions within each file back
+to the corresponding input before expanding repeats. NetMHCIIpan builds
+before 4.3j require a numeric target between peptide and context. The
+adapter supplies an unused placeholder. Newer builds and NetMHCpan 4.2c+
+accept the two columns directly. Regression tests compare scores, ranks
+and affinity estimates with native FASTA scans of human preproinsulin
+(UniProt P01308, residues 12–32), including both termini. Local validation
+used 4.2c, 4.2e and 4.3e. The 4.3k format is covered by an offline fixture
+pending validation with that executable.
 
 ## Uncataloged IPD-MHC alleles and percentile-rank calibration
 

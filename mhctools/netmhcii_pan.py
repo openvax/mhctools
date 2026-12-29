@@ -19,7 +19,7 @@ import subprocess
 from ._validation import validate_timeout
 from .allele_formats import format_allele, netmhciipan_allele_name
 
-from .base_commandline_predictor import BaseCommandlinePredictor
+from .netmhc_pan_base import NetMHCPanBase
 from .mhcseqs_alleles import resolve_netmhciipan_allele
 from .parsing import (
     parse_netmhciipan43_stdout,
@@ -32,7 +32,7 @@ from .pred import Kind
 logger = logging.getLogger(__name__)
 
 
-class NetMHCIIpanBase(BaseCommandlinePredictor):
+class NetMHCIIpanBase(NetMHCPanBase):
     """Shared base class for NetMHCIIpan 3.x and 4.x class II predictors.
 
     Handles class II allele formatting and common NetMHCIIpan command-line
@@ -67,8 +67,7 @@ class NetMHCIIpanBase(BaseCommandlinePredictor):
             parse_to_preds_fn=None,
             num_workers=None,
             rank_calibrator=None):
-        BaseCommandlinePredictor.__init__(
-            self,
+        super().__init__(
             program_name=program_name,
             alleles=alleles,
             default_peptide_lengths=default_peptide_lengths,
@@ -345,6 +344,7 @@ class NetMHCIIpan43(NetMHCIIpanBase):
     both ``Kind.pMHC_affinity`` and ``Kind.pMHC_presentation`` in one run.
     """
     predictor_version = "4.3"
+    uses_flanking_sequences = True
     supports_mhcseqs_fallback = True
     _mhcseqs_uses_allname = False
     _mhcseqs_tool = "netmhciipan"

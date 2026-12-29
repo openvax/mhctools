@@ -1107,8 +1107,8 @@ class Panel(NewModelPredictorMixin):
                 options = self._step_kwargs(
                     bound,
                     materialized_kwargs,
-                    n_flanks=None if batch_refs else n_flanks,
-                    c_flanks=None if batch_refs else c_flanks,
+                    n_flanks=n_flanks if uses_flanks else None,
+                    c_flanks=c_flanks if uses_flanks else None,
                 )
                 if materialized_peptides:
                     results, cache = predict_peptide_batch(

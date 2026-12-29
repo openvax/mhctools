@@ -1,0 +1,159 @@
+"""DTU context input, row identity, and parity with native protein scans."""
+
+import subprocess
+import sys
+
+import pytest
+
+from mhctools import NetMHCpan41, NetMHCpan42, NetMHCIIpan43, Panel, netmhc_context
+from .common import require_executable
+
+# Human insulin precursor, UniProt P01308, residues 12-32.
+INSULIN = "ALLALWGPDPAAAFVNQHLCG"
+CLASS_I = "ALWGPDPAAAF"
+CLASS_II = "ALWGPDPAAAFVNQH"
+
+
+def test_context_encodes_both_cleavage_boundaries_in_source_order():
+    assert netmhc_context(CLASS_I, "LLPLLALL", "VNQHLC") == "ALLALWAAFVNQ"
+    assert netmhc_context(CLASS_II, "L", "LC") == "XXLALWNQHLCX"
+    assert netmhc_context(CLASS_I, "", "") == "XXXALWAAFXXX"
+    with pytest.raises(ValueError, match="n_flank"):
+        netmhc_context(CLASS_I, "L L", "VNQ")
+
+
+def context_program(tmp_path, version, fault=None):
+    """Offline DTU command contract. Reverse the responses to test Pos-based joins."""
+    executable = tmp_path / "predictor"
+    executable.write_text(f"#!{sys.executable}\nversion = {version!r}\nfault = {fault!r}\n" + """
+from pathlib import Path
+import sys
+
+args = sys.argv[1:]
+first = version.startswith('4.2')
+print('#', 'NetMHCpan' if first else 'NetMHCIIpan', 'version', version)
+if '-listMHC' in args or '-list' in args:
+    print('HLA-A02:01' if first else 'DRB1_0101')
+    sys.exit()
+allele = args[args.index('-a') + 1]
+rows = Path(args[args.index('-f') + 1]).read_text().splitlines()
+context = '-context' in args
+print('# Prediction Mode: EL' + (' with Context' if context and fault != 'mode' else ''))
+print('--------')
+print('Pos MHC Peptide Core Identity Score_EL %Rank_EL')
+print('--------')
+for pos, row in reversed(list(enumerate(rows, 1))):
+    if context:
+        assert '-p' not in args and args.count('-inptype') == 1
+        inptype = args[args.index('-inptype') + 1]
+        if version == '4.3e':
+            assert inptype == '1'
+            peptide, target, sequence = row.split()
+            assert float(target) == -1
+        else:
+            assert inptype == '2'
+            peptide, sequence = row.split()
+        assert len(sequence) == 12
+        assert sequence[3:9] == peptide[:3] + peptide[-3:]
+        score = {'ALL': 0.12, 'XXL': 0.23, 'XXX': 0.34}.get(sequence[:3], 0.56)
+    else:
+        assert ('-p' in args if first else args[args.index('-inptype') + 1] == '1')
+        peptide, = row.split()
+        score = 0.45
+    if fault == 'missing' and pos == 2:
+        continue
+    print(1 if fault == 'duplicate' else pos, allele, peptide, peptide[:9], 'Sequence', score, '1.0')
+""")
+    executable.chmod(0o700)
+    return str(executable)
+
+
+@pytest.mark.parametrize("version", ["4.2c", "4.2e", "4.3e", "4.3j", "4.3k"])
+def test_context_input_formats_duplicate_rows_and_plain_calls(tmp_path, version):
+    if version.startswith("4.2"):
+        cls, allele, peptide, name = NetMHCpan42, "HLA-A*02:01", CLASS_I, "netmhcpan"
+    else:
+        cls, allele, peptide, name = NetMHCIIpan43, "HLA-DRB1*01:01", CLASS_II, "netmhciipan"
+    predictor = cls(alleles=[allele], program_name=context_program(tmp_path, version),
+                    mode="elution_score")
+    predictor.max_peptides_per_file = 2
+    flanks = ["ALL", "L", "LLALL", "", "L"]
+    rows = predictor.predict([peptide] * len(flanks), n_flanks=iter(flanks))
+    assert [r.presentation.score for r in rows] == [0.12, 0.23, 0.12, 0.34, 0.23]
+    assert [r.presentation.n_flank for r in rows] == flanks
+    assert all(r.presentation.model_name == name + "_context" for r in rows)
+    assert all(r.presentation.software_version == version for r in rows)
+    assert all(r.presentation.predictor_version == version for r in rows)
+
+    windows, refs = predictor.predict_proteins_with_references(
+        {"native": "ALL" + peptide, "isolated": peptide}, [len(peptide)], [peptide])
+    assert windows["native"][3].presentation.score == 0.12
+    assert windows["native"][3].offset == 3
+    assert windows["isolated"][0].presentation.score == 0.34
+    assert refs[peptide].presentation.model_name == name
+    assert refs[peptide].presentation.score == 0.45
+    assert [r.presentation.score for r in predictor.predict([peptide, peptide])] == [0.45, 0.45]
+
+
+def test_unsupported_context_fails_before_prediction(tmp_path):
+    program = context_program(tmp_path, "4.2c")
+    kwargs = dict(alleles=["HLA-A*02:01"], program_name=program)
+    with pytest.raises(ValueError, match="does not support flanking"):
+        NetMHCpan41(**kwargs).predict([CLASS_I], n_flanks=["ALL"])
+    with pytest.raises(ValueError, match="one entry per peptide"):
+        NetMHCpan42(**kwargs).predict([CLASS_I], c_flanks=[])
+    with pytest.raises(ValueError, match="context"):
+        NetMHCpan42(**kwargs, extra_flags=["-context"])
+    for flag in ("-neo", "-pathogen", "-inptype"):
+        with pytest.raises(ValueError, match="incompatible"):
+            NetMHCpan42(**kwargs, extra_flags=[flag]).predict(CLASS_I, c_flanks=["VNQ"])
+
+
+def test_mixed_panel_only_forwards_context_to_capable_steps(tmp_path):
+    kwargs = dict(alleles=["HLA-A*02:01"], mode="elution_score",
+                  program_name=context_program(tmp_path, "4.2c"))
+    panel = Panel([("old", NetMHCpan41(**kwargs)), ("current", NetMHCpan42(**kwargs))])
+    result, = panel.predict([CLASS_I], n_flanks=["ALL"], c_flanks=["VNQ"])
+    assert [(p.model_name, p.score) for p in result.preds] == [
+        ("netmhcpan", 0.45), ("netmhcpan_context", 0.12)]
+
+
+@pytest.mark.parametrize("fault,reason", [
+    ("mode", "did not report"),
+    ("duplicate", "Duplicate"),
+    ("missing", "Missing"),
+])
+def test_rejects_incomplete_or_misaligned_context_output(tmp_path, fault, reason):
+    program = context_program(tmp_path, "4.2e", fault)
+    predictor = NetMHCpan42(alleles=["HLA-A*02:01"], program_name=program, mode="elution_score")
+    with pytest.raises(ValueError, match=reason):
+        predictor.predict([CLASS_I, CLASS_I], n_flanks=["ALL", "L"])
+
+
+@pytest.mark.requires_external_tool
+@pytest.mark.parametrize("cls,program,allele,length,length_flag", [
+    (NetMHCpan42, "netMHCpan-4.2", "HLA-A02:01", 11, "-l"),
+    (NetMHCIIpan43, "netMHCIIpan-4.3", "DRB1_0101", 15, "-length"),
+])
+def test_context_matches_native_fasta(tmp_path, cls, program, allele, length, length_flag):
+    require_executable(program, args=("-h",))
+    protein = tmp_path / "insulin.fa"
+    protein.write_text(f">insulin\n{INSULIN}\n")
+    predictor = cls(alleles=[allele], program_name=program, mode="binding_affinity")
+    output = subprocess.check_output(
+        [program, "-context", "-BA", "-a", allele, length_flag, str(length), "-f", str(protein)],
+        text=True)
+    expected = predictor.parse_to_preds_fn(output)
+    windows = predictor.predict_proteins({"insulin": INSULIN}, [length])["insulin"]
+    assert len(windows) == len(INSULIN) - length + 1
+    assert len(expected) == 2 * len(windows)
+    for native in expected:
+        row = windows[native.offset]
+        assert row.peptide == native.peptide
+        assert row.source_sequence_name == "insulin"
+        pred, = row.filter(kind=native.kind)
+        assert pred.score == pytest.approx(native.score, abs=1e-6)
+        assert pred.percentile_rank == native.percentile_rank
+        assert pred.value == native.value
+        assert pred.n_flank == INSULIN[max(0, native.offset - 3):native.offset]
+        assert pred.c_flank == INSULIN[native.offset + length:native.offset + length + 3]
