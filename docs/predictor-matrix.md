@@ -22,6 +22,7 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 | [NetMHCcons](predictors/binding.md#netmhccons) | I | peptides + alleles |
 | [NetMHCIIpan 4.3 / 4.1 / 4.0 / 3.x](predictors/binding.md#netmhciipan) | II | peptides + alleles |
 | [NetMHCstabpan](predictors/binding.md#netmhcstabpan) | I | peptides + alleles |
+| [SPEARMINT](predictors/binding.md#spearmint) | I | 8-15mer peptides + full MHC class I sequences (optional assay & temperature) |
 | [MHCflurry](predictors/binding.md#mhcflurry) | I | peptides + alleles (flanks optional) |
 | [Class1Presentation](predictors/binding.md#class1presentation) | I | peptides + alleles (optional flanks and alt_tpm) |
 | [BigMHC](predictors/binding.md#bigmhc) | I | peptides + alleles |
@@ -102,6 +103,15 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 - Default scanning lengths: (none; pass lengths)
 - Installation: your licensed DTU install
 - License: dtu
+
+### SPEARMINT
+
+- Python classes: `SPEARMINT`, `SPEARMINT_Stage2`
+- CLI names: `spearmint`, `spearmint-stage2`
+- Prediction kinds: `pMHC_stability`
+- Default scanning lengths: 8-12 (8-15 supported)
+- Installation: `mhctools fetch spearmint` + PyTorch (no transformers or safetensors required)
+- License: open
 
 ### MHCflurry
 

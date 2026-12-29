@@ -153,7 +153,7 @@ that `kind_support()` reports for each kind, which can differ by mode.
 | `NetMHCpan4_BA`, `NetMHCpan3`, `NetMHCpan28`, `NetMHC3`, `NetMHC4`, `NetMHCcons` | `pMHC_affinity` | `single_allele` | `I` |
 | `NetMHCIIpan43`, `NetMHCIIpan4`, `NetMHCIIpan4_EL` | `pMHC_presentation` | `single_allele` | `II` |
 | `NetMHCIIpan43_BA`, `NetMHCIIpan4_BA`, `NetMHCIIpan3` | `pMHC_affinity` | `single_allele` | `II` |
-| `NetMHCstabpan` | `pMHC_stability` | `single_allele` | `I` |
+| `NetMHCstabpan`, `SPEARMINT`, `SPEARMINT_Stage2` | `pMHC_stability` | `single_allele` | `I` |
 | `SMM`, `SMMPMBEC`, `RandomBindingPredictor` | `pMHC_affinity` | `single_allele` | `I` |
 | `MHCflurry`, `MHCflurry_Affinity` | `pMHC_affinity` | `single_allele` | `I` |
 | `MHCflurry` haplotype mode | `pMHC_presentation` | `haplotype` | `I` |

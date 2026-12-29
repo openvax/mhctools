@@ -101,6 +101,8 @@ _PREDICTORS = {
     "netmhciipan43-el": _LazyPredictor(".netmhcii_pan", "NetMHCIIpan43_EL"),
     "netmhccons": _LazyPredictor(".netmhc_cons", "NetMHCcons"),
     "netmhcstabpan": _LazyPredictor(".netmhcstabpan", "NetMHCstabpan"),
+    "spearmint": _LazyPredictor(".spearmint", "SPEARMINT"),
+    "spearmint-stage2": _LazyPredictor(".spearmint", "SPEARMINT_Stage2"),
     "bigmhc": _LazyPredictor(".bigmhc", "BigMHC"),
     "bigmhc-el": _LazyPredictor(".bigmhc", "BigMHC_EL"),
     "bigmhc-im": _LazyPredictor(".bigmhc", "BigMHC_IM"),
@@ -163,7 +165,7 @@ _PREDICTORS = {
 _HEAVY_PREDICTORS = frozenset((
     "bigmhc", "bigmhc-el", "bigmhc-im", "caphla", "caphla-ba", "caphla-el",
     "deepmhciipro", "deepmhciipro-el", "deepmhciipro-ba", "deepmhciipro-epi",
-    "graph-pmhc", "aegis",
+    "graph-pmhc", "aegis", "spearmint", "spearmint-stage2",
     "mhcflurry", "mhcflurry-affinity", "mhcflurry-processing",
     "class1-processing", "class1-presentation",
 ))

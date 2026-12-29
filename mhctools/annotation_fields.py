@@ -113,6 +113,8 @@ PREDICTOR_DEFAULT_FIELDS = {
     "class1-presentation": ("presentation", "affinity", "processing", "tap_transport"),
     # pMHC stability
     "netmhcstabpan": ("stability",),
+    "spearmint": ("stability",),
+    "spearmint-stage2": ("stability",),
     # Antigen processing
     "mhcflurry-processing": ("processing",),
     "class1-processing": ("processing", "tap_transport"),

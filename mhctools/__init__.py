@@ -523,6 +523,12 @@ if TYPE_CHECKING:
         AEGISResult as AEGISResult,
         normalize_aegis_allele as normalize_aegis_allele,
     )
+    from .spearmint import (
+        SPEARMINT as SPEARMINT,
+        SPEARMINTResult as SPEARMINTResult,
+        SPEARMINT_Stage2 as SPEARMINT_Stage2,
+        normalize_spearmint_allele as normalize_spearmint_allele,
+    )
     from .mhcflurry import (
         MHCflurry as MHCflurry,
         MHCflurry_Affinity as MHCflurry_Affinity,
@@ -881,6 +887,10 @@ _LAZY_IMPORTS = {
     "AEGIS": (".aegis", "AEGIS"),
     "AEGISResult": (".aegis", "AEGISResult"),
     "normalize_aegis_allele": (".aegis", "normalize_aegis_allele"),
+    "SPEARMINT": (".spearmint", "SPEARMINT"),
+    "SPEARMINTResult": (".spearmint", "SPEARMINTResult"),
+    "SPEARMINT_Stage2": (".spearmint", "SPEARMINT_Stage2"),
+    "normalize_spearmint_allele": (".spearmint", "normalize_spearmint_allele"),
     "MHCflurry": (".mhcflurry", "MHCflurry"),
     "MHCflurry_Affinity": (".mhcflurry", "MHCflurry_Affinity"),
     "MHCflurry_Processing": (".mhcflurry", "MHCflurry_Processing"),
@@ -931,7 +941,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.52.24"
+__version__ = "4.52.25"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;
