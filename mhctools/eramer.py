@@ -550,13 +550,10 @@ class ERAMER(AlleleFreePredictor):
         return self._weights_by_length
 
     def _ensure_matrices(self) -> dict[int, np.ndarray]:
-        if self._weights_by_length is None:
-            if self._pwm_matrices is None:
-                self._pwm_matrices = load_pwm_matrices(self.pwm_path)
-            return self._pwm_matrices
-        if self._pwm_matrices is None or self._pwm_matrices_source is not self._weights_by_length:
-            self._pwm_matrices = build_eramer_pwm_matrices(self._weights_by_length)
-            self._pwm_matrices_source = self._weights_by_length
+        weights = self._ensure_loaded()
+        if self._pwm_matrices is None or self._pwm_matrices_source is not weights:
+            self._pwm_matrices = build_eramer_pwm_matrices(weights)
+            self._pwm_matrices_source = weights
         return self._pwm_matrices
 
     def _check_peptides(self, peptides):
