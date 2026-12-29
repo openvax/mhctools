@@ -402,13 +402,13 @@ def test_pytorch_predictors_auto_plan_execution(monkeypatch, tmp_path):
     aegis_cuda = AEGIS(["HLA-DRB1*01:01"], aegis_path=aegis_home, seeds=(0,))
     assert aegis_cuda.device == "cuda:0" and aegis_cuda.batch_size == 2048
     dmhc_cuda = DeepMHCIIpro(["HLA-DRB1*01:01"], deepmhciipro_home=dmhc_home)
-    assert dmhc_cuda.device == "cuda:0" and dmhc_cuda.batch_size == 1024
+    assert dmhc_cuda.device == "cuda:0" and dmhc_cuda.batch_size == 4096
     prime_cuda = MHCPrime(["HLA-A*02:01"])
-    assert prime_cuda.device == "cuda:0" and prime_cuda.batch_size == 1024
+    assert prime_cuda.device == "cuda:0" and prime_cuda.batch_size == 4096
     hlaii_cuda = HLAIIPred(["HLA-DRB1*01:01"])
-    assert hlaii_cuda.device == "cuda:0" and hlaii_cuda.batch_size == 512
+    assert hlaii_cuda.device == "cuda:0" and hlaii_cuda.batch_size == 2048
     prepi_cuda = PREpiBind(["HLA-DRB1*01:01"])
-    assert prepi_cuda.device == "cuda:0" and prepi_cuda.batch_size == 256
+    assert prepi_cuda.device == "cuda:0" and prepi_cuda.batch_size == 512
 
     # Apple Silicon MPS host picks MPS for MPS-safe models and CPU for PREpiBind.
     monkeypatch.setattr("mhctools.hardware.detect_hardware", lambda **kw: mps_hw)
@@ -416,7 +416,7 @@ def test_pytorch_predictors_auto_plan_execution(monkeypatch, tmp_path):
     assert CapHLA(["HLA-A*02:01"], caphla_path=str(caphla_home)).batch_size == 1024
     assert GraphPMHC(["HLA-DRB1*01:01"], graph_pmhc_path=graph_home).batch_size == 128
     assert AEGIS(["HLA-DRB1*01:01"], aegis_path=aegis_home, seeds=(0,)).batch_size == 1024
-    assert DeepMHCIIpro(["HLA-DRB1*01:01"], deepmhciipro_home=dmhc_home).batch_size == 512
+    assert DeepMHCIIpro(["HLA-DRB1*01:01"], deepmhciipro_home=dmhc_home).batch_size == 1024
     assert MHCPrime(["HLA-A*02:01"]).device == "mps"
     assert HLAIIPred(["HLA-DRB1*01:01"]).device == "mps"
     prepi_mps = PREpiBind(["HLA-DRB1*01:01"])
