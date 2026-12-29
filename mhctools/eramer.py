@@ -38,17 +38,20 @@ tested snapshot with ``mhctools fetch eramer``, or point at a manual checkout
 with ``ERAMER_HOME`` (or pass ``eramer_home=`` / ``pwm_path=``).
 
 Upstream: https://github.com/aalokaily/ERAMER
-Cite: Al-okaily et al., Comput. Biol. Med. 2024 — "ERAMER: A novel in silico
-tool for prediction of ERAP1 enzyme trimming".
+Cite: Al-okaily et al., *J. Immunol. Methods* 2024 (PMID 38925438) —
+"ERAMER: A novel in silico tool for prediction of ERAP1 enzyme trimming".
 """
 
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 import os
 import posixpath
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+
+import numpy as np
 
 from ._validation import scan_lengths, validate_flank_length
 from .artifacts import resolve_artifact_path
@@ -71,11 +74,21 @@ ERAMER_MAX_PRECURSOR_LENGTH = 16
 DEFAULT_ERAMER_PRECURSOR_OVERHANGS = (3, 4)
 _PWM_LENGTHS = tuple(range(
     ERAMER_MIN_PRECURSOR_LENGTH, ERAMER_MAX_PRECURSOR_LENGTH + 1))
-_VALID_AMINO_ACIDS = frozenset("ACDEFGHIKLMNPQRSTVWY")
+_AA_ORDER = "ACDEFGHIKLMNPQRSTVWY"
+_AA_TO_INDEX = {aa: idx for idx, aa in enumerate(_AA_ORDER)}
+_VALID_AMINO_ACIDS = frozenset(_AA_ORDER)
 _AGGREGATIONS = ("mean", "max")
+
+_AA_ASCII_LUT = np.full(256, -1, dtype=np.int16)
+for _aa, _idx in _AA_TO_INDEX.items():
+    _AA_ASCII_LUT[ord(_aa)] = _idx
+_AA_ASCII_LUT.setflags(write=False)
+
+_POS_ARANGES: dict[int, np.ndarray] = {}
 
 
 _PWM_CACHE: dict[tuple[str, int, int, int, int, int], dict[int, dict[str, tuple[float, ...]]]] = {}
+_PWM_MATRIX_CACHE: dict[tuple[str, int, int, int, int, int], dict[int, np.ndarray]] = {}
 _XLSX_MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _XLSX_OFFICE_REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _XLSX_PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -249,6 +262,118 @@ def load_pwm(pwm_path):
     }
 
 
+def build_eramer_pwm_matrices(
+        weights_by_length: Mapping[int, Mapping[str, Sequence[float]]]) -> dict[int, np.ndarray]:
+    """Pack a per-length ERAMER PWM dict into dense ``(20, L)`` ``float64`` matrices.
+
+    Rows follow canonical alphabetical amino-acid order (``ACDEFGHIKLMNPQRSTVWY``)
+    matching ``_AA_ASCII_LUT``. Missing rows in minimal synthetic PWMs are left
+    as ``NaN`` so invalid lookups fail rather than silently contributing zero.
+    """
+    matrices: dict[int, np.ndarray] = {}
+    for length, aa_map in weights_by_length.items():
+        mat = np.full((len(_AA_ORDER), int(length)), np.nan, dtype=np.float64)
+        for aa, weights in aa_map.items():
+            idx = _AA_TO_INDEX.get(str(aa).upper())
+            if idx is not None:
+                mat[idx, :] = np.asarray(weights, dtype=np.float64)
+        mat.setflags(write=False)
+        matrices[int(length)] = mat
+    return matrices
+
+
+def load_pwm_matrices(pwm_path) -> dict[int, np.ndarray]:
+    """Load and cache dense ``(20, L)`` ``float64`` ERAMER PWM matrices."""
+    resolved = os.path.realpath(os.path.expanduser(str(pwm_path)))
+    stat_key = None
+    try:
+        st = os.stat(resolved)
+        stat_key = (resolved, st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+        cached = _PWM_MATRIX_CACHE.get(stat_key)
+        if cached is not None:
+            return cached
+    except OSError:
+        stat_key = None
+
+    matrices = build_eramer_pwm_matrices(load_pwm(resolved))
+    if stat_key is not None:
+        _PWM_MATRIX_CACHE[stat_key] = matrices
+    return matrices
+
+
+def _pos_arange(length: int) -> np.ndarray:
+    arr = _POS_ARANGES.get(length)
+    if arr is None:
+        arr = np.arange(length, dtype=np.intp)[None, :]
+        arr.setflags(write=False)
+        _POS_ARANGES[length] = arr
+    return arr
+
+
+def eramer_scores_batch(
+        precursors: Sequence[str],
+        target_lengths: int | Sequence[int],
+        pwm_matrices: Mapping[int, np.ndarray]) -> np.ndarray:
+    """Vectorized ERAMER trimming-cascade scores matching :func:`eramer_score`.
+
+    Parameters
+    ----------
+    precursors : sequence of str
+        Uppercase standard-amino-acid precursor sequences.
+    target_lengths : int or sequence of int
+        Target trimmed epitope length per precursor (or one scalar length for
+        all precursors).
+    pwm_matrices : mapping of int to ndarray
+        Dense ``(20, L)`` ``float64`` PWM tables from
+        :func:`build_eramer_pwm_matrices` or :func:`load_pwm_matrices`.
+
+    Returns
+    -------
+    ndarray of float64
+        1-D score array aligned with *precursors*; entries with
+        ``len(precursor) <= target_length`` are ``np.nan``.
+    """
+    n = len(precursors)
+    if n == 0:
+        return np.empty(0, dtype=np.float64)
+    if isinstance(target_lengths, int):
+        targets = [target_lengths] * n
+    else:
+        targets = list(target_lengths)
+        if len(targets) != n:
+            raise ValueError(
+                f"target_lengths length ({len(targets)}) must match precursors ({n})"
+            )
+
+    out = np.full(n, np.nan, dtype=np.float64)
+    groups: dict[tuple[int, int], list[int]] = {}
+    for idx, (seq, target_len) in enumerate(zip(precursors, targets, strict=True)):
+        seq_len = len(seq)
+        if seq_len <= target_len:
+            continue
+        groups.setdefault((seq_len, target_len), []).append(idx)
+
+    for (seq_len, target_len), indices in groups.items():
+        m = len(indices)
+        joined = "".join(precursors[i] for i in indices).encode("ascii")
+        raw = np.frombuffer(joined, dtype=np.uint8).reshape(m, seq_len)
+        codes = _AA_ASCII_LUT[raw]
+        if bool(np.any(codes < 0)):
+            raise ValueError("Precursor batch contains non-standard amino acid(s)")
+
+        totals = np.zeros(m, dtype=np.float64)
+        n_steps = seq_len - target_len
+        for sub_len in range(seq_len, target_len, -1):
+            mat = pwm_matrices[sub_len]
+            offset = seq_len - sub_len
+            sub_codes = codes[:, offset:]
+            step_sums = mat[sub_codes, _pos_arange(sub_len)].sum(axis=1)
+            totals += np.round(step_sums / sub_len, 6)
+        out[indices] = totals / n_steps
+
+    return out
+
+
 def _specificity(peptide, aa_weights):
     """Mean PWM specificity of a peptide (one trimming intermediate)."""
     length = len(peptide)
@@ -401,6 +526,8 @@ class ERAMER(AlleleFreePredictor):
             precursor_overhangs, min_overhang=0)
         self.aggregation = aggregation
         self._weights_by_length = None
+        self._pwm_matrices = None
+        self._pwm_matrices_source = None
 
     def __str__(self):
         return (
@@ -421,6 +548,16 @@ class ERAMER(AlleleFreePredictor):
         if self._weights_by_length is None:
             self._weights_by_length = load_pwm(self.pwm_path)
         return self._weights_by_length
+
+    def _ensure_matrices(self) -> dict[int, np.ndarray]:
+        if self._weights_by_length is None:
+            if self._pwm_matrices is None:
+                self._pwm_matrices = load_pwm_matrices(self.pwm_path)
+            return self._pwm_matrices
+        if self._pwm_matrices is None or self._pwm_matrices_source is not self._weights_by_length:
+            self._pwm_matrices = build_eramer_pwm_matrices(self._weights_by_length)
+            self._pwm_matrices_source = self._weights_by_length
+        return self._pwm_matrices
 
     def _check_peptides(self, peptides):
         for index, peptide in enumerate(peptides):
@@ -518,26 +655,44 @@ class ERAMER(AlleleFreePredictor):
         self._check_flanked_inputs(peptide_list, n_flank_list)
         # A substrate can lead to different targets. The target length is
         # part of the scoring input even when the substrate is identical.
-        predictions = {}
-        rows = []
+        row_specs: list[list[tuple[int, str, int]]] = []
+        unique_keys: list[tuple[str, int]] = []
+        seen_keys: set[tuple[str, int]] = set()
         for peptide, flank in zip(peptide_list, n_flank_list, strict=True):
-            row = {}
+            specs: list[tuple[int, str, int]] = []
             for seq in self.precursor_sequences(peptide, flank):
                 overhang = len(seq) - len(peptide)
                 target_len = len(peptide) - 1 if overhang == 0 else len(peptide)
                 key = (seq, target_len)
-                if key not in predictions:
-                    predictions[key] = Prediction(
-                        kind=Kind.erap_trimming,
-                        score=float(eramer_score(seq, target_len, self._ensure_loaded())),
-                        peptide=seq,
-                        predictor_name="eramer",
-                        predictor_version=self.predictor_version,
-                        software_version=self.predictor_version,
-                        model_name="eramer",
-                    )
-                row[overhang] = predictions[key]
-            rows.append(row)
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    unique_keys.append(key)
+                specs.append((overhang, seq, target_len))
+            row_specs.append(specs)
+
+        predictions: dict[tuple[str, int], Prediction] = {}
+        if unique_keys:
+            matrices = self._ensure_matrices()
+            scores = eramer_scores_batch(
+                [seq for seq, _ in unique_keys],
+                [target_len for _, target_len in unique_keys],
+                matrices,
+            )
+            for (seq, target_len), score in zip(unique_keys, scores.tolist(), strict=True):
+                predictions[(seq, target_len)] = Prediction(
+                    kind=Kind.erap_trimming,
+                    score=float(score),
+                    peptide=seq,
+                    predictor_name="eramer",
+                    predictor_version=self.predictor_version,
+                    software_version=self.predictor_version,
+                    model_name="eramer",
+                )
+
+        rows = [
+            {overhang: predictions[(seq, target_len)] for overhang, seq, target_len in specs}
+            for specs in row_specs
+        ]
         return rows
 
     def predict_internal_trimming(self, peptides) -> list[PeptideResult]:
@@ -568,14 +723,27 @@ class ERAMER(AlleleFreePredictor):
                     predictor_name=self.__class__.__name__,
                 )
 
-        weights_by_length = self._ensure_loaded()
+        matrices = self._ensure_matrices()
+        valid_unique = list(dict.fromkeys(
+            pep for pep in peptide_list
+            if ERAMER_MIN_PRECURSOR_LENGTH <= len(pep) <= ERAMER_MAX_PRECURSOR_LENGTH
+        ))
+        score_map: dict[str, float] = {}
+        if valid_unique:
+            batch_scores = eramer_scores_batch(
+                valid_unique,
+                [len(pep) - 1 for pep in valid_unique],
+                matrices,
+            )
+            score_map = dict(zip(valid_unique, batch_scores.tolist(), strict=True))
+
         identity = ModelIdentity(
             software_version=self.predictor_version,
             model_name="eramer",
         ).identity_fields()
         results = []
         for peptide in peptide_list:
-            score = eramer_internal_trimming_score(peptide, weights_by_length)
+            score = score_map.get(peptide)
             results.append(PeptideResult(preds=(Prediction(
                 kind=Kind.erap_trimming,
                 score=None if score is None else float(score),
@@ -622,7 +790,16 @@ class ERAMER(AlleleFreePredictor):
         ).identity_fields()
         if raw_n_flanks is None:
             self._check_peptides(peptide_list)
-            weights_by_length = self._ensure_loaded()
+            matrices = self._ensure_matrices()
+            unique_peptides = list(dict.fromkeys(peptide_list))
+            batch_scores = eramer_scores_batch(
+                unique_peptides,
+                self.epitope_length,
+                matrices,
+            )
+            score_by_peptide = dict(
+                zip(unique_peptides, batch_scores.tolist(), strict=True)
+            )
             c_flank_list = (
                 [f.strip().upper() for f in raw_c_flanks]
                 if raw_c_flanks is not None else [""] * len(peptide_list)
@@ -630,8 +807,7 @@ class ERAMER(AlleleFreePredictor):
             return [
                 PeptideResult(preds=(Prediction(
                     kind=Kind.erap_trimming,
-                    score=float(eramer_score(
-                        peptide, self.epitope_length, weights_by_length)),
+                    score=float(score_by_peptide[peptide]),
                     peptide=peptide,
                     c_flank=c_flank,
                     predictor_name="eramer",

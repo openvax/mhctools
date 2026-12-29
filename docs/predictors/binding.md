@@ -626,6 +626,15 @@ vs. ~97% for `HLA-B*27:02`). For cross-allele ranking, pass a per-allele
 `RankCalibrator` built with `calibrate_predictor_ranks()` via `rank_calibrator=`
 (or `rank_calibrator=False` to leave `Prediction.percentile_rank` unset).
 
+**Throughput and chunking note**: upstream `Genentech/HLApollo` distributes
+only a compiled CPU-only Linux x86_64 Nuitka binary without standalone `.onnx`
+graphs, and Section 7(ii) of Genentech's Academic Software License Agreement
+prohibits extracting or reverse-engineering its weights for `onnxruntime-gpu`.
+Each binary launch incurs ~15 s of Nuitka self-extraction and ONNX startup, so
+`HLApollo` defaults to `chunk_size="auto"` (running batches `<= 2,000` rows in
+one worker and scaling shards up to `10,000–25,000` rows on proteome-scale runs
+across `num_workers="auto"` CPU processes).
+
 ## MixMHCpred
 
 [MixMHCpred](#mixmhcpred) 3.0 predicts class-I presentation for peptides of length 8-14.

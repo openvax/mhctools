@@ -99,6 +99,10 @@ DEFAULT_PROGRAM_NAME = "HLA-Apollo"
 DEFAULT_DOCKER_IMAGE = "hla-apollo"
 DEFAULT_TIMEOUT = 600
 DEFAULT_CHUNK_SIZE = 500
+AUTO_MIN_CHUNK_SIZE = 2_000
+AUTO_LARGE_CHUNK_SIZE = 10_000
+AUTO_MAX_CHUNK_SIZE = 25_000
+AUTO_LARGE_WORKLOAD_THRESHOLD = 50_000
 VALID_BACKENDS = frozenset(("auto", "binary", "docker"))
 STANDARD_AMINO_ACIDS = frozenset("ACDEFGHIKLMNPQRSTVWY")
 ALLOWED_FLANK_CHARS = STANDARD_AMINO_ACIDS | {HLAPOLLO_FLANK_PAD}
@@ -129,6 +133,50 @@ class HLApolloResult:
 
     table: pd.DataFrame
     predictions: list[PeptideResult]
+
+
+def resolve_hlapollo_chunk_size(
+        workload_size: int,
+        num_workers: int = 1,
+        chunk_size: int | str = "auto") -> int:
+    """Choose rows per HLApollo subprocess invocation.
+
+    Each ``HLA-Apollo`` invocation pays ~15 s of Nuitka self-extraction and
+    ONNX Runtime initialization. Under ``chunk_size="auto"``:
+
+    - Interactive batches (``<= 2,000`` unique rows) run in one invocation
+      without parallel startup duplication.
+    - Medium batches (``2,001..49,999`` rows) assign at least 2,000 rows per
+      worker shard.
+    - Large proteome batches (``>= 50,000`` rows) scale to 10,000–25,000 rows
+      per shard so startup overhead stays under ~1% while keeping per-chunk
+      runtime and memory bounded.
+
+    Explicit positive integers are returned verbatim.
+    """
+    if isinstance(chunk_size, str):
+        if chunk_size.strip().lower() != "auto":
+            raise ValueError(
+                f"chunk_size must be 'auto' or a positive int, got {chunk_size!r}"
+            )
+    elif isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size <= 0:
+        raise ValueError(
+            f"chunk_size must be 'auto' or a positive int, got {chunk_size!r}"
+        )
+    else:
+        return int(chunk_size)
+
+    n_rows = max(0, int(workload_size))
+    workers = max(1, int(num_workers))
+    if n_rows <= AUTO_MIN_CHUNK_SIZE:
+        return AUTO_MIN_CHUNK_SIZE
+    floor = (
+        AUTO_LARGE_CHUNK_SIZE
+        if n_rows >= AUTO_LARGE_WORKLOAD_THRESHOLD
+        else AUTO_MIN_CHUNK_SIZE
+    )
+    per_worker = (n_rows + workers - 1) // workers
+    return min(AUTO_MAX_CHUNK_SIZE, max(floor, per_worker))
 
 
 def format_hlapollo_flanks(
@@ -423,9 +471,11 @@ class HLApollo(BasePredictor):
         batches. Defaults to ``"auto"`` (single process for small batches
         ``<= chunk_size``; cgroup- and RAM-clamped multi-process CPU sharding
         above ``chunk_size``).
-    chunk_size : int, optional
-        Minimum unique rows per worker shard before splitting across processes
-        (default 500, chosen to amortize the ~15s Nuitka unpack overhead).
+    chunk_size : int or "auto", optional
+        Rows per worker invocation (default ``"auto"``, scaling from 2,000
+        rows on small/medium batches to 10,000–25,000 rows on proteome-scale
+        batches to amortize the ~15 s Nuitka unpack and ONNX startup cost).
+        Pass an explicit positive integer to override.
     timeout : float, optional
         Per-invocation subprocess timeout in seconds (default 600).
     rank_calibrator : RankCalibrator, mapping, path, bool, or None, optional
@@ -451,7 +501,7 @@ class HLApollo(BasePredictor):
             supports_multiprocess=True,
             threads_per_worker=1,
             host_ram_per_worker_bytes=2 * GIB,
-            min_items_per_worker=DEFAULT_CHUNK_SIZE,
+            min_items_per_worker=AUTO_MIN_CHUNK_SIZE,
         )
 
     @classmethod
@@ -475,7 +525,7 @@ class HLApollo(BasePredictor):
             default_peptide_lengths=DEFAULT_CLASS_I_PEPTIDE_LENGTHS,
             process_limit=None,
             num_workers=None,
-            chunk_size=DEFAULT_CHUNK_SIZE,
+            chunk_size="auto",
             timeout=DEFAULT_TIMEOUT,
             rank_calibrator=None):
         if backend not in VALID_BACKENDS:
@@ -488,8 +538,18 @@ class HLApollo(BasePredictor):
         ):
             raise TypeError(
                 f"process_limit must be int, got {type(process_limit).__name__}")
-        if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size <= 0:
-            raise ValueError(f"chunk_size must be a positive int, got {chunk_size!r}")
+        if isinstance(chunk_size, str):
+            if chunk_size.strip().lower() != "auto":
+                raise ValueError(
+                    f"chunk_size must be 'auto' or a positive int, got {chunk_size!r}")
+            normalized_chunk_size: int | str = "auto"
+            plan_min_items = AUTO_MIN_CHUNK_SIZE
+        elif isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size <= 0:
+            raise ValueError(
+                f"chunk_size must be 'auto' or a positive int, got {chunk_size!r}")
+        else:
+            normalized_chunk_size = int(chunk_size)
+            plan_min_items = normalized_chunk_size
         self.timeout = validate_timeout(timeout)
         if process_limit is not None:
             requested_workers: int | str = "auto" if process_limit <= 0 else process_limit
@@ -501,11 +561,11 @@ class HLApollo(BasePredictor):
         self.execution_plan = plan_execution(
             self.capabilities(),
             num_workers=requested_workers,
-            min_items_per_worker=chunk_size,
+            min_items_per_worker=plan_min_items,
             predictor_name="HLApollo",
             log_plan=False,
         )
-        self.chunk_size = chunk_size
+        self.chunk_size: int | str = normalized_chunk_size
         self.docker_executable = str(docker_executable)
         self.docker_platform = docker_platform
         self._explicit_rank_disabled = rank_calibrator is False
@@ -706,25 +766,47 @@ class HLApollo(BasePredictor):
         if not unique_rows:
             return []
         n_rows = len(unique_rows)
+        base_min = (
+            AUTO_MIN_CHUNK_SIZE
+            if self.chunk_size == "auto"
+            else int(self.chunk_size)
+        )
+        base_plan = plan_execution(
+            self.capabilities(),
+            num_workers=self._requested_num_workers,
+            workload_size=n_rows,
+            min_items_per_worker=base_min,
+            predictor_name="HLApollo",
+            log_plan=False,
+        )
+        effective_chunk = resolve_hlapollo_chunk_size(
+            n_rows, base_plan.num_workers, self.chunk_size
+        )
         plan = plan_execution(
             self.capabilities(),
             num_workers=self._requested_num_workers,
             workload_size=n_rows,
-            min_items_per_worker=self.chunk_size,
+            min_items_per_worker=effective_chunk,
             predictor_name="HLApollo",
         )
         self.execution_plan = plan
         max_workers = plan.num_workers
-        if max_workers <= 1 or n_rows <= self.chunk_size:
+        if max_workers <= 1 or n_rows <= effective_chunk:
             frame = self._run_chunk(unique_rows)
         else:
-            n_chunks = min(max_workers, max(1, (n_rows + self.chunk_size - 1) // self.chunk_size))
+            if self.chunk_size == "auto":
+                n_chunks = max(1, (n_rows + effective_chunk - 1) // effective_chunk)
+            else:
+                n_chunks = min(
+                    max_workers,
+                    max(1, (n_rows + effective_chunk - 1) // effective_chunk),
+                )
             per_chunk = (n_rows + n_chunks - 1) // n_chunks
             chunks = [
                 unique_rows[i:i + per_chunk]
                 for i in range(0, n_rows, per_chunk)
             ]
-            with ThreadPoolExecutor(max_workers=len(chunks)) as pool:
+            with ThreadPoolExecutor(max_workers=min(max_workers, len(chunks))) as pool:
                 frames = list(pool.map(self._run_chunk, chunks))
             frame = pd.concat(frames, ignore_index=True)
 
