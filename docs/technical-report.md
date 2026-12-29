@@ -528,7 +528,7 @@ pending validation with that executable.
 
 Versions 4.52.11 and 4.52.12 extend [NetMHCpan](predictors/binding.md#netmhcpan)
 and [NetMHCIIpan](predictors/binding.md#netmhciipan) to alleles outside the
-bundled DTU catalogs (such as canine `DLA-88*001:01`, `DLA-DRB1*001:01`, feline
+bundled DTU catalogs (such as canine `DLA-64*001:01`, `DLA-DRB1*001:01`, feline
 `FLA-E*003:01`, and macaque `Mafa-*` alleles) using
 [mhcseqs](https://github.com/openvax/mhcseqs), an OpenVax catalog of curated MHC
 groove and pseudosequence records normalized with

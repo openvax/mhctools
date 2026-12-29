@@ -13,7 +13,7 @@
 """Optional ``mhcseqs`` integration for uncataloged NetMHCpan / NetMHCIIpan alleles.
 
 When a requested allele is absent from a predictor's built-in ``-listMHC`` /
-``-list`` catalog (e.g. canine ``DLA-88*001:01``, feline ``FLA-E*003:01``,
+``-list`` catalog (e.g. canine ``DLA-64*001:01``, feline ``FLA-E*003:01``,
 cynomolgus ``Mafa-A1*001:01``, or rat ``Rano-A1*a``), this module resolves its
 34-residue NetMHCpan/NetMHCIIpan pseudosequence and mature binding-groove
 sequence from an installed :mod:`mhcseqs` catalog.
