@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.52.25 · 2026-12-28**
+**MHCTools 4.52.33 · 2026-12-29**
 
 ## Composition and occurrence identity
 

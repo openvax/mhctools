@@ -319,6 +319,19 @@ def _build_metadata_registry() -> tuple[dict[str, PredictorMetadata], dict[str, 
             cli_names=(cli_name,),
             class_names=(cls_name,),
         )
+    _register(
+        reg, aliases,
+        PredictorMetadata(
+            name="tlstab",
+            min_peptide_length=8,
+            max_peptide_length=15,
+            is_allele_dependent=True,
+            mhc_class="I",
+            license_tier="unlicensed",
+        ),
+        cli_names=("tlstab",),
+        class_names=("TLStab",),
+    )
     for cli_name, cls_name, tier in (
         ("smm", "SMM", "open"),
         ("smm-pmbec", "SMMPMBEC", "open"),

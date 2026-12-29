@@ -163,6 +163,42 @@ HLA-A/B/C alleles, or an explicit `mhc_sequences=` / `mhc_sequence_path=`
 override. Use `SPEARMINT_Stage2` (or `SPEARMINT(..., stage=2)`) for the
 SPA 37 °C Stage 2 checkpoint.
 
+## TLStab
+
+[TLStab](#tlstab) (Fasoulis, Paliouras & Kavraki;
+[KavrakiLab/TL-MHC](https://github.com/KavrakiLab/TL-MHC)) is a 10-fold
+transfer-learned multilayer perceptron ensemble predicting MHC class I
+peptide-complex kinetic half-life (`Kind.pMHC_stability`, `value` and `score`
+in hours) from 8–15mer peptides and 34-residue NetMHCpan class I
+pseudosequences.
+
+Upstream publishes no LICENSE file (`unlicensed` tier). Passing
+`--accept-license` records that you confirmed your own use is authorized:
+
+```sh
+mhctools fetch tlstab --accept-license
+```
+
+mhctools runs the exact 10-fold PyTorch MLP ensemble directly on CPU, Apple
+Silicon MPS, or CUDA (including multi-GPU sharding) with vectorized BLOSUM62
+encoding and zero `biopython` or `scikit-learn` runtime dependency.
+
+```python
+from mhctools import TLStab
+
+predictor = TLStab(alleles=["HLA-A*02:01", "HLA-A*01:01"])
+results = predictor.predict(["ALSKGVHFV", "GILGFVFTL"])
+results[0].stability.value   # predicted complex half-life in hours
+
+detailed = predictor.predict_detailed(["ALSKGVHFV", "GILGFVFTL"])
+detailed.table[["allele", "half_life_hours", "fold_std", "n_folds"]]
+```
+
+TLStab resolves 34-residue pseudosequences from upstream's 5,327-allele table
+(`updated_pseudosequences.csv`, covering human HLA-A/B/C, mouse H-2, Mamu,
+BoLA, SLA, and Patr), falling back to `mhcseqs` for uncataloged IPD-MHC alleles
+or explicit `pseudosequences=` overrides.
+
 ## MHCflurry
 
 [MHCflurry](#mhcflurry) ships as a dependency of mhctools, so only its model weights need

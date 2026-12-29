@@ -101,7 +101,7 @@ def test_list_includes_native_and_packaged_artifacts(no_user_installs):
         "netchop", "netcleave", "netmhc", "netmhccons", "netmhciipan",
         "netmhcpan", "netmhcstabpan", "nettcr", "pepsickle", "phagescout", "prime",
         "peptiverse", "peptiverse-cpp", "plifepred2", "repitope",
-        "smm", "spearmint", "spearmint-stage2", "tlimmuno2", "tulip", "weirdo"}
+        "smm", "spearmint", "spearmint-stage2", "tlimmuno2", "tlstab", "tulip", "weirdo"}
     assert statuses["calis"].manager == "mhctools package"
     assert statuses["calis"].status == "ready"
     assert statuses["calis"].fetchable is False
@@ -827,7 +827,7 @@ def test_tlimmuno2_is_a_fetchable_unlicensed_snapshot():
 
 
 def test_unlicensed_snapshots_require_acknowledgement_not_acceptance(tmp_path):
-    for name in ("netcleave", "tlimmuno2"):
+    for name in ("netcleave", "tlimmuno2", "tlstab"):
         with pytest.raises(RuntimeError, match="publishes no license"):
             fetch(name, data_dir=tmp_path)
 
@@ -854,6 +854,7 @@ def test_fetchable_wrappers_all_expose_a_fetch_classmethod():
         "nettcr": ("nettcr", "NetTCR"),
         "mixtcrpred": ("mixtcrpred", "MixTCRpred"),
         "tlimmuno2": ("tlimmuno2", "TLimmuno2"),
+        "tlstab": ("tlstab", "TLStab"),
         "tulip": ("tulip", "Tulip"),
     }
     assert set(wrappers) == set(artifacts._SNAPSHOTS), (

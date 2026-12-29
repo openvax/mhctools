@@ -44,6 +44,7 @@ mhctools runs in.
 | `REPITOPE_DOCKER_IMAGE` | Repitope | Local image for the Docker backend. Defaults to `repitope:latest`. |
 | `SPEARMINT_HOME`, `SPEARMINT_STAGE2_HOME` | [SPEARMINT](predictors/binding.md#spearmint) | Local checkpoint directory containing `config.json` and `model.safetensors` (for Stage 3 or Stage 2). |
 | `TLIMMUNO2_HOME` | [TLimmuno2](predictors/immunogenicity.md#tlimmuno2) | A TLimmuno2 clone. |
+| `TLSTAB_HOME` | [TLStab](predictors/binding.md#tlstab) | A `KavrakiLab/TL-MHC` checkout or its `TLStab/` subdirectory. |
 | `TULIP_HOME` | [Tulip](predictors/tcr.md#tulip) | A TULIP-TCR checkout. |
 
 ## Choosing an interpreter
