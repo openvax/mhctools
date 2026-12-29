@@ -234,7 +234,7 @@ def _parse_predictor_names(value):
 
 
 def _parse_num_workers(value):
-    """Parse ``--num-workers`` as ``'auto'`` or a positive integer."""
+    """Parse ``--mhc-num-workers`` / ``--num-workers`` as ``'auto'`` or a positive integer."""
     from argparse import ArgumentTypeError
 
     text = str(value).strip().lower()
@@ -244,11 +244,11 @@ def _parse_num_workers(value):
         parsed = int(text)
     except ValueError:
         raise ArgumentTypeError(
-            f"--num-workers must be 'auto' or a positive integer, got {value!r}"
+            f"Worker count must be 'auto' or a positive integer, got {value!r}"
         ) from None
     if parsed < 1:
         raise ArgumentTypeError(
-            f"--num-workers must be >= 1, got {parsed!r}"
+            f"Worker count must be >= 1, got {parsed!r}"
         )
     return parsed
 
@@ -284,7 +284,7 @@ class _StoreAlleleArguments(Action):
         setattr(namespace, self.dest, " ".join(values))
 
 
-def add_mhc_args(arg_parser, *, predictor_required=True):
+def add_mhc_args(arg_parser, *, predictor_required=True, standalone=False):
     """Add the shared predictor options to an application's parser.
 
     Parameters
@@ -296,6 +296,13 @@ def add_mhc_args(arg_parser, *, predictor_required=True):
         True). Set False for applications that can replay saved predictions.
         Calling ``predictors_from_args`` still requires an explicit predictor
         selection.
+    standalone : bool, optional
+        When True (used by :func:`make_mhc_arg_parser` for the standalone
+        ``mhctools`` CLI), also register unprefixed ``--device`` and
+        ``--num-workers`` aliases alongside ``--mhc-device`` and
+        ``--mhc-num-workers``. Embedded host parsers (such as ``isovar``,
+        ``topiary``, or ``vaxrank``) default to False so host-owned flags
+        like ``--num-workers`` never collide.
     """
     mhc_options_arg_group = arg_parser.add_argument_group(
         title="Prediction Options",
@@ -340,19 +347,30 @@ def add_mhc_args(arg_parser, *, predictor_required=True):
         help="Isolated pandas<3 Python executable for MixMHCpred or PRIME; "
              "overrides MIXMHCPRED_PYTHON without changing host dependencies.")
 
+    device_flags = ("--mhc-device", "--device") if standalone else ("--mhc-device",)
+    device_alias_note = " ('--device' is an alias)" if standalone else ""
     mhc_options_arg_group.add_argument(
-        "--device",
+        *device_flags,
+        dest="mhc_device",
         default=None,
         help="Execution device override ('auto', 'cuda', 'cuda:<idx>', 'mps', "
-             "'cpu', or 'cpu:<workers>'). Defaults to 'auto' (or $MHCTOOLS_DEVICE).")
+             "'cpu', or 'cpu:<workers>'). Defaults to 'auto' (or $MHCTOOLS_DEVICE)"
+             + device_alias_note + ".")
 
+    workers_flags = (
+        ("--mhc-num-workers", "--num-workers")
+        if standalone
+        else ("--mhc-num-workers",)
+    )
+    workers_alias_note = " ('--num-workers' is an alias)" if standalone else ""
     mhc_options_arg_group.add_argument(
-        "--num-workers",
+        *workers_flags,
+        dest="mhc_num_workers",
         type=_parse_num_workers,
         default=None,
         help="Worker count override ('auto' or positive integer) for "
              "multi-process CPU or multi-GPU predictors. Defaults to 'auto' "
-             "(or $MHCTOOLS_NUM_WORKERS).")
+             "(or $MHCTOOLS_NUM_WORKERS)" + workers_alias_note + ".")
 
     lengths = mhc_options_arg_group.add_mutually_exclusive_group()
     lengths.add_argument(
@@ -393,7 +411,7 @@ def add_mhc_args(arg_parser, *, predictor_required=True):
 
 def make_mhc_arg_parser(**kwargs):
     parser = ArgumentParser(**kwargs)
-    add_mhc_args(parser)
+    add_mhc_args(parser, standalone=True)
     return parser
 
 def mhc_alleles_from_args(args):
@@ -451,10 +469,10 @@ def _build_predictor(cls, name, alleles, peptide_lengths, args):
             kwargs["python_executable"] = args.mixmhcpred_python
         elif name == "prime":
             kwargs["mixmhcpred_python"] = args.mixmhcpred_python
-    device = getattr(args, "device", None)
+    device = getattr(args, "mhc_device", None)
     if device is not None and _cls_accepts(cls, "device"):
         kwargs["device"] = device
-    num_workers = getattr(args, "num_workers", None)
+    num_workers = getattr(args, "mhc_num_workers", None)
     if num_workers is not None:
         if _cls_accepts(cls, "num_workers"):
             kwargs["num_workers"] = num_workers
@@ -476,22 +494,22 @@ def predictors_from_args(args):
 
     resolved = {name: resolve_predictor(name) for name in dict.fromkeys(names)}
 
-    device = getattr(args, "device", None)
+    device = getattr(args, "mhc_device", None)
     if device is not None:
         if not str(device).strip():
-            raise ValueError("--device must be a non-empty string")
+            raise ValueError("--mhc-device / --device must be a non-empty string")
         if not any(_cls_accepts(resolved[n], "device") for n in names):
             raise ValueError(
-                f"--device is not supported by selected predictor(s): {', '.join(names)}"
+                f"--mhc-device / --device is not supported by selected predictor(s): {', '.join(names)}"
             )
-    num_workers = getattr(args, "num_workers", None)
+    num_workers = getattr(args, "mhc_num_workers", None)
     if num_workers is not None and not any(
         _cls_accepts(resolved[n], "num_workers")
         or _cls_accepts(resolved[n], "process_limit")
         for n in names
     ):
         raise ValueError(
-            f"--num-workers is not supported by selected predictor(s): {', '.join(names)}"
+            f"--mhc-num-workers / --num-workers is not supported by selected predictor(s): {', '.join(names)}"
         )
 
     for attr, parameters in PATH_PARAMETERS.items():
