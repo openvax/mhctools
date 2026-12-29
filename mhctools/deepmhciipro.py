@@ -51,7 +51,7 @@ from ._validation import (
 )
 from .allele_formats import netmhciipan_allele_name, parse_allele
 from .artifacts import artifact_status, data_path, fetch as fetch_artifact
-from .hardware import GIB, PredictorCapabilities, plan_execution
+from .hardware import GIB, PredictorCapabilities, plan_execution, resolve_precision
 from .model_bundles import BUNDLES, DEEPMHCIIPRO
 from .optional_backend import ModelIdentity, run_python_sidecar, sidecar_import_error
 from .pred import (
@@ -427,6 +427,7 @@ class DeepMHCIIpro(NewModelPredictorMixin):
             start_id=0,
             device="auto",
             batch_size="auto",
+            precision=None,
             deepmhciipro_home=None,
             python=None,
             data_dir=None,
@@ -472,6 +473,7 @@ class DeepMHCIIpro(NewModelPredictorMixin):
         self.execution_plan = plan
         self.device = plan.device
         self.batch_size: int = plan.batch_size
+        self.precision = resolve_precision(precision)
         self.timeout = validate_timeout(timeout)
         self.data_dir = data_dir
         self.python = resolve_sidecar_python(python, DEEPMHCIIPRO_PYTHON_ENV)
@@ -553,6 +555,7 @@ class DeepMHCIIpro(NewModelPredictorMixin):
             "num_models": self.num_models,
             "batch_size": self.batch_size,
             "device": self.device,
+            "precision": self.precision,
             "items": [
                 {"peptide": pep, "allele_key": key, "context": ctx}
                 for pep, key, ctx in unique_items

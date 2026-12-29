@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import sys
@@ -167,6 +168,7 @@ def main(argv: list[str]) -> int:
     num_models = int(request["num_models"])
     batch_size = int(request["batch_size"])
     device_name = str(request["device"])
+    precision_name = str(request.get("precision") or "fp32").strip().lower()
     weight_prefix = str(request.get("weight_prefix", "PMC"))
     weight_name = f"{weight_prefix}-Context" if use_context else weight_prefix
 
@@ -272,8 +274,26 @@ def main(argv: list[str]) -> int:
         member.load_state_dict(state)
     ensemble.eval()
 
+    def _autocast_ctx():
+        if precision_name in ("fp32", "float32", ""):
+            return nullcontext()
+        dev_type = device.type
+        if precision_name == "auto":
+            if dev_type == "cuda" and torch.cuda.is_bf16_supported():
+                return torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16)
+            return nullcontext()
+        if precision_name in ("bf16", "bfloat16"):
+            dtype = torch.bfloat16
+        elif precision_name in ("fp16", "float16"):
+            dtype = torch.float16
+        else:
+            raise ValueError(f"Unsupported precision {precision_name!r}")
+        if dev_type in ("cuda", "cpu", "mps"):
+            return torch.amp.autocast(device_type=dev_type, dtype=dtype)
+        return nullcontext()
+
     rows = []
-    with torch.no_grad():
+    with torch.inference_mode(), _autocast_ctx():
         for start in range(0, len(items), batch_size):
             stop = min(start + batch_size, len(items))
             b_pep = torch.as_tensor(peptide_arr[start:stop], dtype=torch.long, device=device)
@@ -283,7 +303,7 @@ def main(argv: list[str]) -> int:
             b_bags = torch.ones(stop - start, dtype=torch.long, device=device)
 
             out = ensemble(b_pep, b_thr, b_ctx, b_mhc, b_bags, inverse=reverse)
-            out_np = out.detach().cpu().numpy()
+            out_np = out.float().detach().cpu().numpy()
 
             for offset in range(stop - start):
                 pep = peptides[start + offset]

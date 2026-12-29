@@ -44,7 +44,15 @@ from ._validation import (
 from .allele_normalization import parse_allele
 from .artifacts import resolve_artifact_path
 from .base_predictor import DEFAULT_CLASS_I_PEPTIDE_LENGTHS
-from .hardware import GIB, PredictorCapabilities, plan_execution, shard_across_devices
+from .hardware import (
+    GIB,
+    PredictorCapabilities,
+    inference_autocast,
+    move_tensor_to_device,
+    plan_execution,
+    resolve_precision,
+    shard_across_devices,
+)
 from .optional_backend import ModelIdentity
 from .pred import (
     Kind,
@@ -322,7 +330,7 @@ class BigMHC(NewModelPredictorMixin):
 
     def __init__(self, alleles, mode="el", bigmhc_path=None, device="auto",
                  max_batch_size="auto", batch_size=None, num_workers="auto",
-                 rank_calibrator=None):
+                 rank_calibrator=None, precision=None):
         alleles = split_allele_inputs(alleles)
         require_items(alleles, str, "MHC alleles")
         if mode not in self.VALID_MODES:
@@ -331,6 +339,7 @@ class BigMHC(NewModelPredictorMixin):
         if batch_size is not None and max_batch_size != "auto":
             raise ValueError("Pass either batch_size or max_batch_size, not both")
         self.mode = mode
+        self.precision = resolve_precision(precision)
         requested_batch = batch_size if batch_size is not None else max_batch_size
         plan = plan_execution(
             self.capabilities(),
@@ -522,7 +531,7 @@ class BigMHC(NewModelPredictorMixin):
         allele_bank_by_dev: dict[torch.device, torch.Tensor] = {}
 
         unique_scores = [0.0] * len(unique_pairs)
-        with torch.no_grad():
+        with torch.inference_mode():
             for bat in batches:
                 dev_inputs: dict[torch.device, tuple[torch.Tensor, torch.Tensor]] = {}
                 out_stack = []
@@ -533,19 +542,22 @@ class BigMHC(NewModelPredictorMixin):
                         if bat.mhc is None and data.allele_bank is not None:
                             dev_bank = allele_bank_by_dev.get(dev)
                             if dev_bank is None:
-                                dev_bank = data.allele_bank.to(dev)
+                                dev_bank = move_tensor_to_device(data.allele_bank, dev)
                                 allele_bank_by_dev[dev] = dev_bank
                             assert bat.allele_ids is not None
-                            mhc_dev = dev_bank.index_select(0, bat.allele_ids.to(dev))
+                            mhc_dev = dev_bank.index_select(
+                                0, move_tensor_to_device(bat.allele_ids, dev)
+                            )
                         else:
-                            mhc_dev = bat.mhc.to(dev)
-                        pep_dev = bat.pep.to(dev)
+                            mhc_dev = move_tensor_to_device(bat.mhc, dev)
+                        pep_dev = move_tensor_to_device(bat.pep, dev)
                         pair_tensors = (mhc_dev, pep_dev)
                         dev_inputs[dev] = pair_tensors
-                    out = self._forward_model(
-                        model, pair_tensors[0], pair_tensors[1], dev
-                    )
-                    out_stack.append(torch.sigmoid(out))
+                    with inference_autocast(torch, dev, self.precision):
+                        out = self._forward_model(
+                            model, pair_tensors[0], pair_tensors[1], dev
+                        )
+                    out_stack.append(torch.sigmoid(out.float()))
                 ensemble_out = torch.mean(torch.stack(out_stack), dim=0)
                 batch_scores = ensemble_out.cpu().reshape(-1).tolist()
                 for row_idx, score in zip(bat.row_indices, batch_scores):
@@ -710,12 +722,12 @@ class BigMHC_EL(BigMHC):
 
     def __init__(self, alleles, bigmhc_path=None, device="auto",
                  max_batch_size="auto", batch_size=None, num_workers="auto",
-                 rank_calibrator=None):
+                 rank_calibrator=None, precision=None):
         BigMHC.__init__(
             self, alleles, mode="el", bigmhc_path=bigmhc_path,
             device=device, max_batch_size=max_batch_size,
             batch_size=batch_size, num_workers=num_workers,
-            rank_calibrator=rank_calibrator)
+            rank_calibrator=rank_calibrator, precision=precision)
 
 
 class BigMHC_IM(BigMHC):
@@ -732,9 +744,9 @@ class BigMHC_IM(BigMHC):
 
     def __init__(self, alleles, bigmhc_path=None, device="auto",
                  max_batch_size="auto", batch_size=None, num_workers="auto",
-                 rank_calibrator=None):
+                 rank_calibrator=None, precision=None):
         BigMHC.__init__(
             self, alleles, mode="im", bigmhc_path=bigmhc_path,
             device=device, max_batch_size=max_batch_size,
             batch_size=batch_size, num_workers=num_workers,
-            rank_calibrator=rank_calibrator)
+            rank_calibrator=rank_calibrator, precision=precision)

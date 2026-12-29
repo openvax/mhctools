@@ -16,6 +16,7 @@ mhctools runs in.
 | `OPENVAX_OFFLINE`, `DATACACHE_OFFLINE` | `fetch`, PhageScout, MixTCRpred | Set to `1` / `true` to forbid remote artifact downloads while still allowing verified cache hits. |
 | `MHCTOOLS_DEVICE` | `plan_execution()`, hardware-aware predictors | Default execution device when `device="auto"` (`auto`, `cuda`, `cuda:0`, `mps`, `cpu`, `cpu:4`). |
 | `MHCTOOLS_NUM_WORKERS` | `plan_execution()`, hardware-aware predictors | Default worker count when `num_workers="auto"` (positive integer). |
+| `MHCTOOLS_PRECISION` | `resolve_precision()`, PyTorch predictors | Default inference precision when `precision=None` (`fp32`, `bf16`, `fp16`, or `auto`; defaults to `fp32`). |
 | `NETMHC_BUNDLE_HOME` | [NetChop](predictors/processing.md#netchop), NetMHCpan | Shared DTU bundle directory. NetChop looks for `netchop-3.1/bin/netChop` here. NetMHCpan checks `bin/`. |
 | `NETCHOP_HOME` | NetChop | Installation directory containing an executable `bin/netChop`. |
 | `MHCTOOLS_IEDB_EPITOPES_FASTA` | [IEDBForeignness](predictors/foreignness.md#iedbforeignness) | Reference FASTA overriding the installed IEDB subset. |

@@ -25,12 +25,22 @@ from pathlib import Path
 import re
 import threading
 
+import numpy as np
+
 from ._validation import deduplicate_batch, normalize_pair_inputs, split_allele_inputs
 from .artifacts import resolve_artifact_path
 from .allele_formats import caphla_allele_key
 from .allele_normalization import parse_allele
 from .base_predictor import DEFAULT_CLASS_I_PEPTIDE_LENGTHS
-from .hardware import GIB, PredictorCapabilities, plan_execution, shard_across_devices
+from .hardware import (
+    GIB,
+    PredictorCapabilities,
+    inference_autocast,
+    move_tensor_to_device,
+    plan_execution,
+    resolve_precision,
+    shard_across_devices,
+)
 from .optional_backend import ModelIdentity
 from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 from .rank_calibration import resolve_rank_calibrator
@@ -43,12 +53,30 @@ CAPHLA_REVISION = "33ebdd6ce6dadbbb1c66b026ce4b5d81dbf3a831"
 CAPHLA_PEPTIDE_LENGTHS = tuple(range(7, 26))
 _AMINO_ACIDS = "ACDEFGHIKLMNPQRSTVWYX"
 _AMINO_ACID_INDEX = {amino_acid: i for i, amino_acid in enumerate(_AMINO_ACIDS)}
+_CAPHLA_PAD_INDEX = _AMINO_ACID_INDEX["X"]
+_CAPHLA_ASCII_LUT = np.full(256, _CAPHLA_PAD_INDEX, dtype=np.uint8)
+for _aa, _idx in _AMINO_ACID_INDEX.items():
+    _CAPHLA_ASCII_LUT[ord(_aa)] = _idx
+    _CAPHLA_ASCII_LUT[ord(_aa.lower())] = _idx
+_CAPHLA_ASCII_LUT.setflags(write=False)
 # Upstream CapHLA HLA_library.csv lists mouse class II alleles with a slash
 # between the species prefix and locus (e.g. "H-2/IAb") alongside "H2-IAb".
 _CAPHLA_MOUSE_SLASH_RE = re.compile(r"^(H-?2)/(I[AE][A-Za-z0-9]+)$")
 _CACHE_LOCK = threading.Lock()
 _HLA_LIBRARY_CACHE: dict[tuple[str, int, int], dict[str, str]] = {}
 _MODEL_CACHE: dict[tuple[str, str, str], list] = {}
+
+
+def encode_caphla_indices(sequences, max_length):
+    """Vectorized ASCII-LUT encoding of padded sequences to ``(N, max_length)`` uint8."""
+    seq_list = list(sequences)
+    if not seq_list:
+        return np.empty((0, max_length), dtype=np.uint8)
+    joined = "".join(seq.ljust(max_length, "X") for seq in seq_list)
+    raw = np.frombuffer(joined.encode("ascii"), dtype=np.uint8).reshape(
+        len(seq_list), max_length
+    )
+    return _CAPHLA_ASCII_LUT[raw]
 
 
 def normalize_caphla_allele(allele):
@@ -142,13 +170,15 @@ class CapHLA(NewModelPredictorMixin):
             device="auto",
             batch_size="auto",
             num_workers="auto",
-            rank_calibrator=None):
+            rank_calibrator=None,
+            precision=None):
         alleles = split_allele_inputs(alleles)
         if not alleles:
             raise ValueError("CapHLA requires at least one allele")
         if mode not in self.VALID_MODES:
             raise ValueError(
                 "mode must be one of %s, got %r" % (self.VALID_MODES, mode))
+        resolved_precision = resolve_precision(precision)
         plan = plan_execution(
             self.capabilities(),
             device=device,
@@ -166,6 +196,7 @@ class CapHLA(NewModelPredictorMixin):
         self.device = plan.device
         self.num_workers = plan.num_workers
         self.batch_size: int = plan.batch_size
+        self.precision = resolved_precision
         self.predictor_version = CAPHLA_REVISION
         self.rank_calibrator = (
             resolve_rank_calibrator("caphla_el", rank_calibrator)
@@ -302,11 +333,8 @@ class CapHLA(NewModelPredictorMixin):
     def _encode(self, sequences, max_length):
         torch = self._torch
         assert torch is not None
-        indices = []
-        for sequence in sequences:
-            padded = sequence + "X" * (max_length - len(sequence))
-            indices.append([_AMINO_ACID_INDEX[amino_acid] for amino_acid in padded])
-        values = torch.tensor(indices, dtype=torch.long)
+        indices = encode_caphla_indices(sequences, max_length)
+        values = torch.from_numpy(indices).to(dtype=torch.long)
         return torch.nn.functional.one_hot(
             values, num_classes=len(_AMINO_ACIDS))
 
@@ -335,30 +363,56 @@ class CapHLA(NewModelPredictorMixin):
         device = torch_mod.device(device_str)
         uniq_peps = [pair[0] for pair in unique_pairs]
         uniq_keys = [pair[1] for pair in unique_pairs]
+        unique_alleles = list(dict.fromkeys(uniq_keys))
+        allele_to_id = {key: idx for idx, key in enumerate(unique_alleles)}
+        pair_allele_ids = np.fromiter(
+            (allele_to_id[key] for key in uniq_keys),
+            dtype=np.int64,
+            count=len(uniq_keys),
+        )
+        mhc_bank_indices = encode_caphla_indices(
+            [self._hla_library[key] for key in unique_alleles],
+            34,
+        )
         per_mode = {mode: [] for mode in active_modes}
-        with torch_mod.no_grad():
-            for start in range(0, len(uniq_peps), self.batch_size):
-                stop = start + self.batch_size
-                peptide_tensor = self._encode(
-                    uniq_peps[start:stop], 25).to(device)
-                mhc_sequences = [
-                    self._hla_library[key] for key in uniq_keys[start:stop]]
-                mhc_tensor = self._encode(mhc_sequences, 34).to(device)
-                if "el" in per_mode:
-                    fold_scores = [
-                        torch_mod.softmax(
-                            model(peptide_tensor, mhc_tensor), dim=1)[:, 1]
-                        for model in models_by_mode["el"]
-                    ]
-                    scores = torch_mod.stack(fold_scores).mean(dim=0)
-                    per_mode["el"].extend(scores.cpu().tolist())
-                if "ba" in per_mode:
-                    fold_scores = [
-                        model(peptide_tensor, mhc_tensor)
-                        for model in models_by_mode["ba"]
-                    ]
-                    scores = torch_mod.stack(fold_scores).mean(dim=0)
-                    per_mode["ba"].extend(scores.cpu().tolist())
+        num_classes = len(_AMINO_ACIDS)
+        with torch_mod.inference_mode():
+            allele_bank_ids = move_tensor_to_device(
+                torch_mod.from_numpy(mhc_bank_indices), device
+            ).long()
+            allele_bank = torch_mod.nn.functional.one_hot(
+                allele_bank_ids, num_classes=num_classes
+            )
+            with inference_autocast(torch_mod, device, self.precision):
+                for start in range(0, len(uniq_peps), self.batch_size):
+                    stop = start + self.batch_size
+                    pep_indices = encode_caphla_indices(uniq_peps[start:stop], 25)
+                    pep_ids = move_tensor_to_device(
+                        torch_mod.from_numpy(pep_indices), device
+                    ).long()
+                    peptide_tensor = torch_mod.nn.functional.one_hot(
+                        pep_ids, num_classes=num_classes
+                    )
+                    batch_allele_ids = move_tensor_to_device(
+                        torch_mod.from_numpy(pair_allele_ids[start:stop]), device
+                    )
+                    mhc_tensor = allele_bank.index_select(0, batch_allele_ids)
+                    if "el" in per_mode:
+                        fold_scores = [
+                            torch_mod.softmax(
+                                model(peptide_tensor, mhc_tensor).float(), dim=1
+                            )[:, 1]
+                            for model in models_by_mode["el"]
+                        ]
+                        scores = torch_mod.stack(fold_scores).mean(dim=0)
+                        per_mode["el"].extend(scores.cpu().tolist())
+                    if "ba" in per_mode:
+                        fold_scores = [
+                            model(peptide_tensor, mhc_tensor).float()
+                            for model in models_by_mode["ba"]
+                        ]
+                        scores = torch_mod.stack(fold_scores).mean(dim=0)
+                        per_mode["ba"].extend(scores.cpu().tolist())
         return [
             tuple(per_mode[mode][i] for mode in active_modes)
             for i in range(len(unique_pairs))
@@ -522,7 +576,7 @@ class CapHLA_EL(CapHLA):
 
     def __init__(
             self, alleles, caphla_path=None, device="auto", batch_size="auto",
-            num_workers="auto", rank_calibrator=None):
+            num_workers="auto", rank_calibrator=None, precision=None):
         CapHLA.__init__(
             self,
             alleles=alleles,
@@ -531,7 +585,8 @@ class CapHLA_EL(CapHLA):
             device=device,
             batch_size=batch_size,
             num_workers=num_workers,
-            rank_calibrator=rank_calibrator)
+            rank_calibrator=rank_calibrator,
+            precision=precision)
 
 
 class CapHLA_BA(CapHLA):
@@ -548,7 +603,7 @@ class CapHLA_BA(CapHLA):
 
     def __init__(
             self, alleles, caphla_path=None, device="auto", batch_size="auto",
-            num_workers="auto"):
+            num_workers="auto", precision=None):
         CapHLA.__init__(
             self,
             alleles=alleles,
@@ -556,4 +611,5 @@ class CapHLA_BA(CapHLA):
             caphla_path=caphla_path,
             device=device,
             batch_size=batch_size,
-            num_workers=num_workers)
+            num_workers=num_workers,
+            precision=precision)

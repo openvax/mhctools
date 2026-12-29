@@ -12,7 +12,7 @@ from mhcgnomes import ParseError
 from ._validation import normalize_pair_inputs, split_allele_inputs, validate_timeout
 from .allele_formats import checkpoint_allele_key, parse_allele
 from .artifacts import artifact_status, fetch, inference_source
-from .hardware import GIB, PredictorCapabilities, plan_execution
+from .hardware import GIB, PredictorCapabilities, plan_execution, resolve_precision
 from .model_bundles import BUNDLES, SOURCES
 from .optional_backend import run_python_sidecar
 from .pred import Kind, MeasurementContext, PeptideResult, Prediction, peptide_results_dataframe
@@ -38,7 +38,8 @@ def run_checkpoint(
         data_dir=None,
         timeout=600,
         device="cpu",
-        batch_size=None):
+        batch_size=None,
+        precision="fp32"):
     """Run one ordered batch with verified sources and no network or persistent token cache."""
     timeout = validate_timeout(timeout)
     name = status.name
@@ -72,9 +73,12 @@ def run_checkpoint(
                            PYTHONDONTWRITEBYTECODE="1", MPLBACKEND="Agg")
         environment.pop("PYTHONPATH", None)
         environment.pop("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", None)
+        resolved_precision = resolve_precision(precision)
         sidecar_args = [name, status.path, checkpoint, str(device)]
-        if batch_size is not None:
-            sidecar_args.append(str(batch_size))
+        if batch_size is not None or resolved_precision != "fp32":
+            sidecar_args.append("" if batch_size is None else str(batch_size))
+        if resolved_precision != "fp32":
+            sidecar_args.append(resolved_precision)
         try:
             run_python_sidecar(
                 name, interpreter, Path(__file__).with_name("checkpoint_inference.py"),
@@ -120,13 +124,22 @@ class CheckpointPredictor(NewModelPredictorMixin):
     def class_kind_support(cls):
         return {cls.kind: {"mhc_dependence": "single_allele", "mhc_class": cls.mhc_class}}
 
-    def __init__(self, alleles, *, data_dir=None, python=None, device="auto", batch_size="auto"):
+    def __init__(
+            self,
+            alleles,
+            *,
+            data_dir=None,
+            python=None,
+            device="auto",
+            batch_size="auto",
+            precision=None):
         self.data_dir = data_dir
         self.python = python
         alleles = split_allele_inputs(alleles)
         if not alleles:
             raise ValueError(f"{self.name} requires at least one allele")
         self.alleles = list(dict.fromkeys(self.allele(allele)[0] for allele in alleles))
+        resolved_precision = resolve_precision(precision)
         plan = plan_execution(
             self.capabilities(),
             device=device,
@@ -136,6 +149,7 @@ class CheckpointPredictor(NewModelPredictorMixin):
         self.execution_plan = plan
         self.device = plan.device
         self.batch_size = plan.batch_size
+        self.precision = resolved_precision
 
     @classmethod
     def fetch(cls, data_dir=None):
@@ -192,6 +206,7 @@ class CheckpointPredictor(NewModelPredictorMixin):
             data_dir=self.data_dir,
             device=self.device,
             batch_size=self.batch_size,
+            precision=self.precision,
         )
         indexed = dict(zip(keys, scores, strict=True))
         context = MeasurementContext(estimate_type="ml_predicted", score_semantics=self.semantics)
@@ -336,7 +351,8 @@ class PREpiBind(CheckpointPredictor):
             data_dir=None,
             python=None,
             device="auto",
-            batch_size="auto"):
+            batch_size="auto",
+            precision=None):
         if mode not in PREPIBIND_CHECKPOINTS:
             raise ValueError(f"Choose a PREpiBind mode from {sorted(PREPIBIND_CHECKPOINTS)}")
         self.mode = mode
@@ -344,7 +360,12 @@ class PREpiBind(CheckpointPredictor):
         self.kind = Kind.pMHC_presentation if mode == "ms" else Kind.pMHC_affinity
         self.semantics = f"PREpiBind {mode} sigmoid score"
         super().__init__(
-            alleles, data_dir=data_dir, python=python, device=device, batch_size=batch_size
+            alleles,
+            data_dir=data_dir,
+            python=python,
+            device=device,
+            batch_size=batch_size,
+            precision=precision,
         )
 
     @property
@@ -354,22 +375,25 @@ class PREpiBind(CheckpointPredictor):
         return f"{self.name}-{self.mode.replace('_', '-')}"
 
 
-def prepibind_ms(alleles, *, data_dir=None, python=None, device="auto", batch_size="auto"):
+def prepibind_ms(
+        alleles, *, data_dir=None, python=None, device="auto", batch_size="auto", precision=None):
     return PREpiBind(
         alleles, mode="ms", data_dir=data_dir, python=python,
-        device=device, batch_size=batch_size,
+        device=device, batch_size=batch_size, precision=precision,
     )
 
 
-def prepibind_ic50_500(alleles, *, data_dir=None, python=None, device="auto", batch_size="auto"):
+def prepibind_ic50_500(
+        alleles, *, data_dir=None, python=None, device="auto", batch_size="auto", precision=None):
     return PREpiBind(
         alleles, mode="ic50_500", data_dir=data_dir, python=python,
-        device=device, batch_size=batch_size,
+        device=device, batch_size=batch_size, precision=precision,
     )
 
 
-def prepibind_ic50_1000(alleles, *, data_dir=None, python=None, device="auto", batch_size="auto"):
+def prepibind_ic50_1000(
+        alleles, *, data_dir=None, python=None, device="auto", batch_size="auto", precision=None):
     return PREpiBind(
         alleles, mode="ic50_1000", data_dir=data_dir, python=python,
-        device=device, batch_size=batch_size,
+        device=device, batch_size=batch_size, precision=precision,
     )

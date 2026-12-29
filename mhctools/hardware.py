@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from dataclasses import asdict, dataclass
 import logging
 import math
@@ -40,6 +40,16 @@ _R = TypeVar("_R")
 logger = logging.getLogger(__name__)
 
 VALID_BACKENDS = ("cuda", "mps", "cpu_multiprocess", "cpu")
+VALID_PRECISIONS = ("fp32", "bf16", "fp16", "auto")
+_PRECISION_ALIASES = {
+    "fp32": "fp32",
+    "float32": "fp32",
+    "bf16": "bf16",
+    "bfloat16": "bf16",
+    "fp16": "fp16",
+    "float16": "fp16",
+    "auto": "auto",
+}
 GIB = 1 << 30
 MIB = 1 << 20
 _HOST_RESERVE_FRACTION = 0.10
@@ -1113,3 +1123,86 @@ def shard_across_devices(
                 )
             merged.extend(chunk_out)
     return merged
+
+
+def resolve_precision(precision: str | None = None) -> str:
+    """Resolve and validate an inference precision setting.
+
+    Parameters
+    ----------
+    precision : str, optional
+        One of ``"fp32"`` (alias ``"float32"``), ``"bf16"`` (alias
+        ``"bfloat16"``), ``"fp16"`` (alias ``"float16"``), or ``"auto"``.
+        When ``None``, reads ``$MHCTOOLS_PRECISION`` and falls back to
+        ``"fp32"``.
+
+    Returns
+    -------
+    str
+        Canonical precision token in :data:`VALID_PRECISIONS`.
+    """
+    if precision is None:
+        env_raw = os.environ.get("MHCTOOLS_PRECISION")
+        raw = env_raw.strip() if env_raw is not None else ""
+        if not raw:
+            return "fp32"
+    else:
+        if not isinstance(precision, str) or not precision.strip():
+            raise ValueError(
+                f"precision must be one of {VALID_PRECISIONS}, got {precision!r}"
+            )
+        raw = precision.strip()
+    canonical = _PRECISION_ALIASES.get(raw.lower())
+    if canonical is None:
+        raise ValueError(
+            f"precision must be one of {VALID_PRECISIONS}, got {precision!r}"
+        )
+    return canonical
+
+
+def inference_autocast(torch_mod, device, precision: str | None = None):
+    """Return a PyTorch autocast context manager for *device* and *precision*.
+
+    ``"fp32"`` returns a no-op :func:`contextlib.nullcontext`. ``"auto"``
+    enables ``torch.bfloat16`` autocast on CUDA devices that report native
+    bf16 support (Ampere/Ada/Hopper and newer) and stays in FP32 elsewhere.
+    """
+    resolved = resolve_precision(precision)
+    if resolved == "fp32":
+        return nullcontext()
+
+    dev_type = (
+        device.type
+        if hasattr(device, "type")
+        else str(device).split(":", 1)[0].strip().lower()
+    )
+
+    if resolved == "auto":
+        if dev_type == "cuda":
+            cuda_mod = getattr(torch_mod, "cuda", None)
+            bf16_ok = getattr(cuda_mod, "is_bf16_supported", None)
+            if callable(bf16_ok) and bf16_ok():
+                return torch_mod.amp.autocast(
+                    device_type="cuda", dtype=torch_mod.bfloat16
+                )
+        return nullcontext()
+
+    target_dtype = (
+        torch_mod.bfloat16 if resolved == "bf16" else torch_mod.float16
+    )
+    if dev_type in ("cuda", "cpu", "mps"):
+        return torch_mod.amp.autocast(device_type=dev_type, dtype=target_dtype)
+    return nullcontext()
+
+
+def move_tensor_to_device(tensor, device, *, pin_threshold: int = 4096):
+    """Move a CPU tensor to *device*, pinning large host buffers on CUDA."""
+    if tensor.device == device:
+        return tensor
+    dev_type = device.type if hasattr(device, "type") else str(device).split(":", 1)[0]
+    if dev_type == "cuda" and tensor.device.type == "cpu":
+        if not tensor.is_pinned() and tensor.numel() >= pin_threshold:
+            with suppress(RuntimeError):
+                tensor = tensor.pin_memory()
+        return tensor.to(device, non_blocking=bool(tensor.is_pinned()))
+    return tensor.to(device)
