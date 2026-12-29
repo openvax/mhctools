@@ -179,6 +179,57 @@ def test_predict_pairs_dataframe(caphla_home):
     assert dataframe["sample_name"].tolist() == ["sample", "sample"]
 
 
+def test_vectorized_caphla_encoding_and_allele_bank_inference(caphla_home, monkeypatch):
+    """Vectorized NumPy LUT + on-device allele_bank matches scalar one-hot & runs under inference_mode."""
+    torch = pytest.importorskip("torch")
+    from mhctools.caphla import _AMINO_ACID_INDEX, _AMINO_ACIDS, encode_caphla_indices
+
+    peptides = ["SIINFEKL", "GILGFVFTL", "PKYVKQNTLKLAT"]
+    indices = encode_caphla_indices(peptides, 25)
+    assert indices.shape == (3, 25)
+    for row_idx, pep in enumerate(peptides):
+        expected = [
+            _AMINO_ACID_INDEX[ch] for ch in (pep + "X" * (25 - len(pep)))
+        ]
+        assert indices[row_idx].tolist() == expected
+
+    observed_inference_mode = []
+
+    class _TinyEL(torch.nn.Module):
+        def forward(self, pep, mhc):
+            observed_inference_mode.append(torch.is_inference_mode_enabled())
+            assert pep.shape[1:] == (25, len(_AMINO_ACIDS))
+            assert mhc.shape[1:] == (34, len(_AMINO_ACIDS))
+            s = pep.float().sum(dim=(1, 2)) * 0.01 + mhc.float().sum(dim=(1, 2)) * 0.001
+            return torch.stack([-s, s], dim=1)
+
+    class _TinyBA(torch.nn.Module):
+        def forward(self, pep, mhc):
+            observed_inference_mode.append(torch.is_inference_mode_enabled())
+            return (pep.float().mean(dim=(1, 2)) + mhc.float().mean(dim=(1, 2))) * 5.0
+
+    pred = CapHLA(
+        ["HLA-A*02:01", "HLA-DRB1*15:01"],
+        mode="both",
+        caphla_path=caphla_home,
+        device="cpu",
+        batch_size=2,
+        precision="bf16",
+    )
+    assert pred.precision == "bf16"
+    pred._torch = torch
+    pred._models = {"el": [_TinyEL()], "ba": [_TinyBA()]}
+    monkeypatch.setattr(pred, "_load_models_for_device", lambda dev: pred._models)
+
+    results = pred.predict(peptides)
+    assert len(results) == 3
+    assert observed_inference_mode and all(observed_inference_mode)
+    # Scores are deterministic and finite across alleles.
+    for res in results:
+        assert len(res.preds) == 4
+        assert all(0.0 <= p.score <= 1.0 for p in res.preds)
+
+
 def _installed_caphla_home():
     try:
         home = resolve_artifact_path("caphla")

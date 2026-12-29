@@ -86,7 +86,12 @@ def _print_human(profile) -> None:
 
     overrides = {
         key: os.environ[key]
-        for key in ("CUDA_VISIBLE_DEVICES", "MHCTOOLS_DEVICE", "MHCTOOLS_NUM_WORKERS")
+        for key in (
+            "CUDA_VISIBLE_DEVICES",
+            "MHCTOOLS_DEVICE",
+            "MHCTOOLS_NUM_WORKERS",
+            "MHCTOOLS_PRECISION",
+        )
         if key in os.environ
     }
     if overrides:
@@ -118,6 +123,7 @@ def main(args_list=None, command_name: str = "hardware") -> int:
         payload = profile.to_dict()
         payload["mhctools_device"] = os.environ.get("MHCTOOLS_DEVICE")
         payload["mhctools_num_workers"] = os.environ.get("MHCTOOLS_NUM_WORKERS")
+        payload["mhctools_precision"] = os.environ.get("MHCTOOLS_PRECISION")
         print(json.dumps(payload, indent=2))
     else:
         _print_human(profile)

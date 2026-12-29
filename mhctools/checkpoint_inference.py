@@ -4,6 +4,7 @@ Executed with run_python_sidecar in a private directory containing only the
 requested sources. No training, package installation or model downloads.
 """
 
+from contextlib import nullcontext
 from importlib import import_module
 import json
 from pathlib import Path
@@ -12,6 +13,26 @@ import sys
 import pandas as pd
 import torch
 from torch.utils.data import DataLoader
+
+
+def _autocast_context(device, precision):
+    prec = (precision or "fp32").strip().lower()
+    if prec in ("fp32", "float32", ""):
+        return nullcontext()
+    dev_type = str(device).split(":", 1)[0].strip().lower()
+    if prec == "auto":
+        if dev_type == "cuda" and torch.cuda.is_bf16_supported():
+            return torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16)
+        return nullcontext()
+    if prec in ("bf16", "bfloat16"):
+        dtype = torch.bfloat16
+    elif prec in ("fp16", "float16"):
+        dtype = torch.float16
+    else:
+        raise ValueError(f"Unsupported precision {precision!r}")
+    if dev_type in ("cuda", "cpu", "mps"):
+        return torch.amp.autocast(device_type=dev_type, dtype=dtype)
+    return nullcontext()
 
 
 def mhcprime(weights, rows, *, device="cpu", batch_size=None):
@@ -68,7 +89,7 @@ def hlaiipred(weights, rows, *, device="cpu", batch_size=None):
             a = a.to(torch_device)
             a_mask = a_mask.to(torch_device)
             logits, _, _ = predictor.model(p, p_mask, a, a_mask, k_mask, y=None, compile_att=False)
-            outputs.append(logits.sigmoid().reshape(-1).detach().cpu())
+            outputs.append(logits.float().sigmoid().reshape(-1).detach().cpu())
         scores.append(torch.cat(outputs))
     return [(value, None) for value in torch.stack(scores).mean(0).tolist()]
 
@@ -104,7 +125,7 @@ def prepibind(weights, rows, checkpoint, *, device="cpu", batch_size=None):
     torch_device = torch.device(device)
     model = inference.load_unified_model(config, torch_device)
     logits = inference.test_model(model, batches, torch_device)
-    return [(value, None) for value in torch.as_tensor(logits).sigmoid().reshape(-1).detach().cpu().tolist()]
+    return [(value, None) for value in torch.as_tensor(logits).float().sigmoid().reshape(-1).detach().cpu().tolist()]
 
 
 def main():
@@ -113,16 +134,17 @@ def main():
         raise RuntimeError("These checkpoints require torch >= 2.6 for weights-only loading.")
     torch.set_num_threads(min(torch.get_num_threads(), 4))
     args = sys.argv[1:]
-    if len(args) not in (3, 4, 5):
+    if len(args) not in (3, 4, 5, 6):
         raise ValueError(
-            "Expected arguments: <name> <weights_root> <checkpoint> [device] [batch_size]"
+            "Expected arguments: <name> <weights_root> <checkpoint> [device] [batch_size] [precision]"
         )
     name, root, checkpoint = args[:3]
     device = args[3] if len(args) >= 4 else "cpu"
-    batch_size = int(args[4]) if len(args) >= 5 else None
+    batch_size = int(args[4]) if (len(args) >= 5 and args[4]) else None
+    precision = args[5] if len(args) >= 6 else "fp32"
     rows = json.loads(Path("pairs.json").read_text())
     weights = Path(root)
-    with torch.no_grad():
+    with torch.inference_mode(), _autocast_context(device, precision):
         if name == "mhcprime":
             results = mhcprime(weights, rows, device=device, batch_size=batch_size)
         elif name == "hlaiipred":

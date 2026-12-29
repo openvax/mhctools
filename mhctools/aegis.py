@@ -23,7 +23,7 @@ MPS, or CUDA.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 import errno
 import json
@@ -47,7 +47,15 @@ from ._validation import (
 from .allele_formats import netmhciipan_allele_name
 from .allele_normalization import parse_allele
 from .artifacts import artifact_status, data_path, managed_path
-from .hardware import GIB, PredictorCapabilities, plan_execution, shard_across_devices
+from .hardware import (
+    GIB,
+    PredictorCapabilities,
+    inference_autocast,
+    move_tensor_to_device,
+    plan_execution,
+    resolve_precision,
+    shard_across_devices,
+)
 from .mhcseqs_alleles import load_mhcseqs_catalog, pseudoseq_spec_name
 from .model_bundles import BUNDLES
 from .optional_backend import ModelIdentity, sha256_file
@@ -105,6 +113,11 @@ _START_TOKEN = 22
 _STOP_TOKEN = 23
 _PAD_TOKEN = 0
 _NUM_TOKENS = 24
+_AEGIS_ASCII_LUT = np.full(256, _PAD_TOKEN, dtype=np.uint8)
+for _aa, _tok in AEGIS_AA_TO_INT.items():
+    _AEGIS_ASCII_LUT[ord(_aa)] = _tok
+    _AEGIS_ASCII_LUT[ord(_aa.lower())] = _tok
+_AEGIS_ASCII_LUT.setflags(write=False)
 _EMBEDDING_SIZE = 128
 _NUM_HEADS = 4
 _ENC_FF_HIDDEN = 64
@@ -523,6 +536,32 @@ def _encode_aegis_pair(peptide: str, pseudosequence: str) -> list[int]:
     return tokens
 
 
+def encode_aegis_pairs(
+        pairs: Sequence[tuple[str, str]],
+        pseq_cache: dict[str, np.ndarray] | None = None) -> np.ndarray:
+    """Vectorized NumPy encoding of ``(peptide, pseudosequence)`` pairs to ``(N, 69)`` int64."""
+    n = len(pairs)
+    arr = np.full((n, AEGIS_SEQ_LEN), _PAD_TOKEN, dtype=np.int64)
+    if n == 0:
+        return arr
+    cache = pseq_cache if pseq_cache is not None else {}
+    arr[:, 0] = _START_TOKEN
+    for row_idx, (pep, pseq) in enumerate(pairs):
+        pep_tokens = _AEGIS_ASCII_LUT[np.frombuffer(pep.encode("ascii"), dtype=np.uint8)]
+        pseq_tokens = cache.get(pseq)
+        if pseq_tokens is None:
+            pseq_tokens = _AEGIS_ASCII_LUT[
+                np.frombuffer(pseq.encode("ascii"), dtype=np.uint8)
+            ]
+            cache[pseq] = pseq_tokens
+        pep_len = pep_tokens.shape[0]
+        pseq_len = pseq_tokens.shape[0]
+        arr[row_idx, 1:1 + pep_len] = pep_tokens
+        arr[row_idx, 1 + pep_len:1 + pep_len + pseq_len] = pseq_tokens
+        arr[row_idx, 1 + pep_len + pseq_len] = _STOP_TOKEN
+    return arr
+
+
 @dataclass(frozen=True)
 class AEGISResult:
     """Detailed AEGIS presentation predictions for a batch of peptides/pairs."""
@@ -613,6 +652,7 @@ class AEGIS(NewModelPredictorMixin):
             device: str = "auto",
             batch_size: int | str = "auto",
             num_workers: int | str = "auto",
+            precision: str | None = None,
             rank_calibrator: RankCalibrator | bool | None = None,
             data_dir: str | Path | None = None):
         alleles = split_allele_inputs(alleles)
@@ -649,6 +689,7 @@ class AEGIS(NewModelPredictorMixin):
 
         self.variant = variant
         self.seeds = seed_tuple
+        self.precision = resolve_precision(precision)
         self._requested_device = device
         self._requested_num_workers = num_workers
         self.execution_plan = plan
@@ -767,16 +808,20 @@ class AEGIS(NewModelPredictorMixin):
             device_str: str) -> list[tuple[float, float]]:
         torch, models = self._load_models_for_device(device_str)
         target_device = next(models[0].parameters()).device
+        pseq_cache: dict[str, np.ndarray] = {}
 
-        encoded = [_encode_aegis_pair(pep, pseq) for pep, pseq in unique_keys]
         mean_scores: list[float] = []
         std_scores: list[float] = []
-        with torch.no_grad():
-            for start in range(0, len(encoded), self.batch_size):
-                batch_tokens = torch.tensor(
-                    encoded[start:start + self.batch_size],
-                    dtype=torch.long,
-                    device=target_device,
+        with torch.inference_mode(), inference_autocast(
+            torch, target_device, getattr(self, "precision", "fp32")
+        ):
+            for start in range(0, len(unique_keys), self.batch_size):
+                batch_arr = encode_aegis_pairs(
+                    unique_keys[start:start + self.batch_size],
+                    pseq_cache=pseq_cache,
+                )
+                batch_tokens = move_tensor_to_device(
+                    torch.from_numpy(batch_arr), target_device
                 )
                 seed_outputs = [model(batch_tokens).float() for model in models]
                 stacked = torch.stack(seed_outputs, dim=0)
