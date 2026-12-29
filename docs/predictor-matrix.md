@@ -382,7 +382,7 @@ See the [antigen processing guide](predictors/processing.md) for examples and mo
 - CLI names: `deeptap`
 - Prediction kinds: `tap_transport`
 - Default scanning lengths: 1-17
-- Installation: `mhctools fetch deeptap` + torch Python
+- Installation: `mhctools fetch deeptap` + PyTorch (no Lightning required)
 - License: open
 
 ### TAP SMM (Peters 2003 / Burgevin 2008)

@@ -56,7 +56,7 @@ mhctools runs in.
 | `DEEPMHCIIPRO_PYTHON` | [DeepMHCIIpro](predictors/binding.md#deepmhciipro) | Python with `torch` and `numpy` (isolated subprocess) |
 | `DEEPIMMUNO_PYTHON` | [DeepImmuno](predictors/immunogenicity.md#deepimmuno) | Optional legacy TensorFlow / `tf-keras` interpreter (unused by default; native NumPy inference needs no sidecar) |
 | `TLIMMUNO2_PYTHON` | [TLimmuno2](predictors/immunogenicity.md#tlimmuno2) | TensorFlow with Keras 2, or newer TensorFlow plus `tf-keras` |
-| `DEEPTAP_PYTHON` | [DeepTAP](predictors/processing.md#deeptap) | `torch`, `pytorch_lightning`, `numpy`, `pandas` |
+| `DEEPTAP_PYTHON` | [DeepTAP](predictors/processing.md#deeptap) | Optional legacy subprocess interpreter (`torch`, `pytorch_lightning`, `numpy`, `pandas`); unused by default because native PyTorch inference runs in-process |
 | `MIXTCRPRED_PYTHON` | [MixTCRpred](predictors/tcr.md#mixtcrpred) | `torch`, `torchvision`, `pytorch_lightning`, `numpy`, `pandas`, `scipy`, `sklearn` |
 | `TULIP_PYTHON` | [Tulip](predictors/tcr.md#tulip) | An isolated Python 3.11 with `torch` and `transformers==4.32.1` |
 | `PEPTIVERSE_PYTHON` | [PeptiVerse half-life](predictors/peptide-pk.md#peptiverse), [CPP](predictors/uptake.md#peptiverse-cpp) | torch, `transformers==4.46.0`, xgboost, lightning; CPP requires `scikit-learn==1.7.2` |

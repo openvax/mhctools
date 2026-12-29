@@ -302,7 +302,7 @@ ROWS = [
          classes=["DeepTAP"], cli=["deeptap"],
          kinds=["tap_transport"], mhc_class="none",
          inputs="peptides (optional N-flanks for k=0..4 precursor expansion)", lengths="1-17",
-         artifact="deeptap", install="`mhctools fetch deeptap` + torch Python",
+         artifact="deeptap", install="`mhctools fetch deeptap` + PyTorch (no Lightning required)",
          license="open", page="predictors/processing.md#deeptap"),
     dict(family="processing", name="TAP SMM (Peters 2003 / Burgevin 2008)",
          classes=["TAPSMM", "HumanTAPSMM", "MouseTAPSMM"],
