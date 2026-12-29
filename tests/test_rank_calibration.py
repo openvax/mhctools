@@ -378,3 +378,15 @@ def test_live_caphla_el_canonical_epitope_ranks():
     assert by_key[("TPRVTGGGAM", "HLA-B*07:02")].percentile_rank < 0.5
     assert by_key[("GILGFVFTL", "HLA-B*07:02")].percentile_rank > 10.0
     assert by_key[("GGGGGGGGG", "HLA-A*02:01")].percentile_rank > 50.0
+
+
+@pytest.mark.parametrize("field_name, value", [
+    ("alleles", lambda table: {"HLA-A*02:01": table}),
+    ("pooled_fallback", lambda table: table),
+    ("pooled_fallback_by_class", lambda table: {"I": table}),
+])
+def test_table_with_another_rank_grid_is_rejected(field_name, value):
+    table = AlleleRankTable(rank_grid=(0, 5, 100), score_knots=(1, 0.5, 0))
+    kwargs = {"alleles": {}, field_name: value(table)}
+    with pytest.raises(ValueError, match="rank_grid"):
+        RankCalibrator(model_name="example", rank_grid=(0, 50, 100), **kwargs)

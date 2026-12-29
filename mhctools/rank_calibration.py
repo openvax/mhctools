@@ -187,6 +187,14 @@ class RankCalibrator:
             else {}
         )
         object.__setattr__(self, "pooled_fallback_by_class", by_class)
+        # Only the shared grid is serialized, so a table on another grid would
+        # silently change its percentiles after to_dict() / from_dict().
+        tables = [*self.alleles.values(), *by_class.values(), self.pooled_fallback]
+        for table in tables:
+            if table is not None and tuple(map(float, table.rank_grid)) != self.rank_grid:
+                raise ValueError(
+                    "Every table of a RankCalibrator must use its rank_grid %s, got %s"
+                    % (self.rank_grid, tuple(table.rank_grid)))
 
     def table_for_allele(
             self,
