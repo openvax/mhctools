@@ -383,7 +383,7 @@ class CapHLA(NewModelPredictorMixin):
             allele_bank = torch_mod.nn.functional.one_hot(
                 allele_bank_ids, num_classes=num_classes
             )
-            with inference_autocast(torch_mod, device, self.precision):
+            with inference_autocast(torch_mod, device, getattr(self, "precision", "fp32")):
                 for start in range(0, len(uniq_peps), self.batch_size):
                     stop = start + self.batch_size
                     pep_indices = encode_caphla_indices(uniq_peps[start:stop], 25)

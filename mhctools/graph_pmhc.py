@@ -929,7 +929,9 @@ class GraphPMHC(NewModelPredictorMixin):
         pseq_cache: dict[str, np.ndarray] = {}
 
         results: list[tuple[float, int]] = []
-        with torch_mod.inference_mode(), inference_autocast(torch_mod, device, self.precision):
+        with torch_mod.inference_mode(), inference_autocast(
+            torch_mod, device, getattr(self, "precision", "fp32")
+        ):
             for start in range(0, len(unique_items), self.batch_size):
                 chunk = unique_items[start:start + self.batch_size]
                 slot_arr = self._encode_slot_batch(chunk, pseq_cache)

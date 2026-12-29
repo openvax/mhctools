@@ -553,7 +553,7 @@ class BigMHC(NewModelPredictorMixin):
                         pep_dev = move_tensor_to_device(bat.pep, dev)
                         pair_tensors = (mhc_dev, pep_dev)
                         dev_inputs[dev] = pair_tensors
-                    with inference_autocast(torch, dev, self.precision):
+                    with inference_autocast(torch, dev, getattr(self, "precision", "fp32")):
                         out = self._forward_model(
                             model, pair_tensors[0], pair_tensors[1], dev
                         )

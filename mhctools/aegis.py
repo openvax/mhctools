@@ -812,7 +812,9 @@ class AEGIS(NewModelPredictorMixin):
 
         mean_scores: list[float] = []
         std_scores: list[float] = []
-        with torch.inference_mode(), inference_autocast(torch, target_device, self.precision):
+        with torch.inference_mode(), inference_autocast(
+            torch, target_device, getattr(self, "precision", "fp32")
+        ):
             for start in range(0, len(unique_keys), self.batch_size):
                 batch_arr = encode_aegis_pairs(
                     unique_keys[start:start + self.batch_size],

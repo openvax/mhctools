@@ -1113,7 +1113,9 @@ class SPEARMINT(NewModelPredictorMixin):
         mhc_tok_cache: dict[str, np.ndarray] = {}
         raw_logits: list[float] = []
 
-        with torch.inference_mode(), inference_autocast(torch, target_device, self.precision):
+        with torch.inference_mode(), inference_autocast(
+            torch, target_device, getattr(self, "precision", "fp32")
+        ):
             for start in range(0, len(unique_keys), self.batch_size):
                 chunk = unique_keys[start:start + self.batch_size]
                 encoded_pairs: list[tuple[np.ndarray, np.ndarray]] = []
