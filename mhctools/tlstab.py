@@ -44,7 +44,7 @@ from ._validation import (
 )
 from .allele_formats import netmhc_allele_name
 from .allele_normalization import parse_allele
-from .artifacts import artifact_status, fetch as fetch_artifact
+from .artifacts import artifact_status, fetch as fetch_artifact, resolve_artifact_path
 from .hardware import (
     GIB,
     PredictorCapabilities,
@@ -169,33 +169,46 @@ def _validate_tlstab_dir(root: Path) -> Path:
 
 def resolve_tlstab_home(
         tlstab_home: str | Path | None = None,
-        data_dir: str | Path | None = None) -> tuple[Path, ModelIdentity]:
-    """Resolve the TLStab directory and provenance identity."""
+        data_dir: str | Path | None = None) -> tuple[Path, Path, ModelIdentity]:
+    """Resolve ``(tlstab_home, tlstab_dir, identity)`` for TLStab.
+
+    Uses :func:`~mhctools.resolve_artifact_path` so constructor overrides,
+    ``TLSTAB_HOME``, conventional checkouts, and managed snapshots follow the
+    exact same discovery rules as ``mhctools ls``, while also accepting a
+    direct ``TLStab/`` subdirectory override.
+    """
     override = tlstab_home or os.getenv(TLSTAB_HOME_ENV)
-    if override:
-        resolved = Path(override).expanduser().resolve()
-        if not resolved.exists():
-            raise FileNotFoundError(
-                f"TLStab path does not exist: {resolved}. "
-                f"Set {TLSTAB_HOME_ENV} or run `mhctools fetch tlstab --accept-license`."
+    if override is not None:
+        expanded = Path(override).expanduser()
+        # Accept either the repo root (containing TLStab/...) or TLStab/ directly.
+        if (expanded.is_dir()
+                and (expanded / "models" / "weights").is_dir()
+                and (expanded / "misc" / "updated_pseudosequences.csv").is_file()
+                and all(
+                    (expanded / "models" / "weights" / f"TLStab_{fold}.pt").is_file()
+                    for fold in TLSTAB_ALL_FOLDS
+                )):
+            resolved = expanded.resolve()
+            return resolved, resolved, ModelIdentity(
+                software_version=TLSTAB_REVISION,
+                model_name="tlstab",
             )
-        tlstab_dir = _validate_tlstab_dir(resolved)
-        return tlstab_dir, ModelIdentity(
+    root = resolve_artifact_path("tlstab", tlstab_home, data_dir=data_dir)
+    tlstab_dir = _validate_tlstab_dir(root)
+    status = artifact_status("tlstab", data_dir=data_dir) if tlstab_home is None else None
+    if status is not None and status.status == "ready" and Path(status.path).resolve() == root.resolve():
+        identity = ModelIdentity(
+            software_version=status.software_version or TLSTAB_REVISION,
+            model_name="tlstab",
+            weights_version=status.weights_version or status.version or TLSTAB_REVISION,
+            weights_sha256=status.weights_sha256,
+        )
+    else:
+        identity = ModelIdentity(
             software_version=TLSTAB_REVISION,
             model_name="tlstab",
         )
-
-    status = artifact_status("tlstab", data_dir=data_dir)
-    if status.status != "ready":
-        raise FileNotFoundError(status.detail)
-    tlstab_dir = _validate_tlstab_dir(Path(status.path))
-    identity = ModelIdentity(
-        software_version=status.software_version or TLSTAB_REVISION,
-        model_name="tlstab",
-        weights_version=status.weights_version or status.version or TLSTAB_REVISION,
-        weights_sha256=status.weights_sha256,
-    )
-    return tlstab_dir, identity
+    return root, tlstab_dir, identity
 
 
 def _allele_lookup_keys(allele: str) -> tuple[str, ...]:
@@ -609,7 +622,7 @@ class TLStab(NewModelPredictorMixin):
         self.batch_size: int = plan.batch_size
         self.precision = resolve_precision(precision)
         self.data_dir = data_dir
-        self.tlstab_dir, self._identity = resolve_tlstab_home(
+        self.tlstab_home, self.tlstab_dir, self._identity = resolve_tlstab_home(
             tlstab_home=tlstab_home, data_dir=data_dir
         )
         self.weights_dir = self.tlstab_dir / "models" / "weights"

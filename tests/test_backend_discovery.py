@@ -32,6 +32,7 @@ WRAPPERS = {
     "netcleave": ("NetCleave", "netcleave_path", "netcleave_dir", {}),
     "nettcr": ("NetTCR", "nettcr_path", "nettcr_dir", {}),
     "tlimmuno2": ("TLimmuno2", "tlimmuno2_home", "tlimmuno2_home", {"alleles": ["DRB1_0803"]}),
+    "tlstab": ("TLStab", "tlstab_home", "tlstab_home", {"alleles": ["A0201"]}),
     "tulip": ("Tulip", "tulip_home", "tulip_home", {}),
 }
 
@@ -91,6 +92,11 @@ def complete_checkout(root, name):
         (root / "pretrained_models/info_models.csv").write_text(
             "MixTCRpred_model_name,Peptide,MHC,MHC_class,Host_species,Origin,Number_training_abTCR,AUC_5fold\n"
             "A0201_GILGFVFTL,GILGFVFTL,HLA-A*02:01,MHCI,HomoSapiens,Influenza,2079,0.94\n")
+    elif name == "tlstab":
+        (root / "TLStab/misc/updated_pseudosequences.csv").write_text(
+            "allele,pseudosequence\n"
+            "HLA-A*02:01,YFAMYGEKVAHTHVDTLYVRYHYYTWAVLAYTWY\n"
+        )
     elif name == "tulip":
         (root / "configs/shallow.config.json").write_text("{}")
         (root / "model_weights/pytorch_model.bin").touch()

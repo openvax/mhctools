@@ -45,7 +45,7 @@ from mhctools.tlstab import (
 )
 
 
-def _make_fake_tlstab_home(root: Path, *, num_folds: int = 3) -> Path:
+def _make_fake_tlstab_home(root: Path, *, num_folds: int = 10) -> Path:
     torch = pytest.importorskip("torch")
     tlstab_dir = root / "TLStab"
     weights_dir = tlstab_dir / "models" / "weights"
@@ -154,10 +154,10 @@ def test_normalize_tlstab_allele_and_pseudoseq_resolution(tmp_path):
 
 
 def test_tlstab_end_to_end_synthetic_dedup_calibration_and_proteins(tmp_path):
-    home = _make_fake_tlstab_home(tmp_path, num_folds=3)
+    home = _make_fake_tlstab_home(tmp_path, num_folds=10)
     # Accepts either repo root or TLStab/ subdirectory.
-    root_dir, _ = resolve_tlstab_home(tlstab_home=home)
-    sub_dir, _ = resolve_tlstab_home(tlstab_home=home / "TLStab")
+    _, root_dir, _ = resolve_tlstab_home(tlstab_home=home)
+    _, sub_dir, _ = resolve_tlstab_home(tlstab_home=home / "TLStab")
     assert root_dir == sub_dir
 
     cal = RankCalibrator(
@@ -212,7 +212,7 @@ def test_tlstab_end_to_end_synthetic_dedup_calibration_and_proteins(tmp_path):
 
 
 def test_tlstab_multi_gpu_sharding_and_cli_registration(tmp_path, monkeypatch):
-    home = _make_fake_tlstab_home(tmp_path, num_folds=2)
+    home = _make_fake_tlstab_home(tmp_path, num_folds=10)
     dual_gpu_hw = HardwareProfile(
         cuda_devices=(
             GpuDevice(0, "L4", 24 * GIB, 22 * GIB),
