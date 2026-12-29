@@ -327,9 +327,17 @@ peptide, with `score` roughly −1…1 (higher = more likely trimmed).
 
 ERAMER is GPLv3 and its PWM ships in a GPL-licensed `PWM.xlsx`, so mhctools
 vendors neither. This is a clean-room Python-3 reimplementation of the
-(Python-2.7) tool's trimming-cascade average, loading the PWM from an upstream
-ERAMER checkout at runtime. Run `mhctools fetch eramer`, or point at a manual
-clone with `ERAMER_HOME`.
+(Python-2.7) tool's trimming-cascade average, parsing `PWM.xlsx` directly via
+Python's standard library (`zipfile` + `xml.etree.ElementTree`) and scoring
+batches with vectorized `(20, L)` NumPy `float64` matrices that match upstream
+bit-for-bit. Run `mhctools fetch eramer`, or point at a manual clone with
+`ERAMER_HOME`.
+
+Upstream `PWM.xlsx` derives `pos1`–`pos9` log10 fold-preferences from
+Evnouchidou et al. (*PLoS ONE* 2008, PMC2573961) and reuses a single repeated
+column across `pos10`–`pos16` on lengths 10–16. `mhctools` preserves the
+upstream workbook weights verbatim (including upstream's known `+0.699` sign
+quirk for proline at position 9) rather than silently altering published scores.
 
 ```python
 from mhctools import ERAMER

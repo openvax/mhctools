@@ -31,7 +31,13 @@ from mhctools import (
     hlapollo_runtime_available,
     resolve_hlapollo_path,
 )
-from mhctools.hlapollo import parse_hlapollo_csv
+from mhctools.hlapollo import (
+    AUTO_LARGE_CHUNK_SIZE,
+    AUTO_MAX_CHUNK_SIZE,
+    AUTO_MIN_CHUNK_SIZE,
+    parse_hlapollo_csv,
+    resolve_hlapollo_chunk_size,
+)
 from mhctools.pred import COLUMNS
 from mhctools.unsupported_allele import UnsupportedAllele
 from mhctools.unsupported_residue import UnsupportedResidueError
@@ -394,3 +400,30 @@ def test_resolve_hlapollo_path_env_and_directory(tmp_path, monkeypatch):
     monkeypatch.setenv("HLAPOLLO_PATH", str(tmp_path / "does_not_exist"))
     with pytest.raises(FileNotFoundError, match="Genentech/HLApollo"):
         resolve_hlapollo_path()
+
+
+def test_resolve_hlapollo_chunk_size_scales_with_workload_and_workers(tmp_path):
+    # Interactive batches stay <= AUTO_MIN_CHUNK_SIZE so one worker handles them.
+    assert resolve_hlapollo_chunk_size(100, num_workers=8) == AUTO_MIN_CHUNK_SIZE
+    assert resolve_hlapollo_chunk_size(2_000, num_workers=16) == AUTO_MIN_CHUNK_SIZE
+
+    # Medium batches keep at least AUTO_MIN_CHUNK_SIZE rows per worker.
+    assert resolve_hlapollo_chunk_size(12_000, num_workers=64) == AUTO_MIN_CHUNK_SIZE
+    assert resolve_hlapollo_chunk_size(12_000, num_workers=4) == 3_000
+
+    # Large proteome batches scale into 10,000..25,000 rows per chunk.
+    assert resolve_hlapollo_chunk_size(80_000, num_workers=64) == AUTO_LARGE_CHUNK_SIZE
+    assert resolve_hlapollo_chunk_size(200_000, num_workers=16) == 12_500
+    assert resolve_hlapollo_chunk_size(500_000, num_workers=8) == AUTO_MAX_CHUNK_SIZE
+
+    # Explicit positive ints pass through unchanged; invalid inputs fail loudly.
+    assert resolve_hlapollo_chunk_size(500_000, num_workers=8, chunk_size=750) == 750
+    for bad in (0, -10, True, "fast"):
+        with pytest.raises(ValueError, match="chunk_size"):
+            resolve_hlapollo_chunk_size(1_000, num_workers=4, chunk_size=bad)
+
+    fake_bin = _fake_hlapollo_binary(tmp_path)
+    pred = HLApollo(alleles=["HLA-A*02:01"], program_name=fake_bin)
+    assert pred.chunk_size == "auto"
+    with pytest.raises(ValueError, match="chunk_size"):
+        HLApollo(alleles=["HLA-A*02:01"], program_name=fake_bin, chunk_size="bad")
