@@ -172,7 +172,8 @@ def add_input_args(arg_parser):
         help=(
             "Extract subsequences from peptides supplied by --sequence or "
             "--input-peptides-file, lengths specified by "
-            "--mhc-peptide-lengths argument."))
+            "--mhc-peptide-lengths argument. NetMHCpan 4.2 and NetMHCIIpan "
+            "4.3 use the surrounding protein sequence for context."))
     input_source.add_argument(
         "--input-peptides-file",
         help="Path to file with one peptide per line; blank lines are ignored")

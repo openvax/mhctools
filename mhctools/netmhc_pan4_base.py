@@ -15,14 +15,14 @@
 from functools import partial
 from typing import Any, Callable
 
-from .base_commandline_predictor import BaseCommandlinePredictor
+from .netmhc_pan_base import NetMHCPanBase
 from .base_predictor import DEFAULT_CLASS_I_PEPTIDE_LENGTHS
 from .mhcseqs_alleles import resolve_netmhcpan_allele
 from .parsing import parse_netmhcpan_to_preds
 from .pred import Kind
 
 
-class NetMHCpan4Base(BaseCommandlinePredictor):
+class NetMHCpan4Base(NetMHCPanBase):
     """
     Common command construction for NetMHCpan 4.x.
 
@@ -92,8 +92,7 @@ class NetMHCpan4Base(BaseCommandlinePredictor):
         if parse_stdout_fn is None:
             raise TypeError("%s must define parse_stdout_fn" % type(self).__name__)
 
-        BaseCommandlinePredictor.__init__(
-            self,
+        super().__init__(
             program_name=program_name,
             alleles=alleles,
             default_peptide_lengths=default_peptide_lengths,
@@ -111,7 +110,7 @@ class NetMHCpan4Base(BaseCommandlinePredictor):
             rank_calibrator=rank_calibrator)
 
     def kind_support(self):
-        if self.mode == "binding_affinity":
+        if self.mode == "binding_affinity" or "-BA" in getattr(self, "extra_flags", ()):
             kinds = self.affinity_mode_kinds
         else:
             kinds = (Kind.pMHC_presentation,)
