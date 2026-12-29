@@ -280,12 +280,13 @@ class ProcessingPredictor:
     # Scoring
     # ------------------------------------------------------------------
 
-    def _peptide_score(self, probs, offset, length, *, full_protein=False):
+    def _peptide_score(self, probs, offset, length, *, full_protein=False, scoring=None):
         """Combine cleavage components. Only a full protein establishes its termini."""
+        scoring_fn = self.scoring if scoring is None else scoring
         c = self.c_term_prob(probs, offset, length)
         n = self.n_term_prob(probs, offset, length)
         internal = self.internal_probs(probs, offset, length)
-        return self.scoring(c, n, internal)
+        return scoring_fn(c, n, internal)
 
     def _pred_kind(self):
         """Kind value for Prediction objects.  Override in subclasses."""
@@ -316,9 +317,13 @@ class ProcessingPredictor:
         """Return per-sequence probabilities and metadata for this prediction batch."""
         return self.cleavage_probs_many(sequences), {}
 
+    def _needs_cleavage_for_scoring(self, peptide, n_flank, c_flank, scoring):
+        """Whether this peptide occurrence requires cleavage inference under *scoring*."""
+        return True
+
     def _needs_cleavage(self, peptide, n_flank, c_flank):
         """Whether this peptide occurrence requires running cleavage inference."""
-        return True
+        return self._needs_cleavage_for_scoring(peptide, n_flank, c_flank, self.scoring)
 
     def _batch_metadata(self):
         """Metadata attached when all inputs are skipped before cleavage_batch()."""
@@ -394,6 +399,180 @@ class ProcessingPredictor:
             )
             results.append(PeptideResult(preds=(pred,)))
         return results
+
+    def predict_multi_mode(
+            self,
+            peptides,
+            modes=("cterm", "nterm_cterm", "internal_survival", "cterm_max_internal"),
+            *,
+            n_flanks=None,
+            c_flanks=None):
+        """Score multiple cleavage aggregation modes from a single cleavage pass.
+
+        Parameters
+        ----------
+        peptides : str or iterable of str
+            Candidate peptide sequences.
+        modes : iterable of str
+            Named modes from :data:`SCORING_MODES` to evaluate from one
+            per-residue cleavage profile pass.
+        n_flanks, c_flanks : str or iterable of str, optional
+            Flanking sequences parallel to *peptides*.
+
+        Returns
+        -------
+        dict of str to list of PeptideResult
+            Mapping ``mode -> [PeptideResult, ...]`` aligned with *peptides*.
+        """
+        mode_list = list(modes)
+        if not mode_list:
+            raise ValueError("modes must be non-empty")
+        resolved_modes = []
+        seen_modes = set()
+        for mode in mode_list:
+            if not isinstance(mode, str):
+                raise TypeError(
+                    f"Each mode must be a scoring mode name str, got {type(mode).__name__}"
+                )
+            if mode in seen_modes:
+                raise ValueError(f"Duplicate scoring mode {mode!r}")
+            seen_modes.add(mode)
+            resolved_modes.append((mode, resolve_scoring(mode)))
+
+        peptide_list, n_flank_list, c_flank_list = _check_flank_inputs(
+            peptides, n_flanks, c_flanks)
+        if not peptide_list:
+            return {mode: [] for mode, _ in resolved_modes}
+        peptide_list, n_flank_list, c_flank_list = self._prepare_predict_inputs(
+            peptide_list, n_flank_list, c_flank_list)
+
+        prediction_inputs = []
+        eligible_sequences = []
+        for i, peptide in enumerate(peptide_list):
+            n_flank = n_flank_list[i] if n_flank_list is not None else ""
+            c_flank = c_flank_list[i] if c_flank_list is not None else ""
+            full_seq = n_flank + peptide + c_flank
+            needs_by_mode = {
+                mode: self._needs_cleavage_for_scoring(peptide, n_flank, c_flank, fn)
+                for mode, fn in resolved_modes
+            }
+            prediction_inputs.append((peptide, n_flank, c_flank, full_seq, needs_by_mode))
+            if any(needs_by_mode.values()):
+                eligible_sequences.append(full_seq)
+
+        if eligible_sequences:
+            probs_by_sequence, metadata = self.cleavage_batch(eligible_sequences)
+        else:
+            probs_by_sequence, metadata = {}, self._batch_metadata()
+
+        kind = self._pred_kind()
+        predictor_name = self._predictor_name()
+        by_mode = {mode: [] for mode, _ in resolved_modes}
+        for peptide, n_flank, c_flank, full_seq, needs_by_mode in prediction_inputs:
+            offset = len(n_flank)
+            probs = probs_by_sequence.get(full_seq)
+            for mode, fn in resolved_modes:
+                if needs_by_mode[mode]:
+                    score = self._peptide_score(
+                        probs, offset, len(peptide), full_protein=False, scoring=fn
+                    )
+                else:
+                    score = None
+                by_mode[mode].append(PeptideResult(preds=(Prediction(
+                    kind=kind,
+                    score=score,
+                    peptide=peptide,
+                    n_flank=n_flank,
+                    c_flank=c_flank,
+                    predictor_name=predictor_name,
+                    **metadata,
+                ),)))
+        return by_mode
+
+    def predict_proteins_multi_mode(
+            self,
+            sequence_dict,
+            modes=("cterm", "nterm_cterm", "internal_survival", "cterm_max_internal"),
+            *,
+            peptide_lengths=None,
+            flank_length=0):
+        """Scan full proteins and score multiple cleavage modes in a single pass.
+
+        Parameters
+        ----------
+        sequence_dict : dict or str
+            Mapping of sequence names to full protein sequences.
+        modes : iterable of str
+            Named modes from :data:`SCORING_MODES`.
+        peptide_lengths : iterable of int, optional
+            Peptide lengths to scan.
+        flank_length : int, default 0
+            Number of flanking residues recorded on each returned ``Prediction``.
+
+        Returns
+        -------
+        dict of str to dict of str to list of PeptideResult
+            ``{mode: {sequence_name: [PeptideResult, ...]}}``.
+        """
+        mode_list = list(modes)
+        if not mode_list:
+            raise ValueError("modes must be non-empty")
+        resolved_modes = []
+        seen_modes = set()
+        for mode in mode_list:
+            if not isinstance(mode, str):
+                raise TypeError(
+                    f"Each mode must be a scoring mode name str, got {type(mode).__name__}"
+                )
+            if mode in seen_modes:
+                raise ValueError(f"Duplicate scoring mode {mode!r}")
+            seen_modes.add(mode)
+            resolved_modes.append((mode, resolve_scoring(mode)))
+
+        sequence_dict = _normalize_sequence_dict(sequence_dict)
+        flank_length = validate_flank_length(flank_length)
+        lengths = scan_lengths(self._resolve_peptide_lengths(peptide_lengths))
+
+        windows = [
+            (name, offset, length)
+            for name, sequence in sequence_dict.items()
+            for length in lengths
+            for offset in range(len(sequence) - length + 1)
+        ]
+        by_mode = {
+            mode: {name: [] for name in sequence_dict}
+            for mode, _ in resolved_modes
+        }
+        if not windows:
+            return by_mode
+
+        sources = {name: sequence_dict[name] for name, _, _ in windows}
+        probs_by_sequence, metadata = self.cleavage_batch(sources.values())
+        kind = self._pred_kind()
+        predictor_name = self._predictor_name()
+        for name, offset, length in windows:
+            sequence = sources[name]
+            probs = probs_by_sequence[sequence]
+            end = offset + length
+            pep = sequence[offset:end]
+            n_flank = sequence[max(0, offset - flank_length):offset]
+            c_flank = sequence[end:end + flank_length]
+            for mode, fn in resolved_modes:
+                score = self._peptide_score(
+                    probs, offset=offset, length=length, full_protein=True, scoring=fn
+                )
+                by_mode[mode][name].append(PeptideResult(preds=(Prediction(
+                    kind=kind,
+                    score=score,
+                    peptide=pep,
+                    n_flank=n_flank,
+                    c_flank=c_flank,
+                    source_sequence_name=name,
+                    offset=offset,
+                    predictor_name=predictor_name,
+                    **metadata,
+                ),)))
+        return by_mode
 
     def predict_dataframe(self, peptides, sample_name="", *, n_flanks=None,
                           c_flanks=None):

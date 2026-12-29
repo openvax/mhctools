@@ -35,7 +35,8 @@ class NetMHCpan41(NetMHCpan4Base):
             extra_flags=(),
             max_peptides_per_file=10 ** 4,
             max_alleles_per_command="auto",
-            num_workers=None):
+            num_workers=None,
+            rank_calibrator=None):
         """
         Wrapper for NetMHCpan 4.1.
 
@@ -52,7 +53,8 @@ class NetMHCpan41(NetMHCpan4Base):
             extra_flags=extra_flags,
             max_peptides_per_file=max_peptides_per_file,
             max_alleles_per_command=max_alleles_per_command,
-            num_workers=num_workers)
+            num_workers=num_workers,
+            rank_calibrator=rank_calibrator)
 
 
 class NetMHCpan41_EL(NetMHCpan41):
@@ -67,7 +69,8 @@ class NetMHCpan41_EL(NetMHCpan41):
             extra_flags=(),
             max_peptides_per_file=10 ** 4,
             max_alleles_per_command="auto",
-            num_workers=None):
+            num_workers=None,
+            rank_calibrator=None):
         NetMHCpan41.__init__(
             self,
             alleles=alleles,
@@ -78,7 +81,8 @@ class NetMHCpan41_EL(NetMHCpan41):
             extra_flags=extra_flags,
             max_peptides_per_file=max_peptides_per_file,
             max_alleles_per_command=max_alleles_per_command,
-            num_workers=num_workers)
+            num_workers=num_workers,
+            rank_calibrator=rank_calibrator)
 
 
 class NetMHCpan41_BA(NetMHCpan41):
@@ -93,7 +97,8 @@ class NetMHCpan41_BA(NetMHCpan41):
             extra_flags=(),
             max_peptides_per_file=10 ** 4,
             max_alleles_per_command="auto",
-            num_workers=None):
+            num_workers=None,
+            rank_calibrator=None):
         NetMHCpan41.__init__(
             self,
             alleles=alleles,
@@ -104,4 +109,5 @@ class NetMHCpan41_BA(NetMHCpan41):
             extra_flags=extra_flags,
             max_peptides_per_file=max_peptides_per_file,
             max_alleles_per_command=max_alleles_per_command,
-            num_workers=num_workers)
+            num_workers=num_workers,
+            rank_calibrator=rank_calibrator)

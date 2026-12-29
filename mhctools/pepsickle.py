@@ -289,17 +289,20 @@ class Pepsickle(ProteasomePredictor):
                 self.human_only, None, self.model_type, self.proteasome_type).name
         return "pepsickle"
 
-    def _peptide_score(self, probs, offset, length, *, full_protein=False):
+    def _peptide_score(self, probs, offset, length, *, full_protein=False, scoring=None):
         """Keep Pepsickle's final zero sentinel out of peptide scores."""
+        scoring_fn = self.scoring if scoring is None else scoring
         downstream = len(probs) - (offset + length)
         if full_protein and downstream == 0:
             # No cut is needed here. Preserve the raw per-residue profile.
-            return self.scoring(
+            return scoring_fn(
                 1.0, self.n_term_prob(probs, offset, length),
                 self.internal_probs(probs, offset, length))
-        if not full_protein and downstream < 3 and self.scoring is not score_internal_survival:
+        if not full_protein and downstream < 3 and scoring_fn is not score_internal_survival:
             return None
-        return super()._peptide_score(probs, offset, length, full_protein=full_protein)
+        return super()._peptide_score(
+            probs, offset, length, full_protein=full_protein, scoring=scoring_fn
+        )
 
     @staticmethod
     def _cleavage_model_from_identity(human_only, identity, model_type="epitope",
@@ -473,9 +476,9 @@ class Pepsickle(ProteasomePredictor):
     def cleavage_probs_many(self, sequences):
         return self.cleavage_batch(sequences)[0]
 
-    def _needs_cleavage(self, peptide, n_flank, c_flank):
+    def _needs_cleavage_for_scoring(self, peptide, n_flank, c_flank, scoring):
         """Skip NN inference for peptides lacking 3 downstream residues unless scoring internal survival."""
-        return len(c_flank) >= 3 or self.scoring is score_internal_survival
+        return len(c_flank) >= 3 or scoring is score_internal_survival
 
     def _batch_metadata(self):
         if (type(self).cleavage_batch is not Pepsickle.cleavage_batch

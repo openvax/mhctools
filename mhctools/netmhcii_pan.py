@@ -65,7 +65,8 @@ class NetMHCIIpanBase(BaseCommandlinePredictor):
             process_limit=-1,
             extra_flags=(),
             parse_to_preds_fn=None,
-            num_workers=None):
+            num_workers=None,
+            rank_calibrator=None):
         BaseCommandlinePredictor.__init__(
             self,
             program_name=program_name,
@@ -82,7 +83,8 @@ class NetMHCIIpanBase(BaseCommandlinePredictor):
             process_limit=process_limit,
             num_workers=num_workers,
             extra_flags=extra_flags,
-            min_peptide_length=9)
+            min_peptide_length=9,
+            rank_calibrator=rank_calibrator)
 
     def prepare_allele_name(self, allele_name):
         """
@@ -112,7 +114,8 @@ class NetMHCIIpan3(NetMHCIIpanBase):
             program_name="netMHCIIpan-3.0",
             process_limit=-1,
             extra_flags=(),
-            num_workers=None):
+            num_workers=None,
+            rank_calibrator=None):
         NetMHCIIpanBase.__init__(
             self,
             alleles=alleles,
@@ -121,7 +124,8 @@ class NetMHCIIpan3(NetMHCIIpanBase):
             program_name=program_name,
             process_limit=process_limit,
             extra_flags=extra_flags,
-            num_workers=num_workers)
+            num_workers=num_workers,
+            rank_calibrator=rank_calibrator)
 
 
 class NetMHCIIpan4(NetMHCIIpanBase):
@@ -158,7 +162,8 @@ class NetMHCIIpan4(NetMHCIIpanBase):
             process_limit=-1,
             mode="elution_score",
             extra_flags=(),
-            num_workers=None):
+            num_workers=None,
+            rank_calibrator=None):
 
         if mode not in ('binding_affinity', 'elution_score'):
             raise ValueError("Unsupported mode", mode)
@@ -175,7 +180,8 @@ class NetMHCIIpan4(NetMHCIIpanBase):
             parse_to_preds_fn=partial(parse_netmhciipan_to_preds, mode=mode),
             default_peptide_lengths=default_peptide_lengths,
             extra_flags=flags + caller_flags,
-            num_workers=num_workers)
+            num_workers=num_workers,
+            rank_calibrator=rank_calibrator)
 
     def _default_pred_kind(self):
         if self.mode == "binding_affinity":
@@ -212,7 +218,8 @@ class NetMHCIIpan4_EL(NetMHCIIpan4):
             program_name="netMHCIIpan-4.0",
             process_limit=-1,
             extra_flags=(),
-            num_workers=None):
+            num_workers=None,
+            rank_calibrator=None):
         NetMHCIIpan4.__init__(
             self,
             alleles=alleles,
@@ -221,7 +228,8 @@ class NetMHCIIpan4_EL(NetMHCIIpan4):
             process_limit=process_limit,
             mode="elution_score",
             extra_flags=extra_flags,
-            num_workers=num_workers)
+            num_workers=num_workers,
+            rank_calibrator=rank_calibrator)
 
 
 class NetMHCIIpan4_BA(NetMHCIIpan4):
@@ -249,7 +257,8 @@ class NetMHCIIpan4_BA(NetMHCIIpan4):
             program_name="netMHCIIpan-4.0",
             process_limit=-1,
             extra_flags=(),
-            num_workers=None):
+            num_workers=None,
+            rank_calibrator=None):
         NetMHCIIpan4.__init__(
             self,
             alleles=alleles,
@@ -258,7 +267,8 @@ class NetMHCIIpan4_BA(NetMHCIIpan4):
             process_limit=process_limit,
             mode="binding_affinity",
             extra_flags=extra_flags,
-            num_workers=num_workers)
+            num_workers=num_workers,
+            rank_calibrator=rank_calibrator)
 
 
 def NetMHCIIpan(
@@ -269,7 +279,8 @@ def NetMHCIIpan(
         extra_flags=(),
         mode=None,
         timeout=10,
-        num_workers=None):
+        num_workers=None,
+        rank_calibrator=None):
     """
     This function wraps NetMHCIIpan4 and NetMHCIIpan3 to automatically detect which class to use.
     """
@@ -302,6 +313,7 @@ def NetMHCIIpan(
         "process_limit": process_limit,
         "extra_flags": extra_flags,
         "num_workers": num_workers,
+        "rank_calibrator": rank_calibrator,
     }
     if "NetMHCIIpan-4.0" in output_str:
         logger.info("Using NetMHCIIpan 4.0")
@@ -357,7 +369,8 @@ class NetMHCIIpan43(NetMHCIIpanBase):
             process_limit=-1,
             mode="elution_score",
             extra_flags=(),
-            num_workers=None):
+            num_workers=None,
+            rank_calibrator=None):
 
         if mode not in ('binding_affinity', 'elution_score'):
             raise ValueError("Unsupported mode", mode)
@@ -374,7 +387,8 @@ class NetMHCIIpan43(NetMHCIIpanBase):
             parse_to_preds_fn=partial(parse_netmhciipan_to_preds, mode=mode),
             default_peptide_lengths=default_peptide_lengths,
             extra_flags=flags + caller_flags,
-            num_workers=num_workers)
+            num_workers=num_workers,
+            rank_calibrator=rank_calibrator)
 
     def _default_pred_kind(self):
         if self.mode == "binding_affinity":
@@ -411,7 +425,8 @@ class NetMHCIIpan43_EL(NetMHCIIpan43):
             program_name="netMHCIIpan-4.3",
             process_limit=-1,
             extra_flags=(),
-            num_workers=None):
+            num_workers=None,
+            rank_calibrator=None):
         NetMHCIIpan43.__init__(
             self,
             alleles=alleles,
@@ -420,7 +435,8 @@ class NetMHCIIpan43_EL(NetMHCIIpan43):
             process_limit=process_limit,
             mode="elution_score",
             extra_flags=extra_flags,
-            num_workers=num_workers)
+            num_workers=num_workers,
+            rank_calibrator=rank_calibrator)
 
 
 class NetMHCIIpan43_BA(NetMHCIIpan43):
@@ -448,7 +464,8 @@ class NetMHCIIpan43_BA(NetMHCIIpan43):
             program_name="netMHCIIpan-4.3",
             process_limit=-1,
             extra_flags=(),
-            num_workers=None):
+            num_workers=None,
+            rank_calibrator=None):
         NetMHCIIpan43.__init__(
             self,
             alleles=alleles,
@@ -457,4 +474,5 @@ class NetMHCIIpan43_BA(NetMHCIIpan43):
             process_limit=process_limit,
             mode="binding_affinity",
             extra_flags=extra_flags,
-            num_workers=num_workers)
+            num_workers=num_workers,
+            rank_calibrator=rank_calibrator)

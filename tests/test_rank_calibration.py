@@ -285,6 +285,53 @@ def test_calibrate_predictor_ranks_generic_helper():
     assert cal.percentile_rank(0.99, "DLA-88*001:01") < 2.0
 
 
+def test_rank_calibrator_fit_from_scores_normalization_and_class_fallbacks():
+    rng = np.random.default_rng(7)
+    s_a1 = rng.uniform(0.0, 1.0, size=500)
+    s_a2 = rng.uniform(0.0, 1.0, size=500)
+    s_drb = rng.uniform(0.0, 0.5, size=500)
+
+    # Alias keys normalize and merge cleanly into HLA-A*02:01
+    cal = RankCalibrator.fit_from_scores(
+        {
+            "A0201": list(s_a1) + [float("nan"), float("inf")],
+            "HLA-A*02:01": s_a2,
+            "DLA-DRB1*001:01": s_drb,
+        },
+        model_name="netmhcpan42_custom",
+        source="synthetic-bg",
+        weights_version="4.2",
+        seed=7,
+        mhc_class_by_allele={
+            "HLA-A*02:01": "I",
+            "DLA-DRB1*001:01": "II",
+        },
+    )
+    assert set(cal.alleles) == {"HLA-A*02:01", "DLA-DRB1*001:01"}
+    # Unequal per-allele counts (1000 merged for A*02:01 vs 500 for DLA-DRB1*001:01)
+    assert cal.n_peptides_per_allele is None
+    cal_equal = RankCalibrator.fit_from_scores(
+        {"HLA-A*02:01": s_a1, "DLA-DRB1*001:01": s_drb},
+        model_name="netmhcpan42_equal",
+    )
+    assert cal_equal.n_peptides_per_allele == 500
+    assert cal.percentile_rank(0.5, "HLA-A*02:01") == pytest.approx(50.0, abs=3.0)
+    assert cal.percentile_rank(0.25, "DLA-DRB1*001:01") == pytest.approx(50.0, abs=3.0)
+    assert set(cal.pooled_fallback_by_class) == {"I", "II"}
+    # Unseen class-II allele falls back to class-II pooled distribution (range [0, 0.5])
+    assert cal.percentile_rank(0.25, "DLA-DRB1*099:01", mhc_class="II") == pytest.approx(
+        50.0, abs=3.0)
+
+    roundtrip = RankCalibrator.from_dict(cal.to_dict(), model_name="netmhcpan42_custom")
+    assert roundtrip.percentile_rank(0.25, "DLA-DRB1*001:01") == pytest.approx(
+        cal.percentile_rank(0.25, "DLA-DRB1*001:01"))
+
+    with pytest.raises(ValueError, match="non-empty"):
+        RankCalibrator.fit_from_scores({})
+    with pytest.raises(ValueError, match="No finite scores"):
+        RankCalibrator.fit_from_scores({"HLA-A*02:01": [float("nan")]})
+
+
 # ---------------------------------------------------------------------------
 # Live biological sanity tests (real BigMHC_EL & CapHLA_EL weights)
 # ---------------------------------------------------------------------------

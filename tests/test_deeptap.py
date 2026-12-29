@@ -398,6 +398,59 @@ def test_parse_deeptap_results_preserves_na_peptide(tmp_path):
     assert parsed["NA"][0].score == pytest.approx(0.42)
 
 
+def test_deeptap_flanked_clips_overhangs_and_returns_missing_for_overlong_peptide(
+        tmp_path, monkeypatch):
+    home = _stub_home(tmp_path)
+    seen_precursors = []
+
+    def fake_run(args, **kwargs):
+        in_path = args[args.index("-f") + 1]
+        out_dir = args[args.index("-o") + 1]
+        import pandas as pd
+        peps = list(pd.read_csv(in_path, keep_default_na=False)["peptide"])
+        seen_precursors.extend(peps)
+        assert all(len(p) <= 17 for p in peps)
+        out_path = os.path.join(out_dir, "deeptap_input_DeepTAP_cla_predresult.csv")
+        with open(out_path, "w") as handle:
+            handle.write("peptide,pred_score,pred_label\n")
+            for p in peps:
+                handle.write(f"{p},{0.05 * len(p):.4f},1\n")
+
+    monkeypatch.setattr("mhctools.deeptap.run_command", fake_run)
+    pred = DeepTAP(
+        deeptap_home=home, precursor_overhangs=(0, 1, 2, 3, 4), aggregation="max")
+
+    pep14 = "A" * 14
+    pep15 = "C" * 15
+    pep18 = "D" * 18
+
+    # predict_precursors clips 14mer to k=0..3, 15mer to k=0..2, and returns {} for 18mer
+    prec_rows = pred.predict_precursors(
+        [pep14, pep15, pep18],
+        ["BCDE", "BCDE", "BCDE"],
+    )
+    assert list(prec_rows[0]) == [0, 1, 2, 3]
+    assert list(prec_rows[1]) == [0, 1, 2]
+    assert prec_rows[2] == {}
+
+    # Flanked predict() returns missing placeholder for 18mer instead of raising
+    results = pred.predict(
+        [pep14, pep15, pep18],
+        n_flanks=["BCDE", "BCDE", "BCDE"],
+        c_flanks=["GGGG", "GGGG", "GGGG"],
+    )
+    assert [r.peptide for r in results] == [pep14, pep15, pep18]
+    assert results[0].tap_transport.score == pytest.approx(0.85)  # 17-aa precursor
+    assert results[1].tap_transport.score == pytest.approx(0.85)  # 17-aa precursor
+    assert results[2].tap_transport is None
+    assert results[2].preds[0].score is None
+    assert results[2].preds[0].measurement_context.status == "missing"
+
+    # Unflanked predict() still rejects >17-aa peptides loudly
+    with pytest.raises(ValueError, match="17"):
+        pred.predict([pep18])
+
+
 @pytest.mark.requires_external_tool
 @requires_deeptap
 def test_deeptap_end_to_end_flanked_precursors():

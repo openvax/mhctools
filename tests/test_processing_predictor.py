@@ -969,3 +969,116 @@ def test_scoring_consistency_predict_proteins_all_scoring_functions(fn):
     for pp in result["p"]:
         # Should be a finite number
         assert math.isfinite(pp.preds[0].score), fn.__name__
+
+
+# ======================================================================
+# Single-pass multi-mode scoring
+# ======================================================================
+
+def test_predict_multi_mode_single_pass_matches_single_mode():
+    calls = []
+
+    class CountingStub(StubPredictor):
+        def cleavage_batch(self, sequences):
+            calls.append(list(sequences))
+            return super().cleavage_batch(sequences)
+
+    full_seq = "XXABCDYY"
+    probs = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
+    modes = ("cterm", "nterm_cterm", "internal_survival", "cterm_max_internal")
+    stub = CountingStub({full_seq: probs})
+    by_mode = stub.predict_multi_mode(
+        ["ABCD"], modes=modes, n_flanks=["XX"], c_flanks=["YY"])
+
+    assert len(calls) == 1
+    assert set(by_mode) == set(modes)
+    for mode in modes:
+        single = StubPredictor({full_seq: probs}, scoring=mode).predict(
+            ["ABCD"], n_flanks=["XX"], c_flanks=["YY"])
+        assert len(by_mode[mode]) == 1
+        assert by_mode[mode][0].preds[0].score == pytest.approx(single[0].preds[0].score)
+        assert by_mode[mode][0].preds[0].n_flank == "XX"
+        assert by_mode[mode][0].preds[0].c_flank == "YY"
+
+
+def test_predict_proteins_multi_mode_single_pass_matches_predict_proteins():
+    calls = []
+
+    class CountingStub(StubPredictor):
+        def cleavage_batch(self, sequences):
+            calls.append(list(sequences))
+            return super().cleavage_batch(sequences)
+
+    modes = ("cterm", "nterm_cterm", "internal_survival", "cterm_max_internal")
+    stub = CountingStub({PROTEIN: PROBS}, default_peptide_lengths=[4])
+    by_mode = stub.predict_proteins_multi_mode(
+        {"p": PROTEIN}, modes=modes, flank_length=2)
+
+    assert len(calls) == 1
+    for mode in modes:
+        expected = StubPredictor(
+            {PROTEIN: PROBS}, default_peptide_lengths=[4], scoring=mode
+        ).predict_proteins({"p": PROTEIN}, flank_length=2)["p"]
+        actual = by_mode[mode]["p"]
+        assert len(actual) == len(expected)
+        for act_res, exp_res in zip(actual, expected):
+            act = act_res.preds[0]
+            exp = exp_res.preds[0]
+            assert act.peptide == exp.peptide
+            assert act.offset == exp.offset
+            assert act.n_flank == exp.n_flank
+            assert act.c_flank == exp.c_flank
+            assert act.score == pytest.approx(exp.score)
+
+
+def test_pepsickle_multi_mode_short_c_flank_scores_internal_only(monkeypatch):
+    from mhctools.pepsickle import Pepsickle
+
+    pred = Pepsickle(human_only=True)
+    calls = []
+
+    def fake_batch(sequences):
+        seq_list = list(sequences)
+        calls.append(seq_list)
+        probs = {
+            seq: [0.1 + 0.05 * (i % 6) for i in range(len(seq))]
+            for seq in seq_list
+        }
+        return probs, {}
+
+    monkeypatch.setattr(pred, "cleavage_batch", fake_batch)
+
+    modes = ("cterm", "nterm_cterm", "internal_survival", "cterm_max_internal")
+    by_mode = pred.predict_multi_mode(
+        ["SIINFEKL", "SIINFEKL"],
+        modes=modes,
+        n_flanks=["AAAA", "AAAA"],
+        c_flanks=["", "GGGG"],
+    )
+    assert len(calls) == 1
+    # First peptide has 0-aa C-flank: only internal_survival is scored; C-term modes are None.
+    assert by_mode["internal_survival"][0].preds[0].score is not None
+    assert by_mode["cterm"][0].preds[0].score is None
+    assert by_mode["nterm_cterm"][0].preds[0].score is None
+    assert by_mode["cterm_max_internal"][0].preds[0].score is None
+    # Second peptide has 4-aa C-flank: every mode is scored.
+    for mode in modes:
+        assert by_mode[mode][1].preds[0].score is not None
+
+
+def test_predict_multi_mode_validation():
+    stub = StubPredictor({PROTEIN: PROBS})
+    assert stub.predict_multi_mode([], modes=("cterm", "internal_survival")) == {
+        "cterm": [],
+        "internal_survival": [],
+    }
+    with pytest.raises(ValueError, match="non-empty"):
+        stub.predict_multi_mode(["ABCD"], modes=())
+    with pytest.raises(ValueError, match="Duplicate"):
+        stub.predict_multi_mode(["ABCD"], modes=("cterm", "cterm"))
+    with pytest.raises(TypeError, match="scoring mode name"):
+        stub.predict_multi_mode(["ABCD"], modes=(score_cterm,))
+    with pytest.raises(ValueError, match="Unknown scoring mode"):
+        stub.predict_multi_mode(["ABCD"], modes=("not_a_mode",))
+    with pytest.raises(ValueError, match="non-empty"):
+        stub.predict_proteins_multi_mode({"p": PROTEIN}, modes=())

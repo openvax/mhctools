@@ -76,7 +76,8 @@ class NetMHCpan4Base(BaseCommandlinePredictor):
             extra_flags=(),
             max_peptides_per_file=10 ** 4,
             max_alleles_per_command="auto",
-            num_workers=None):
+            num_workers=None,
+            rank_calibrator=None):
         if mode == "binding_affinity":
             # The -BA flag is required to predict binding affinity
             flags = ["-BA"]
@@ -106,7 +107,8 @@ class NetMHCpan4Base(BaseCommandlinePredictor):
             max_peptides_per_file=max_peptides_per_file,
             max_alleles_per_command=max_alleles_per_command,
             process_limit=process_limit,
-            num_workers=num_workers)
+            num_workers=num_workers,
+            rank_calibrator=rank_calibrator)
 
     def kind_support(self):
         if self.mode == "binding_affinity":

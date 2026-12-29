@@ -28,7 +28,7 @@ import re
 import shutil
 from subprocess import CalledProcessError, check_output
 import tempfile
-from typing import Literal
+from typing import Any, Literal
 
 from ._validation import require_items, require_type, sequence_list
 from .allele_formats import format_allele, netmhc_allele_name, prefer_allele_spelling
@@ -62,7 +62,8 @@ from .process_helpers import (
 from .cleanup_context import CleanupFiles
 from .input_file_formats import create_input_peptides_files
 from .binding_prediction_collection import BindingPredictionCollection
-from .pred import PeptideResult, Prediction, peptide_results_dataframe
+from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
+from .rank_calibration import resolve_rank_calibrator
 
 logger = logging.getLogger(__name__)
 
@@ -235,7 +236,8 @@ class BaseCommandlinePredictor(BasePredictor):
             group_peptides_by_length: bool = False,
             min_peptide_length: int | None = 8,
             max_peptide_length: int | None = None,
-            parse_to_preds_fn: Callable | None = None) -> None:
+            parse_to_preds_fn: Callable | None = None,
+            rank_calibrator: Any = None) -> None:
         """
         Parameters
         ----------
@@ -371,6 +373,12 @@ class BaseCommandlinePredictor(BasePredictor):
 
         self.parse_output_fn = parse_output_fn
         self.parse_to_preds_fn = parse_to_preds_fn
+        if rank_calibrator in (None, False):
+            self.rank_calibrator = None
+        else:
+            self.rank_calibrator = resolve_rank_calibrator(
+                self._canonical_predictor_name().lower(), rank_calibrator
+            )
 
         if default_peptide_lengths is None:
             default_peptide_lengths = [
@@ -1048,6 +1056,56 @@ class BaseCommandlinePredictor(BasePredictor):
             stamped.append(replace(pred, **updates) if updates else pred)
         return stamped
 
+    def _apply_rank_calibrator(self, predictions):
+        """Fill missing ``percentile_rank`` values using ``self.rank_calibrator``.
+
+        Native non-``None`` percentile ranks reported by the underlying tool are
+        preserved verbatim. When a batch emits both ``pMHC_presentation`` and
+        ``pMHC_affinity`` (e.g. NetMHCpan / NetMHCIIpan ``-BA`` mode), only
+        ``pMHC_presentation`` predictions are calibrated so an EL calibrator is
+        never applied to BA scores.
+        """
+        calibrator = getattr(self, "rank_calibrator", None)
+        if calibrator is None or not predictions:
+            return predictions
+        mhc_class = getattr(self, "mhc_class", None)
+        has_presentation = any(
+            isinstance(pred, Prediction) and pred.kind == Kind.pMHC_presentation
+            for pred in predictions
+        )
+        calibrated = []
+        for pred in predictions:
+            if pred.percentile_rank is not None or pred.score is None:
+                calibrated.append(pred)
+                continue
+            if isinstance(pred, Prediction):
+                if has_presentation and pred.kind != Kind.pMHC_presentation:
+                    calibrated.append(pred)
+                    continue
+                rank = calibrator.percentile_rank(
+                    pred.score, pred.allele, mhc_class=mhc_class
+                )
+                calibrated.append(
+                    replace(pred, percentile_rank=rank) if rank is not None else pred
+                )
+            else:
+                if (
+                    getattr(self, "mode", None) == "binding_affinity"
+                    and Kind.pMHC_presentation in getattr(self, "affinity_mode_kinds", ())
+                ):
+                    calibrated.append(pred)
+                    continue
+                rank = calibrator.percentile_rank(
+                    pred.score, pred.allele, mhc_class=mhc_class
+                )
+                if rank is not None:
+                    item = copy(pred)
+                    item.percentile_rank = rank
+                    calibrated.append(item)
+                else:
+                    calibrated.append(pred)
+        return calibrated
+
     def run_commands_and_collect_predictions(
             self,
             commands,
@@ -1314,8 +1372,9 @@ class BaseCommandlinePredictor(BasePredictor):
             commands=commands,
             input_filenames=input_filenames,
             temp_dir_list=dirs)
-        results = BindingPredictionCollection(self._restore_requested_identities(
-            results, alleles, allele_cli_names))
+        results = BindingPredictionCollection(self._apply_rank_calibrator(
+            self._restore_requested_identities(
+                results, alleles, allele_cli_names)))
         self._check_results(
             results,
             peptides=peptides,
@@ -1331,10 +1390,10 @@ class BaseCommandlinePredictor(BasePredictor):
                 peptides=unique_peptides,
                 alleles=alleles,
                 allele_cli_names=allele_cli_names)
-            predictions = collection.to_preds(
+            predictions = self._apply_rank_calibrator(collection.to_preds(
                 kind=self._default_pred_kind(),
                 predictor_version=self._resolved_predictor_version(),
-                model_identity=self._resolved_model_identity())
+                model_identity=self._resolved_model_identity()))
         else:
             commands, input_filenames, dirs = self._build_peptide_commands(
                 peptides=unique_peptides,
@@ -1344,8 +1403,9 @@ class BaseCommandlinePredictor(BasePredictor):
                 commands=commands,
                 input_filenames=input_filenames,
                 temp_dir_list=dirs)
-            predictions = self._restore_requested_identities(
-                predictions, alleles, allele_cli_names)
+            predictions = self._apply_rank_calibrator(
+                self._restore_requested_identities(
+                    predictions, alleles, allele_cli_names))
         return self._peptide_results_in_input_order(predictions, peptides, alleles)
 
     def _check_pair_inputs(self, peptides, alleles=None):
@@ -1486,17 +1546,18 @@ class BaseCommandlinePredictor(BasePredictor):
             collection = BindingPredictionCollection(
                 self._restore_requested_identities(
                     collection, supported_alleles, allele_cli_names))
-            predictions = collection.to_preds(
+            predictions = self._apply_rank_calibrator(collection.to_preds(
                 kind=self._default_pred_kind(),
                 predictor_version=self._resolved_predictor_version(),
-                model_identity=self._resolved_model_identity())
+                model_identity=self._resolved_model_identity()))
         else:
             predictions = self.run_commands_and_collect_preds(
                 commands=all_commands,
                 input_filenames=all_input_filenames,
                 temp_dir_list=all_dirs)
-            predictions = self._restore_requested_identities(
-                predictions, supported_alleles, allele_cli_names)
+            predictions = self._apply_rank_calibrator(
+                self._restore_requested_identities(
+                    predictions, supported_alleles, allele_cli_names))
 
         by_pair = defaultdict(list)
         for pred in predictions:

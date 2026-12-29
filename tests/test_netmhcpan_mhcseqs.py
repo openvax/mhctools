@@ -702,3 +702,115 @@ def test_live_netmhciipan43_uncataloged_class2_alleles():
     ][0]
     assert dla_aff.value is not None and dla_aff.value > 0
     assert dla_aff.percentile_rank is None
+
+
+def test_netmhcpan42_and_netmhciipan43_rank_calibrator_fills_only_missing_el_ranks(
+        tmp_path, monkeypatch):
+    from mhctools.rank_calibration import RankCalibrator
+
+    # Fake NetMHCpan-4.2 binary emitting native rank for HLA-A*02:01 and NA for USER_DEF
+    fake_c1 = _write_executable(
+        tmp_path / "fake_netmhcpan42_cal",
+        textwrap.dedent("""\
+            import sys
+            args = sys.argv[1:]
+            if "-listMHC" in args:
+                print("HLA-A02:01")
+                sys.exit(0)
+            print("# NetMHCpan version 4.2c")
+            print("-" * 120)
+            print(" Pos MHC Peptide Core Of Gp Gl Ip Il Icore Identity Score_EL %Rank_EL Score_BA %Rank_BA Aff(nM) BindLevel")
+            print("-" * 120)
+            if "-hlaseq" in args:
+                print(" 1 USER_DEF SIINFEKL SII-NFEKL 0 0 0 3 1 SIINFEKL PEPLIST 0.800000 NA 0.500000 NA 500.00")
+            else:
+                print(" 1 HLA-A*02:01 SIINFEKL SII-NFEKL 0 0 0 3 1 SIINFEKL PEPLIST 0.800000 0.123 0.500000 1.234 500.00 <= SB")
+            print("-" * 120)
+        """),
+    )
+    # Fake NetMHCIIpan-4.3 binary emitting NA for USER_DEF
+    fake_c2 = _write_executable(
+        tmp_path / "fake_netmhciipan43_cal",
+        textwrap.dedent("""\
+            import sys
+            args = sys.argv[1:]
+            if "-list" in args:
+                print("DRB1_0101")
+                sys.exit(0)
+            print("# NetMHCIIpan version 4.3e")
+            print("-" * 120)
+            print(" Pos MHC Peptide Of Core Core_Rel Inverted Identity Score_EL %Rank_EL Exp_Bind Score_BA %Rank_BA Affinity(nM) BindLevel")
+            print("-" * 120)
+            if "-hlaseq" in args:
+                print(" 1 USER_DEF PKYVKQNTLKLAT 2 YVKQNTLKL 0.670 0 Sequence 0.750000 NA NA 0.397085 NA 680.89")
+            else:
+                print(" 1 DRB1_0101 PKYVKQNTLKLAT 2 YVKQNTLKL 0.670 0 Sequence 0.750000 0.420 0.50 0.397085 2.100 680.89 <= SB")
+            print("-" * 120)
+        """),
+    )
+
+    c1_rec = _FakeRecord("DLA-88*001:01", "I", "A" * 182)
+    c2_a = _FakeRecord("DLA-DRA", "II", "C" * 229, groove1_len=None, groove2_len=None)
+    c2_b = _FakeRecord("DLA-DRB1*001:01", "II", "D" * 89, groove1_len=None, groove2_len=None)
+    cat = _FakeCatalog(
+        records={"DLA-88*001:01": c1_rec, "DLA-DRB1*001:01": c2_b},
+        pairs={"DLA-DRB1*001:01": (c2_a, c2_b)},
+        pseudoseqs={
+            ("DLA-88*001:01", "netmhcpan"): "YYAMYRETAETRYVDTLYRTYSDYTWATDNYTWY",
+            ("DLA-DRB1*001:01", "netmhciipan"): "QEFFIASGAAVDAIMWLFLECYDLQRATYHVGFT",
+        },
+    )
+    clear_mhcseqs_catalog_cache()
+    monkeypatch.setattr(
+        "mhctools.mhcseqs_alleles.load_mhcseqs_catalog",
+        lambda: (_FakeMhcseqs(), cat),
+    )
+
+    # Calibrator gives score=0.80 -> ~20.0% for DLA-88*001:01 and ~1.0% for HLA-A*02:01
+    c1_cal = RankCalibrator.fit_from_scores(
+        {
+            "DLA-88*001:01": [i / 100.0 for i in range(101)],
+            "HLA-A*02:01": [0.01 * i / 100.0 for i in range(101)],
+        },
+        model_name="netmhcpan-4.2",
+    )
+    pred_c1 = NetMHCpan42(
+        alleles=["HLA-A*02:01", "DLA-88*001:01"],
+        program_name=fake_c1,
+        mode="binding_affinity",
+        rank_calibrator=c1_cal,
+    )
+    (res_c1,) = pred_c1.predict(["SIINFEKL"])
+    by_key = {(p.allele, p.kind): p for p in res_c1.preds}
+    # Native DTU ranks are never overwritten
+    assert by_key[("HLA-A*02:01", Kind.pMHC_presentation)].percentile_rank == pytest.approx(0.123)
+    assert by_key[("HLA-A*02:01", Kind.pMHC_affinity)].percentile_rank == pytest.approx(1.234)
+    # Novel -hlaseq EL rank is calibrated using canonical DLA-88*001:01 curve (not pooled)
+    assert by_key[("DLA-88*001:01", Kind.pMHC_presentation)].percentile_rank == pytest.approx(
+        20.0, abs=1.5)
+    # BA rank stays None so EL knots are not misapplied to BA scores
+    assert by_key[("DLA-88*001:01", Kind.pMHC_affinity)].percentile_rank is None
+
+    # predict_pairs() applies the exact same calibration
+    (pair_res,) = pred_c1.predict_pairs([("SIINFEKL", "DLA-88*001:01")])
+    pair_by_kind = {p.kind: p for p in pair_res.preds}
+    assert pair_by_kind[Kind.pMHC_presentation].percentile_rank == pytest.approx(20.0, abs=1.5)
+    assert pair_by_kind[Kind.pMHC_affinity].percentile_rank is None
+
+    # Class II NetMHCIIpan-4.3 -hlaseq calibration
+    c2_cal = RankCalibrator.fit_from_scores(
+        {"DLA-DRB1*001:01": [i / 100.0 for i in range(101)]},
+        model_name="netmhciipan-4.3",
+    )
+    pred_c2 = NetMHCIIpan43(
+        alleles=["HLA-DRB1*01:01", "DLA-DRB1*001:01"],
+        program_name=fake_c2,
+        mode="binding_affinity",
+        rank_calibrator=c2_cal,
+    )
+    (res_c2,) = pred_c2.predict(["PKYVKQNTLKLAT"])
+    c2_by_key = {(p.allele, p.kind): p for p in res_c2.preds}
+    assert c2_by_key[("HLA-DRB1*01:01", Kind.pMHC_presentation)].percentile_rank == pytest.approx(0.420)
+    assert c2_by_key[("DLA-DRB1*001:01", Kind.pMHC_presentation)].percentile_rank == pytest.approx(
+        25.0, abs=1.5)
+    assert c2_by_key[("DLA-DRB1*001:01", Kind.pMHC_affinity)].percentile_rank is None
