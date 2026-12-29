@@ -169,6 +169,40 @@ def test_in_vitro_gb_rejects_gpu_device():
         )
 
 
+def test_foreign_worker_auto_device_delegates_device_resolution(monkeypatch, tmp_path):
+    """A foreign PEPSICKLE_PYTHON (e.g. Linux Docker on macOS) resolves 'auto' itself."""
+    import sys
+
+    worker = tmp_path / "foreign-python"
+    worker.symlink_to(sys.executable)
+    monkeypatch.delenv("MHCTOOLS_DEVICE", raising=False)
+    seen_requests = []
+
+    def fake_run(args, input, text, capture_output, timeout):
+        req = json.loads(input)
+        seen_requests.append(req)
+        identity = Pepsickle(human_only=True)._identity()
+        if req.get("operation") == "identity":
+            return subprocess.CompletedProcess(args, 0, json.dumps({"identity": identity}), "")
+        results = {s: [0.25] * (len(s) - 1) + [0.0] for s in req["sequences"]}
+        return subprocess.CompletedProcess(
+            args, 0, json.dumps({"identity": identity, "results": results}), ""
+        )
+
+    monkeypatch.setattr("mhctools.pepsickle.subprocess.run", fake_run)
+    pred = Pepsickle(human_only=True, python_executable=str(worker), device="auto")
+    pred.cleavage_probs("SIINFEKL")
+    infer_req = [r for r in seen_requests if "sequences" in r][0]
+    assert infer_req["device"] == "auto"
+
+    # Explicit device override is forwarded verbatim even to a foreign worker.
+    seen_requests.clear()
+    explicit = Pepsickle(human_only=True, python_executable=str(worker), device="cpu")
+    explicit.cleavage_probs("SIINFEKL")
+    explicit_req = [r for r in seen_requests if "sequences" in r][0]
+    assert explicit_req["device"] == "cpu"
+
+
 def test_isolated_cleavage_probs_matches_in_process():
     in_process = Pepsickle().cleavage_probs(PROTEIN)
     isolated = Pepsickle(isolate_subprocess=True).cleavage_probs(PROTEIN)

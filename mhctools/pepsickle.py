@@ -302,6 +302,7 @@ class Pepsickle(ProteasomePredictor):
         self.subprocess_timeout = subprocess_timeout
         self.model_type = model_type
         self.proteasome_type = proteasome_type
+        self._requested_device = device
         self.execution_plan = plan
         self.device = plan.device
         self.batch_size = plan.batch_size or 4096
@@ -636,7 +637,15 @@ class Pepsickle(ProteasomePredictor):
             "sequences": sequences,
         }
         if self.model_type in ("epitope", "in-vitro-2"):
-            request_obj["device"] = getattr(self, "device", "cpu")
+            req_dev = getattr(self, "_requested_device", None)
+            if (
+                self.python_executable
+                and req_dev == "auto"
+                and not os.environ.get("MHCTOOLS_DEVICE")
+            ):
+                request_obj["device"] = "auto"
+            else:
+                request_obj["device"] = getattr(self, "device", "cpu")
             request_obj["batch_size"] = int(getattr(self, "batch_size", 4096))
             request_obj["precision"] = getattr(self, "precision", "fp32")
         payload = json.dumps(request_obj)

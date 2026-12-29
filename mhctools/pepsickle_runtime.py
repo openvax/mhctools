@@ -70,6 +70,20 @@ def load_pepsickle_model(human_only, model_type):
     return initialize(human_only=human_only), functions.predict_protein_cleavage_locations
 
 
+def _resolve_worker_device(torch_mod, device):
+    """Resolve ``"auto"`` against the worker's own PyTorch backends."""
+    if device is None or str(device).strip().lower() == "auto":
+        cuda = getattr(torch_mod, "cuda", None)
+        if cuda is not None and callable(getattr(cuda, "is_available", None)) and cuda.is_available():
+            return torch_mod.device("cuda")
+        backends = getattr(torch_mod, "backends", None)
+        mps = getattr(backends, "mps", None)
+        if mps is not None and callable(getattr(mps, "is_available", None)) and mps.is_available():
+            return torch_mod.device("mps")
+        return torch_mod.device("cpu")
+    return torch_mod.device(device)
+
+
 def _pepsickle_autocast(torch_mod, device, precision):
     prec = (precision or "fp32").strip().lower()
     if prec in ("fp32", "float32", ""):
@@ -183,7 +197,7 @@ def predict_pepsickle_neural_batch(
         else np.concatenate(window_arrays, axis=0)
     )
 
-    torch_device = torch.device(device)
+    torch_device = _resolve_worker_device(torch, device)
     seq_mod, motif_mod = model[0], model[1]
     if next(seq_mod.parameters()).device != torch_device:
         seq_mod = seq_mod.to(torch_device)
