@@ -109,6 +109,9 @@ if TYPE_CHECKING:
         resolve_precision as resolve_precision,
         shard_across_devices as shard_across_devices,
     )
+    from .warm_worker import (
+        close_warm_workers as close_warm_workers,
+    )
     from .metadata import (
         PredictorMetadata as PredictorMetadata,
         list_predictor_metadata as list_predictor_metadata,
@@ -645,6 +648,7 @@ _LAZY_IMPORTS = {
     "plan_execution": (".hardware", "plan_execution"),
     "resolve_precision": (".hardware", "resolve_precision"),
     "shard_across_devices": (".hardware", "shard_across_devices"),
+    "close_warm_workers": (".warm_worker", "close_warm_workers"),
     "PredictorMetadata": (".metadata", "PredictorMetadata"),
     "list_predictor_metadata": (".metadata", "list_predictor_metadata"),
     "predictor_metadata": (".metadata", "predictor_metadata"),
@@ -947,7 +951,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.52.31"
+__version__ = "4.52.33"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

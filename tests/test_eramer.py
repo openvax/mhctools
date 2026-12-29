@@ -28,9 +28,12 @@ from mhctools.artifacts import resolve_artifact_path
 from mhctools import ERAMER, Kind
 from mhctools.eramer import (
     _PWM_CACHE,
+    _PWM_MATRIX_CACHE,
     _specificity,
+    build_eramer_pwm_matrices,
     eramer_internal_trimming_score,
     eramer_score,
+    eramer_scores_batch,
     load_pwm,
 )
 
@@ -402,3 +405,41 @@ def test_eramer_mature_internal_trimming_k0(tmp_path):
     assert rows[0][0].score == pytest.approx(expected_9)
     assert rows[0][3].peptide == "EQLGILGFVFTL"
     assert rows[0][3].score == pytest.approx(eramer_score("EQLGILGFVFTL", 9, pwm))
+
+
+def test_eramer_vectorized_batch_matches_scalar_exactly(tmp_path):
+    import numpy as np
+
+    xlsx_path = tmp_path / "PWM.xlsx"
+    _write_stdlib_pwm_xlsx(xlsx_path)
+    _PWM_CACHE.clear()
+    _PWM_MATRIX_CACHE.clear()
+    pwm = load_pwm(xlsx_path)
+    matrices = build_eramer_pwm_matrices(pwm)
+
+    rng = np.random.default_rng(42)
+    aas = list("ACDEFGHIKLMNPQRSTVWY")
+    precursors = []
+    targets = []
+    for length in range(9, 17):
+        for target_len in (8, length - 1):
+            for _ in range(25):
+                seq = "".join(rng.choice(aas, size=length).tolist())
+                precursors.append(seq)
+                targets.append(target_len)
+    # Include an already-at-target entry (returns NaN in batch, None in scalar).
+    precursors.append("SIINFEKL")
+    targets.append(8)
+
+    vec_scores = eramer_scores_batch(precursors, targets, matrices)
+    assert np.isnan(vec_scores[-1])
+    for seq, target_len, vec_val in zip(
+            precursors[:-1], targets[:-1], vec_scores[:-1].tolist(), strict=True):
+        scalar_val = eramer_score(seq, target_len, pwm)
+        assert scalar_val is not None
+        assert vec_val == pytest.approx(scalar_val, rel=0.0, abs=1e-12)
+
+    # Empty batch and mismatched target_lengths are handled cleanly.
+    assert len(eramer_scores_batch([], 8, matrices)) == 0
+    with pytest.raises(ValueError, match="target_lengths"):
+        eramer_scores_batch(["GILGFVFTL"], [8, 8], matrices)
