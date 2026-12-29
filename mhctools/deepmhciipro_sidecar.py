@@ -447,7 +447,7 @@ def _score_deepmhciipro_batch(
                 ba_ranks[start:stop] = out_np[:, BA_TYPE, -1, 0]
 
                 n_cores_b = n_cores_all[start:stop]
-                max_c = int(min(out_np.shape[2], int(n_cores_b.max())))
+                max_c = min(int(out_np.shape[2]), max(int(v) for v in n_cores_b.tolist()))
                 valid_mask = np.arange(max_c)[None, :] < n_cores_b[:, None]
                 masked = np.where(valid_mask, out_np[:, EL_TYPE, :max_c, 0], -np.inf)
                 best_cores = np.argmax(masked, axis=1)

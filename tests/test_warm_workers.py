@@ -26,7 +26,6 @@ from mhctools import (
     PREpiBind,
     close_warm_workers,
 )
-from mhctools.checkpoint_inference import _run_with_oom_backoff
 from mhctools.deepmhciipro import _DEEPMHCIIPRO_WORKER_POOL
 from mhctools.deepmhciipro_sidecar import _build_acid_lut, _encode_strings_lut
 from mhctools.hardware import GIB
@@ -129,6 +128,9 @@ def test_warm_worker_pool_reuses_process_and_recovers_from_crash_and_timeout(tmp
 
 
 def test_checkpoint_oom_backoff_halves_batch_size():
+    pytest.importorskip("torch")
+    from mhctools.checkpoint_inference import _run_with_oom_backoff
+
     attempts: list[int] = []
 
     def flaky(bsz: int) -> list[int]:
