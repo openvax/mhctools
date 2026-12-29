@@ -94,6 +94,115 @@ def test_cleavage_probs(predictor):
     assert all(0.0 <= p <= 1.0 for p in probs)
 
 
+@pytest.mark.parametrize(
+    "model_type, human_only, proteasome_type",
+    [
+        ("epitope", True, None),
+        ("epitope", False, None),
+        ("in-vitro-2", False, "C"),
+        ("in-vitro-2", False, "I"),
+        ("in-vitro-2", True, "C"),
+    ],
+)
+def test_batched_neural_inference_matches_upstream_exact(
+    model_type, human_only, proteasome_type
+):
+    """Vectorized batched neural inference matches upstream predict_protein_cleavage_locations."""
+    from pepsickle import model_functions as mf
+
+    sequences = [
+        PROTEIN,
+        "SIINFEKL",
+        "A",
+        "AC",
+        "LSRKVAELVHFLLLKYRAR",
+        "MFVFLVLLPLVSSQCVNLTTRTQLPPAYTNSFTRGVY" * 3,
+        "ACDEFGHIKLMNPQRSTVWYBZXJU",
+    ]
+    pred = Pepsickle(
+        model_type=model_type,
+        human_only=human_only,
+        proteasome_type=proteasome_type,
+        device="cpu",
+        batch_size=17,
+    )
+    batched = pred.cleavage_probs_many(sequences)
+    upstream_model = (
+        mf.initialize_epitope_model(human_only=human_only)
+        if model_type == "epitope"
+        else mf.initialize_digestion_model(human_only=human_only)
+    )
+    for seq in sequences:
+        ref = [
+            float(entry[2])
+            for entry in mf.predict_protein_cleavage_locations(
+                seq,
+                upstream_model,
+                mod_type=model_type,
+                proteasome_type=proteasome_type or "C",
+                threshold=0.5,
+            )
+        ]
+        assert batched[seq] == pytest.approx(ref, abs=1e-4)
+
+    # bf16 precision runs cleanly under inference_mode without errors.
+    bf16_pred = Pepsickle(
+        model_type=model_type,
+        human_only=human_only,
+        proteasome_type=proteasome_type,
+        device="cpu",
+        precision="bf16",
+    )
+    bf16_out = bf16_pred.cleavage_probs(PROTEIN)
+    assert len(bf16_out) == len(PROTEIN)
+    assert bf16_out[-1] == 0.0
+    assert all(0.0 <= p <= 1.0 for p in bf16_out)
+
+
+def test_in_vitro_gb_rejects_gpu_device():
+    with pytest.raises(ValueError, match="does not support"):
+        Pepsickle(
+            model_type="in-vitro",
+            human_only=False,
+            proteasome_type="C",
+            device="cuda",
+        )
+
+
+def test_foreign_worker_auto_device_delegates_device_resolution(monkeypatch, tmp_path):
+    """A foreign PEPSICKLE_PYTHON (e.g. Linux Docker on macOS) resolves 'auto' itself."""
+    import sys
+
+    worker = tmp_path / "foreign-python"
+    worker.symlink_to(sys.executable)
+    monkeypatch.delenv("MHCTOOLS_DEVICE", raising=False)
+    seen_requests = []
+
+    def fake_run(args, input, text, capture_output, timeout):
+        req = json.loads(input)
+        seen_requests.append(req)
+        identity = Pepsickle(human_only=True)._identity()
+        if req.get("operation") == "identity":
+            return subprocess.CompletedProcess(args, 0, json.dumps({"identity": identity}), "")
+        results = {s: [0.25] * (len(s) - 1) + [0.0] for s in req["sequences"]}
+        return subprocess.CompletedProcess(
+            args, 0, json.dumps({"identity": identity, "results": results}), ""
+        )
+
+    monkeypatch.setattr("mhctools.pepsickle.subprocess.run", fake_run)
+    pred = Pepsickle(human_only=True, python_executable=str(worker), device="auto")
+    pred.cleavage_probs("SIINFEKL")
+    infer_req = [r for r in seen_requests if "sequences" in r][0]
+    assert infer_req["device"] == "auto"
+
+    # Explicit device override is forwarded verbatim even to a foreign worker.
+    seen_requests.clear()
+    explicit = Pepsickle(human_only=True, python_executable=str(worker), device="cpu")
+    explicit.cleavage_probs("SIINFEKL")
+    explicit_req = [r for r in seen_requests if "sequences" in r][0]
+    assert explicit_req["device"] == "cpu"
+
+
 def test_isolated_cleavage_probs_matches_in_process():
     in_process = Pepsickle().cleavage_probs(PROTEIN)
     isolated = Pepsickle(isolate_subprocess=True).cleavage_probs(PROTEIN)
@@ -142,6 +251,9 @@ def test_isolated_cleavage_probs_batches_unique_sequences(monkeypatch):
         "human_only": True,
         "threshold": 0.25,
         "sequences": [PROTEIN, "AC"],
+        "device": predictor.device,
+        "batch_size": predictor.batch_size,
+        "precision": predictor.precision,
     }
     assert calls[0]["text"] is True
     assert calls[0]["capture_output"] is True
