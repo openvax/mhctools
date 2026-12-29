@@ -302,6 +302,23 @@ def _build_metadata_registry() -> tuple[dict[str, PredictorMetadata], dict[str, 
         cli_names=("mhcprime",),
         class_names=("MHCPrime",),
     )
+    for cli_name, cls_name in (
+        ("spearmint", "SPEARMINT"),
+        ("spearmint-stage2", "SPEARMINT_Stage2"),
+    ):
+        _register(
+            reg, aliases,
+            PredictorMetadata(
+                name=cli_name,
+                min_peptide_length=8,
+                max_peptide_length=15,
+                is_allele_dependent=True,
+                mhc_class="I",
+                license_tier="open",
+            ),
+            cli_names=(cli_name,),
+            class_names=(cls_name,),
+        )
     for cli_name, cls_name, tier in (
         ("smm", "SMM", "open"),
         ("smm-pmbec", "SMMPMBEC", "open"),

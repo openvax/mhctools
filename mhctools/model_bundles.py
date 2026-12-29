@@ -48,6 +48,9 @@ HLAIIPRED = "abe39f4fb0738faa7fd7bf0c8ae33c836aba2139"
 PREPIBIND = "7fe14ea7385f17156991e827b46347b383c3556e"
 DEEPMHCIIPRO = "1.0.2"
 AEGIS_ZENODO = "8210867"
+SPEARMINT_S3 = "93e8e3e640e49e5a373f0dc432b122df19e4b969"
+SPEARMINT_S2 = "d3bad29b1e2e9f4313b2187dfa215a748565a58e"
+SPEARMINT_REPO = "d548dee9b04dd0e3a9d7a50a593d2c030e31d2a5"
 
 BUNDLES = {
     "iedb-foreignness": ModelBundle(
@@ -125,6 +128,46 @@ BUNDLES = {
                 url=f"https://zenodo.org/api/records/{AEGIS_ZENODO}/files/aegis_models.tar.gz/content",
                 size=518976175,
                 sha256="f8dc6bb9ccce1dfdc62febfeab3f5934bff380f98ff7a7d22f9d205bf8cf3fe3",
+            ),
+        }),
+    "spearmint": ModelBundle(
+        "SPEARMINT Stage 3 (dkarthikeyan1/spearmint)", SPEARMINT_S3,
+        release_files(
+            f"https://huggingface.co/dkarthikeyan1/spearmint/resolve/{SPEARMINT_S3}",
+            ("config.json", 672,
+             "bcfc39ca2b1a39a2f12b7c1fc8e63d6310e25f8b0d0d84640e499731539aba05"),
+            ("model.safetensors", 3259432552,
+             "5b842af0c8b41fdf7a0ab329fe2bc76b92de0bf559dcede1501493fdf68cff8f"))
+        | {
+            "2field_hla_consensus_seqs.csv": dict(
+                url=f"{GITHUB}/pirl-unc/spearmint/{SPEARMINT_REPO}/refs/2field_hla_consensus_seqs.csv",
+                size=3876460,
+                sha256="8969927707689d83656eef7c0f1b59b295e80ee7b202d55ee9904aaa9d947eae",
+            ),
+            "LICENSE": dict(
+                url=f"{GITHUB}/pirl-unc/spearmint/{SPEARMINT_REPO}/LICENSE",
+                size=1080,
+                sha256="143363bf827a3c587ec0469227ec3f9e4c6b43e726420f1b218f9610a59650f6",
+            ),
+        }),
+    "spearmint-stage2": ModelBundle(
+        "MINT Stage 2 Stability (dkarthikeyan1/mint-stage2-stability)", SPEARMINT_S2,
+        release_files(
+            f"https://huggingface.co/dkarthikeyan1/mint-stage2-stability/resolve/{SPEARMINT_S2}",
+            ("config.json", 522,
+             "ad86e1c03f7226c52b32032bd1c23e45a664277c63595b95893daaf651d0b8e6"),
+            ("model.safetensors", 3256199112,
+             "992a4e3c847fae2df934065c74855a6642f4753bdf40391e83c6f066f1fa7ebf"))
+        | {
+            "2field_hla_consensus_seqs.csv": dict(
+                url=f"{GITHUB}/pirl-unc/spearmint/{SPEARMINT_REPO}/refs/2field_hla_consensus_seqs.csv",
+                size=3876460,
+                sha256="8969927707689d83656eef7c0f1b59b295e80ee7b202d55ee9904aaa9d947eae",
+            ),
+            "LICENSE": dict(
+                url=f"{GITHUB}/pirl-unc/spearmint/{SPEARMINT_REPO}/LICENSE",
+                size=1080,
+                sha256="143363bf827a3c587ec0469227ec3f9e4c6b43e726420f1b218f9610a59650f6",
             ),
         }),
 }

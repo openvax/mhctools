@@ -141,6 +141,8 @@ mhctools predictors mhcprime hlaiipred prepibind --check located --strict
 | `prepibind` | [PREpiBind](https://huggingface.co/daylight-00/prepibind) four FP32 research checkpoints, [FP16 ESMC backbone](https://huggingface.co/daylight-00/esmc-300m-2024-12) and [full-length HLA embeddings](https://huggingface.co/datasets/daylight-00/prepibind-embeddings) | 1.58 GiB |
 | `deepmhciipro` | [DeepMHCIIpro](https://github.com/ZhuLab-Fudan/DeepMHCIIpro) v1.0.2 wheel with 25-model `PMC` and `PMC-Context` class II ensembles, 11,053 pseudosequences, and `%Rank` thresholds | 144.1 MiB |
 | `aegis` | [AEGIS](https://zenodo.org/records/8210867) Zenodo 8210867 CC-BY-4.0 archive with 4-seed `iedb_nod`, `iedb`, and `nod` MHC class II Transformer ensembles | 494.9 MiB |
+| `spearmint` | [SPEARMINT](https://huggingface.co/dkarthikeyan1/spearmint) Stage 3 assay/temperature-conditioned MINT pMHC-I stability checkpoint (`safetensors`) and 13,040-allele HLA consensus sequence table (MIT) | 3.04 GiB |
+| `spearmint-stage2` | [MINT Stage 2](https://huggingface.co/dkarthikeyan1/mint-stage2-stability) SPA 37 °C pMHC-I stability checkpoint (`safetensors`) and HLA consensus sequence table (MIT) | 3.04 GiB |
 | `neoag-gbm` | [NeoAgGBM](predictors/immunogenicity.md#neoag-gbm) ensemble shipped in the wheel | None |
 | `itcell` | All nine [ITCell](cleavage/itcell.md) profiles shipped in the wheel | None |
 

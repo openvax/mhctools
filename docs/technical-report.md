@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.52.24 · 2026-12-28**
+**MHCTools 4.52.25 · 2026-12-28**
 
 ## Composition and occurrence identity
 
@@ -560,6 +560,14 @@ external workbook dependency from [ERAMER](predictors/processing.md#eramer):
 - **HLApollo (4.52.18)**: class I flanked presentation wrapper (10-residue N/C
   flanks, 8-12 residues) supporting local Linux x86_64 binaries and Docker
   execution.
+- **SPEARMINT (4.52.25)**: MIT-licensed class I complex stability predictor
+  (`Kind.pMHC_stability`, half-life in hours; Karthikeyan, Vincent &
+  Rubinsteyn, bioRxiv 2026) using the multimer-aware ESM2-650M MINT backbone
+  over full MHC class I heavy-chain sequences with FiLM assay (`SPA`,
+  `Purified_Fluor`, `Cellular_Fluor`, `Other`) and temperature (°C)
+  conditioning. Runs in pure PyTorch with a built-in `.safetensors` reader
+  (no `transformers` or `safetensors` dependency) and supports Stage 3 and
+  Stage 2 checkpoints.
 
 ## Hardware-aware execution and proteome-scoring primitives
 

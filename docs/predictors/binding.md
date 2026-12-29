@@ -119,6 +119,50 @@ results[0].stability.value                # complex half-life, hours
 It has no default scanning window, so pass `peptide_lengths=` to
 `predict_proteins()`.
 
+## SPEARMINT
+
+[SPEARMINT](#spearmint) (Karthikeyan, Vincent & Rubinsteyn, bioRxiv 2026;
+[pirl-unc/spearmint](https://github.com/pirl-unc/spearmint)) predicts MHC
+class I peptide-complex dissociation half-life (`Kind.pMHC_stability`,
+`value` and `score` in hours) from full MHC class I heavy-chain sequences and
+8-15 residue peptides using a multimer-aware ESM2-650M backbone (MINT) with
+Feature-wise Linear Modulation (FiLM) conditioned on assay modality (`SPA`,
+`Purified_Fluor`, `Cellular_Fluor`, `Other`) and temperature (°C).
+
+Both upstream code and Hugging Face checkpoints (`dkarthikeyan1/spearmint` and
+`dkarthikeyan1/mint-stage2-stability`) are MIT-licensed. mhctools runs the
+exact PyTorch forward pass directly on CPU, Apple Silicon MPS, or CUDA
+(including multi-GPU sharding) with no `transformers` or `safetensors` runtime
+dependency.
+
+```sh
+mhctools fetch spearmint
+# optional: Stage 2 SPA 37 C transfer checkpoint
+mhctools fetch spearmint-stage2
+```
+
+```python
+from mhctools import SPEARMINT
+
+predictor = SPEARMINT(
+    alleles=["HLA-A*02:01", "HLA-B*07:02"],
+    assay="SPA",          # "SPA", "Purified_Fluor", "Cellular_Fluor", or "Other"
+    temperature_c=37.0,
+)
+results = predictor.predict(["GILGFVFTL", "NLVPMVATV"])
+results[0].stability.value   # predicted half-life in hours
+
+detailed = predictor.predict_detailed(["GILGFVFTL"])
+detailed.table[["allele", "half_life_hours", "log1p_hours", "assay", "temperature_c"]]
+```
+
+SPEARMINT resolves full MHC class I heavy-chain sequences from the fetched
+13,040-allele IMGT consensus table (`2field_hla_consensus_seqs.csv`), falling
+back to `mhcseqs` for non-human class I alleles, a built-in table of canonical
+HLA-A/B/C alleles, or an explicit `mhc_sequences=` / `mhc_sequence_path=`
+override. Use `SPEARMINT_Stage2` (or `SPEARMINT(..., stage=2)`) for the
+SPA 37 °C Stage 2 checkpoint.
+
 ## MHCflurry
 
 [MHCflurry](#mhcflurry) ships as a dependency of mhctools, so only its model weights need

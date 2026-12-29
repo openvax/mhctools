@@ -104,6 +104,8 @@ _NO_RUNTIME_PROBE = {
     "netcleave": "NetCleave's isolated Keras runtime is not probed",
     "nettcr": "NetTCR's TFLite runtime and model loading are not probed",
     "phagescout": "PhageScout profile loading is not probed",
+    "spearmint": "SPEARMINT PyTorch model loading is not probed automatically",
+    "spearmint-stage2": "SPEARMINT Stage 2 PyTorch model loading is not probed automatically",
     "tulip": "TULIP's isolated transformer runtime is not probed",
 }
 

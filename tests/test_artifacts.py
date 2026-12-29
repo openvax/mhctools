@@ -101,7 +101,7 @@ def test_list_includes_native_and_packaged_artifacts(no_user_installs):
         "netchop", "netcleave", "netmhc", "netmhccons", "netmhciipan",
         "netmhcpan", "netmhcstabpan", "nettcr", "pepsickle", "phagescout", "prime",
         "peptiverse", "peptiverse-cpp", "plifepred2", "repitope",
-        "smm", "tlimmuno2", "tulip", "weirdo"}
+        "smm", "spearmint", "spearmint-stage2", "tlimmuno2", "tulip", "weirdo"}
     assert statuses["calis"].manager == "mhctools package"
     assert statuses["calis"].status == "ready"
     assert statuses["calis"].fetchable is False
