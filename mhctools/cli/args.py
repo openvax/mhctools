@@ -18,12 +18,14 @@ Commandline options for MHC Binding Prediction
 """
 
 from argparse import Action, ArgumentError
-from .help import HelpArgumentParser as ArgumentParser
+from functools import partial
 import inspect
 import logging
 import re
 
 
+from ..metadata import pan_release
+from .help import HelpArgumentParser as ArgumentParser
 from .parsing_helpers import parse_int_list
 
 
@@ -202,11 +204,15 @@ def resolve_predictor(name):
     Honors overrides in ``mhc_predictors`` when the full public registry has
     already been materialized (for example via tests or downstream plugins).
     """
+    name, launcher = pan_release(name)
     registry = globals().get("mhc_predictors")
     if registry is not None:
-        return registry[name]
-    factory = _PREDICTORS[name]
-    return factory if name in _HEAVY_PREDICTORS else factory._resolve()
+        factory = registry[name]
+    else:
+        factory = _PREDICTORS[name]
+        if name not in _HEAVY_PREDICTORS:
+            factory = factory._resolve()
+    return partial(factory, program_name=launcher) if launcher else factory
 
 
 def _cls_accepts(cls, param_name):
@@ -226,7 +232,7 @@ def _parse_predictor_names(value):
 
     names = [s.strip().lower() for s in value.split(",") if s.strip()]
     for name in names:
-        if name not in _predictor_names():
+        if pan_release(name)[0] not in _predictor_names():
             from argparse import ArgumentTypeError
             raise ArgumentTypeError(
                 unknown_choice_message("predictor", name, _predictor_names())
@@ -320,7 +326,8 @@ def add_mhc_args(arg_parser, *, predictor_required=True, standalone=False):
         help=(
             "One or more predictor names; repeatable, space- or comma-separated "
             "('--mhc-predictor' is an alias). "
-            "E.g. '--predictor netmhcpan42', "
+            "Use exact launcher names to compare releases, e.g. "
+            "'--predictor netMHCpan-4.2c netMHCpan-4.2f'. Other examples include "
             "'--predictor mhcflurry calis weirdo', "
             "'--predictor mhcflurry,calis,weirdo', or "
             "'--predictor mhcflurry --predictor calis'. "
@@ -490,6 +497,8 @@ def predictors_from_args(args):
     Returns a list of instantiated predictor objects.
     """
     names = _flatten_predictor_names(args)
+    if getattr(args, "mhc_predictor_path", None) and any(pan_release(n)[1] for n in names):
+        raise ValueError("--predictor-path cannot override a versioned NetMHC launcher")
     if getattr(args, "mixmhcpred_python", None) and not set(names) & {"mixmhcpred", "prime"}:
         raise ValueError("--mixmhcpred-python requires MixMHCpred or PRIME selection")
 

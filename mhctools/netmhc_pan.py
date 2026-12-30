@@ -168,5 +168,7 @@ def NetMHCpan(
         common_kwargs["mode"] = mode
     predictor = cls(**common_kwargs)
     if version_str:
+        if predictor.predictor_version[-1:].isalpha() and predictor.predictor_version != version_str:
+            raise ValueError(f"Expected {predictor.predictor_version} from {program_name}, got {version_str}")
         predictor.predictor_version = version_str
     return predictor

@@ -502,6 +502,8 @@ class BaseCommandlinePredictor(BasePredictor):
                 if line.lstrip().startswith("#")
             )
             return frozen_alleles
+        except FileNotFoundError as exc:
+            raise FileNotFoundError(f"Cannot find predictor executable {command!r}") from exc
         except Exception as e:
             logger.exception(e)
             raise SystemError("Failed to run %s %s. Possibly an incorrect executable version?" % (
@@ -927,6 +929,10 @@ class BaseCommandlinePredictor(BasePredictor):
             args.append(input_filename)
         return args
 
+    def run_prediction_commands(self, commands, input_filenames, **kwargs):
+        """Launch a batch with its generated inputs available to each process."""
+        run_multiple_commands_redirect_stdout(commands, **kwargs)
+
     def _run_commands_and_parse_with_files(
             self,
             commands,
@@ -957,9 +963,7 @@ class BaseCommandlinePredictor(BasePredictor):
                     child_env.update(env_overrides)
                     run_kwargs["env"] = child_env
                 try:
-                    run_multiple_commands_redirect_stdout(
-                        commands,
-                        **run_kwargs)
+                    self.run_prediction_commands(commands, input_filenames, **run_kwargs)
                 except CalledProcessError as error:
                     outputs = _read_command_outputs(commands)
                     raise RuntimeError(

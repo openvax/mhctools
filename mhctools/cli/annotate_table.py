@@ -74,7 +74,8 @@ def make_arg_parser():
             "omitting FIELD infers each predictor's natural output field(s) "
             "(expanding multi-output predictors like mhcflurry or netmhcpan42 "
             "into all of their default columns in a single run). FIELD is one "
-            "of: %s. E.g. 'calis weirdo', 'mhcflurry', or "
+            "of: %s. Compare exact releases with 'netMHCIIpan-4.3h netMHCIIpan-4.3k'. "
+            "Other examples include 'calis weirdo', 'mhcflurry', or "
             "'netmhcpan42-ba:netmhcpan4.2.ba:affinity'."
             % ", ".join(output_field_tokens())))
     setattr(predictor_action, "completer", _complete_predictor_names)
