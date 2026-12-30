@@ -8,8 +8,8 @@ to the section here that explains it.
 All of these take peptides plus alleles and return one prediction per
 peptide-allele pair (or one per peptide for [MHCflurry](#mhcflurry)'s haplotype mode). Spell
 alleles any way [mhcgnomes](../alleles.md) understands, for example
-`HLA-A*02:01`. The default scanning window is narrow (9 residues for class I,
-15-20 for class II); see [peptide lengths](index.md#peptide-lengths).
+`HLA-A*02:01`. Default protein scans use 8-12 residues for NetMHCpan
+and 15-20 for NetMHCIIpan. See [peptide lengths](index.md#peptide-lengths).
 
 The DTU tools ([NetMHCpan](#netmhcpan), [NetMHC](#netmhc), [NetMHCcons](#netmhccons), [NetMHCIIpan](#netmhciipan),
 [NetMHCstabpan](#netmhcstabpan)) are identity-bound academic licenses, so mhctools calls an
@@ -19,42 +19,61 @@ installation you provide rather than fetching one: put the executable on
 
 ## Compare NetMHCpan and NetMHCIIpan releases
 
-Use the versioned executable names as predictors. Give each input row one
-peptide and one allele so every release scores the same pair. For example,
-with `peptide` and `allele` columns in separate class I and class II CSVs,
-compare eluted-ligand scores side by side.
+The minor version selects the wrapper. A letter pins the installed build.
+These names work with `--predictor`, `predict-table` and Python's `annotate_table`.
+
+| Predictor name | Executable | Python class |
+|---|---|---|
+| `netmhcpan42` | `netMHCpan-4.2` (installed default) | `NetMHCpan42` |
+| `netmhcpan42e` | `netMHCpan-4.2e` | `NetMHCpan42` |
+| `netmhciipan43k` | `netMHCIIpan-4.3k` | `NetMHCIIpan43` |
+
+The executable spelling also works. For example, `netmhcpan42e`,
+`netMHCpan-4.2e`, `netmhcpan_42e` and `netmhcpan_4_2e` select the same
+build. Use one spelling per build. Append `-el` for eluted-ligand scores
+or `-ba` for affinity. The optional `-static` build suffix precedes the mode.
+
+Give each row one peptide and one allele to compare the same pair across
+builds. In these CSVs, `--peptide-column` defaults to `peptide`.
+`--alleles-column allele` selects the column named `allele`. It has no
+default because the command also handles predictors that need no allele.
 
 ```sh
 mhctools predict-table --input class1.csv --alleles-column allele \
-    --predictor netMHCpan-4.2c-el netMHCpan-4.2e-el netMHCpan-4.2f-el \
+    --predictor netmhcpan42c-el netmhcpan42e-el netmhcpan42f-el \
     --out class1-scores.csv
 mhctools predict-table --input class2.csv --alleles-column allele \
-    --predictor netMHCIIpan-4.3b-el netMHCIIpan-4.3h-el netMHCIIpan-4.3k-el \
+    --predictor netmhciipan43b-el netmhciipan43h-el netmhciipan43k-el \
     --out class2-scores.csv
 ```
 
-Each release gets its own score and allele columns, such as
-`netmhcpan_4_2c_el_presentation` and `netmhcpan_4_2c_el_presentation_best_allele`.
-Use `-ba` for binding affinity. Omit the mode to keep the wrapper's default fields.
-For a peptide-only comparison, omit flank columns.
+The spelling sets the default output prefix. For example, `netmhcpan42e-el`
+adds `netmhcpan42e_el_presentation` and `netmhcpan42e_el_presentation_best_allele`.
+Choose a column explicitly with `netmhcpan42e-el:score_e`. Omit the mode
+to keep the wrapper's default fields. For peptide-only predictions, omit
+both `n_flank` and `c_flank`. See [the PRAME comparison](prame.md) for
+binding and presentation percentile ranks under both conditions.
+
+In Python, select the minor version with the class and pass the exact
+executable as `program_name` to select a patch.
 
 ```python
-from mhctools import annotate_table
+from mhctools import NetMHCpan42, NetMHCIIpan43, annotate_table
+
+class1 = NetMHCpan42(alleles=["HLA-A*02:01"], program_name="netMHCpan-4.2e")
+class2 = NetMHCIIpan43(alleles=["HLA-DRB1*01:01"], program_name="netMHCIIpan-4.3k")
 
 scores = annotate_table(
-    table, ["netMHCpan-4.2c-ba", "netMHCpan-4.2f-ba"], allele_column="allele"
+    table, ["netmhcpan42c-ba", "netmhcpan42f-ba"], allele_column="allele"
 )
 ```
 
-The same names work with the main `--predictor` option. For individual Python
-predictors, pass the executable name directly, for example
-`NetMHCIIpan(alleles=alleles, program_name="netMHCIIpan-4.3k")`.
+The automatic wrappers `NetMHCpan` and `NetMHCIIpan` also accept `program_name`.
 MHCTools looks for the requested command on `PATH`, in
 `$NETMHC_BUNDLE_HOME/bin`, then in managed DTU installations. A letter pins
 the patch. A missing or mismatched patch raises an error. A name without
 a letter, such as `netMHCpan-4.2`, follows the installed 4.2 default.
 Check a bundle launcher directly with `netMHCpan-4.2c --version`.
-The optional `-static` build suffix comes before the mode.
 
 ## NetMHCpan
 

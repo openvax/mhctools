@@ -7,7 +7,9 @@ for its models.
 
 Start with [choosing a predictor](../choosing.md) if you need help selecting a
 model. For exact Python classes, command-line names, and installation routes,
-see the [predictor matrix](../predictor-matrix.md).
+see the [predictor matrix](../predictor-matrix.md). For NetMHCpan and NetMHCIIpan,
+you can [select a specific build](binding.md#compare-netmhcpan-and-netmhciipan-releases)
+or [compare ranks with and without flanks](prame.md).
 
 ## Available predictors
 

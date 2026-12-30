@@ -257,7 +257,10 @@ and its manager. `ls NAME --versions` and `mhctools.dtu_installations(name)`
 list all managed releases, including any hidden by a manual launcher.
 To update, install a newer archive. The newest managed version takes
 precedence over older ones. A version-specific wrapper selects a matching
-major and minor release. A damaged release appears as `invalid` with a
+major and minor release. To pin a patch, use `--predictor netmhcpan42e`
+or `NetMHCpan42(alleles=alleles, program_name="netMHCpan-4.2e")`.
+See [comparing releases](predictors/binding.md#compare-netmhcpan-and-netmhciipan-releases)
+for command lookup order. A damaged release appears as `invalid` with a
 diagnostic. If the selected release is invalid, discovery fails without
 silently switching to an older release.
 

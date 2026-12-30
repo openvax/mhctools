@@ -58,7 +58,8 @@ def make_arg_parser():
         "--alleles-column",
         default=None,
         help=(
-            "Column holding the row's allele(s). Multiple alleles per cell "
+            "Column holding the row's allele(s), e.g. --alleles-column allele. "
+            "No default. Multiple alleles per cell "
             "may be separated by whitespace, comma, or semicolon. Omit for "
             "allele-free predictors."))
     predictor_action = parser.add_argument(
@@ -74,7 +75,8 @@ def make_arg_parser():
             "omitting FIELD infers each predictor's natural output field(s) "
             "(expanding multi-output predictors like mhcflurry or netmhcpan42 "
             "into all of their default columns in a single run). FIELD is one "
-            "of: %s. Compare exact releases with 'netMHCIIpan-4.3h netMHCIIpan-4.3k'. "
+            "of: %s. Compare exact releases with 'netmhcpan42c-el netmhcpan42f-el' "
+            "or 'netmhciipan43h netmhciipan43k'. "
             "Other examples include 'calis weirdo', 'mhcflurry', or "
             "'netmhcpan42-ba:netmhcpan4.2.ba:affinity'."
             % ", ".join(output_field_tokens())))

@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.52.36 · 2026-12-30**
+**MHCTools 4.52.37 · 2026-12-30**
 
 ## Composition and occurrence identity
 
@@ -504,8 +504,8 @@ IC50 cohorts can be audited reproducibly before any model scoring.
 ## NetMHC release comparisons
 
 [Versioned launcher names](predictors/binding.md#compare-netmhcpan-and-netmhciipan-releases)
-select the existing wrapper for the corresponding release. The full command
-and measurement mode identify each table run. A patch letter must agree
+and compact names such as `netmhcpan42e` select the same wrapper and patch.
+The command and measurement mode identify each table run. A patch letter must agree
 with the prediction banner. In the local bundle, the unlettered 4.2
 and 4.3 commands matched 4.2c and 4.3k respectively. We compared
 4.2c, 4.2e and 4.2f side by side for class I and 4.3b, 4.3h and 4.3k
@@ -514,6 +514,13 @@ NetMHCIIpan headers against the same SMAD4 window. Version 3.0 omits
 `Core_Rel`, 3.1 adds it, and 3.2 starts numbering windows at one.
 Both result formats use the named affinity and rank columns and report
 zero-based offsets.
+
+In the [PRAME comparison](predictors/prame.md), NetMHCpan 4.2c and 4.2f
+returned identical peptide-only binding and eluted-ligand percentile ranks
+for all 2,500 HLA-A*02:01 windows. Supplying source flanks changed the
+top binding prediction from PRAME 435-443 to 100-108 in both builds.
+With flanks, the builds shared nine of the ten highest-ranked binding
+predictions. The comparison measures agreement between models on one protein.
 
 ## NetMHCpan and NetMHCIIpan protein context
 

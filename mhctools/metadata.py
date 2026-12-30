@@ -933,9 +933,13 @@ def pan_release(name: str) -> tuple[str, str | None]:
     Ordinary predictor names pass through unchanged. Only the registered
     wrapper selects the mode. The patch letter and build belong to the command.
     """
+    # Expand only lettered 4.x builds. Bare names like netmhcpan42 keep
+    # their existing registry defaults and --predictor-path behavior.
+    token = re.sub(r"^(netmhcpan|netmhciipan)_?4_?([0-9])(?=[a-z])",
+                   r"\1-4.\2", name.lower())
     match = re.fullmatch(
         r"(netmhcpan|netmhciipan)-([0-9])\.([0-9])([a-z](?:-static)?)?(-ba|-el)?",
-        name.lower())
+        token)
     if not match:
         return name, None
     family, major, minor, build, mode = match.groups("")

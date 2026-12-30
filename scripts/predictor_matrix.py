@@ -489,6 +489,8 @@ def render():
         "names, inputs, and installation routes. For model selection, see "
         "[choosing a predictor](choosing.md).",
         "",
+        "- [NetMHCpan and NetMHCIIpan releases](predictors/binding.md#compare-netmhcpan-and-netmhciipan-releases) "
+        "also accept installed patch names such as `netmhcpan42e` and `netmhciipan43k`.",
         "- Kinds are defined in [prediction kinds](kinds.md). A predictor "
         "emits only the kinds that apply (for example `NetMHCpan41_EL` emits "
         "presentation only).",

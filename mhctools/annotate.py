@@ -234,8 +234,8 @@ def parse_annotation_specs(token, *, device=None, num_workers=None):
 
     # Repeated fields for one release share a run, even though resolving
     # the launcher creates a fresh partial for each spec.
-    factory_id = id(cls.func) if launcher else id(cls)
-    setattr(factory, "_mhctools_spec_key", ("cli_predictor", name, factory_id, device, num_workers))
+    factory_id = (id(cls.func), launcher) if launcher else id(cls)
+    setattr(factory, "_mhctools_spec_key", ("cli_predictor", key, factory_id, device, num_workers))
 
     if explicit_field is not None:
         if explicit_field not in _OUTPUT_FIELDS:

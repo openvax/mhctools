@@ -22,7 +22,8 @@ class NetMHCpan42(NetMHCpan4Base):
     """Wrapper for NetMHCpan 4.2 supporting binding affinity and elution modes.
 
     Output format is identical to 4.1 (Score_EL, %Rank_EL, Score_BA,
-    %Rank_BA, Aff(nM) columns).
+    %Rank_BA, Aff(nM) columns). The class selects the 4.2 series.
+    Pass ``program_name="netMHCpan-4.2e"`` to pin an installed patch.
     """
 
     parse_stdout_fn = staticmethod(parse_netmhcpan41_stdout)

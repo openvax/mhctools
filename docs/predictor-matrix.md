@@ -4,6 +4,7 @@
 
 Reference for supported predictors, Python classes, command-line names, inputs, and installation routes. For model selection, see [choosing a predictor](choosing.md).
 
+- [NetMHCpan and NetMHCIIpan releases](predictors/binding.md#compare-netmhcpan-and-netmhciipan-releases) also accept installed patch names such as `netmhcpan42e` and `netmhciipan43k`.
 - Kinds are defined in [prediction kinds](kinds.md). A predictor emits only the kinds that apply (for example `NetMHCpan41_EL` emits presentation only).
 - **MHC class** is the class the model scores. None means the prediction is MHC-independent and `Prediction.allele` is empty.
 - **Default lengths** apply to `predict_proteins()` and the command line when you pass no lengths; they are narrower than what the model supports. See [peptide lengths](predictors/index.md#peptide-lengths).
