@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.53.1 · 2026-12-30**
+**MHCTools 4.54.0 · 2026-12-30**
 
 ## Composition and occurrence identity
 
@@ -629,7 +629,36 @@ and affinity estimates with native FASTA scans of human preproinsulin
 (UniProt P01308, residues 12–32), including both termini. Local validation
 used 4.2c, 4.2e, 4.3e and 4.3k.
 
+## Offline predictor planning
+
+Version 4.54.0 adds [offline planning](api.md#plan-a-predictor-run-offline)
+for the 95 registered predictor names. The planner parses allele identities
+with [mhcgnomes](https://github.com/openvax/mhcgnomes), then checks the
+adapter's native representation against locally available vocabulary or
+sequence data. It preserves an explicit class II pair. For example, the
+presence of a DQ beta chain alone cannot establish support for a particular
+alpha/beta combination. HLApollo exposes its final lookup only at inference,
+so its offline check covers the wrapper's allele format and locus restrictions.
+
+The runtime registry separates host dependencies from isolated worker
+interpreters. Native Graph-pMHC uses PyTorch without the upstream DGL
+training environment. NetCleave uses a separate TensorFlow interpreter.
+Licensed executables remain manual installation inputs. We checked resolution
+of all 38 distinct MHCTools keys declared in the local
+[Topiary](https://github.com/openvax/topiary) proteome planner and verified
+that catalog queries on all six installed NetMHC pan builds ran without
+importing PyTorch or TensorFlow. These checks establish metadata coverage.
+Image construction and scheduling remain responsibilities of the caller.
+
 ## Uncataloged IPD-MHC alleles and percentile-rank calibration
+
+Version 4.54.0 enforces the shared percentile grid used by the version 1
+calibration file. Previously, if one table used ranks `(0, 5, 100)` and the
+outer grid was `(0, 50, 100)`, a score at the middle knot changed from the
+5th to the 50th percentile on reload. Construction and serialization now
+reject mismatches for individual alleles and both pooled fallback types.
+Older files retain only the outer grid. If the original grids differed,
+rebuild the affected calibration from its original scores.
 
 Versions 4.52.11 and 4.52.12 extend [NetMHCpan](predictors/binding.md#netmhcpan)
 and [NetMHCIIpan](predictors/binding.md#netmhciipan) to alleles outside the

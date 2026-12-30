@@ -22,7 +22,9 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
 import re
-from typing import Any
+from typing import Any, Iterable
+
+from .predictor_runtime import RUNTIMES, RuntimeRequirements
 
 VALID_LICENSE_TIERS = ("builtin", "open", "academic", "dtu", "unlicensed")
 VALID_MHC_CLASSES = ("I", "II", "both", "none")
@@ -129,7 +131,7 @@ def _register(
         cli_names: tuple[str, ...] = (),
         class_names: tuple[str, ...] = ()) -> None:
     registry[meta.name] = meta
-    for alias in (*cli_names, *class_names):
+    for alias in (meta.name, *cli_names, *class_names):
         aliases[alias] = meta.name
         aliases[alias.lower()] = meta.name
 
@@ -603,10 +605,11 @@ def _build_metadata_registry() -> tuple[dict[str, PredictorMetadata], dict[str, 
         cli_names=("deeptap",),
         class_names=("DeepTAP",),
     )
-    for cli_name, cls_name in (
-        ("tap-smm", "TAPSMM"),
-        ("tap-smm-human", "HumanTAPSMM"),
-        ("tap-smm-mouse", "MouseTAPSMM"),
+    # Topiary's proteome planner uses species-first identifiers for these two records.
+    for cli_name, cls_name, planning_names in (
+        ("tap-smm", "TAPSMM", ()),
+        ("tap-smm-human", "HumanTAPSMM", ("human-tapsmm",)),
+        ("tap-smm-mouse", "MouseTAPSMM", ("mouse-tapsmm",)),
     ):
         _register(
             reg, aliases,
@@ -621,7 +624,7 @@ def _build_metadata_registry() -> tuple[dict[str, PredictorMetadata], dict[str, 
                 mhc_class="I",
                 license_tier="builtin",
             ),
-            cli_names=(cli_name,),
+            cli_names=(cli_name, *planning_names),
             class_names=(cls_name,),
         )
     _register(
@@ -1074,3 +1077,69 @@ def predictor_metadata(predictor_or_name: Any) -> PredictorMetadata:
         updates["mhc_class"] = inst_mhc_class
 
     return replace(meta, **updates) if updates else meta
+
+
+def runtime_requirements(predictor_name: str) -> RuntimeRequirements:
+    """Describe the default Linux runtime without probing the installation.
+
+    Parameters
+    ----------
+    predictor_name : str
+        Registered predictor name, including a versioned NetMHC spec.
+
+    Returns
+    -------
+    RuntimeRequirements
+        Host and isolated worker packages, compatibility group and asset setup.
+    """
+    key, launcher, _ = pan_spec(predictor_name.strip())
+    runtime = RUNTIMES[predictor_metadata(key).name]
+    if launcher:
+        return replace(runtime, manual_assets=(launcher,))
+    return runtime
+
+
+def filter_supported_alleles(
+        predictor_name: str, alleles: Iterable[str]) -> tuple[list[str], list[tuple[str, str]]]:
+    """Partition requests using the adapter's offline allele rules and local catalogs.
+
+    Parameters
+    ----------
+    predictor_name : str
+        Registered predictor name or versioned NetMHC spec.
+    alleles : iterable of str
+        Requested identities. A single string is one request.
+
+    Returns
+    -------
+    supported, rejected : tuple
+        Accepted spellings and (original spelling, reason) pairs, preserving
+        order and duplicates within each list. An unavailable required catalog
+        gives an "unverified" reason. This checks allele eligibility only,
+        without running a model or verifying installation readiness.
+    """
+    from .allele_support import check_alleles
+
+    key, launcher, _ = pan_spec(predictor_name.strip())
+    meta = predictor_metadata(key)
+    return check_alleles(meta, launcher, [alleles] if isinstance(alleles, str) else alleles)
+
+
+def is_allele_supported(predictor_name: str, allele: str) -> bool:
+    """Check one allele using the same offline rules as filter_supported_alleles.
+
+    Parameters
+    ----------
+    predictor_name : str
+        Predictor name or release spec.
+    allele : str
+        One allele or class II pair.
+
+    Returns
+    -------
+    bool
+        False for rejected or unverified inputs. Use filter_supported_alleles
+        for the reason, particularly on a host without local catalogs.
+    """
+    supported, _ = filter_supported_alleles(predictor_name, [allele])
+    return bool(supported)

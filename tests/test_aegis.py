@@ -147,12 +147,11 @@ def test_aegis_validation_and_tarball_extraction(tmp_path):
 
 def test_aegis_predict_pairs_dedup_calibration_and_proteins(tmp_path):
     home = _write_fake_aegis_tree(tmp_path / "tree", seeds=(0, 1))
+    table = build_allele_rank_table([0.05, 0.2, 0.5, 0.9])
     calibrator = RankCalibrator(
         model_name="aegis-test",
-        rank_grid=(0.0, 50.0, 100.0),
-        alleles={
-            "HLA-DRB1*01:01": build_allele_rank_table([0.05, 0.2, 0.5, 0.9]),
-        },
+        rank_grid=table.rank_grid,
+        alleles={"HLA-DRB1*01:01": table},
     )
     pred = AEGIS(
         alleles=["HLA-DRB1*01:01", "H2-IAg7"],
@@ -172,7 +171,9 @@ def test_aegis_predict_pairs_dedup_calibration_and_proteins(tmp_path):
     assert results[0].preds[1].allele == "H2-AA*d/AB*g7"
     assert results[0].preds[0].score == pytest.approx(results[2].preds[0].score, abs=1e-7)
     assert 0.0 < results[0].preds[0].score < 1.0
-    assert results[0].preds[0].percentile_rank is not None
+    assert results[0].preds[0].percentile_rank == pytest.approx(
+        table.score_to_percentile_rank(results[0].preds[0].score)
+    )
     assert results[0].preds[1].percentile_rank is None
     assert results[0].preds[0].measurement_context.score_semantics == "presentation_probability"
 

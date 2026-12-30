@@ -15,6 +15,8 @@ import tarfile
 import urllib.request
 import zipfile
 
+from mhctools.metadata import runtime_requirements
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -89,7 +91,7 @@ def half_life(root, python, config):
     config.update(PEPTIVERSE_HOME=str(source), PEPTIVERSE_PYTHON=str(runtime),
                   PEPTIVERSE_ESM_HOME=esm)
 
-    runtime = make_env(root, "plifepred2", python, ["plifepred2==1.1.0"])
+    runtime = make_env(root, "plifepred2", python, runtime_requirements("plifepred2").worker_pip_packages)
     package = capture(runtime, "-c",
                       "import plifepred2; print(next(iter(plifepred2.__path__)))")
     config.update(PLIFEPRED2_HOME=package, PLIFEPRED2_PYTHON=str(runtime),
@@ -100,8 +102,7 @@ def recognition(root, python, config):
     # CapHLA executes in-process using the base PyTorch dependency.
     fetch("caphla")
     config["TULIP_HOME"] = fetch("tulip")
-    runtime = make_env(root, "tulip", python, [
-        "torch", "transformers==4.32.1", "scikit-learn", "pandas", "numpy"], torch=True)
+    runtime = make_env(root, "tulip", python, runtime_requirements("tulip").worker_pip_packages, torch=True)
     config["TULIP_PYTHON"] = str(runtime)
     fetch("mixtcrpred", "--accept-license")
     runtime = make_env(root, "mixtcrpred", python, [
@@ -135,10 +136,7 @@ def keras(root, python, config):
     config["NETCLEAVE_DIR"] = fetch("netcleave", "--accept-license")
     # PyArrow 26 requires NumPy 2; this TensorFlow runtime needs NumPy 1.
     # Keep TLimmuno2's Feather reader on the newest compatible Arrow series.
-    runtime = make_env(root, "keras-env", python, [
-        "tensorflow==2.17.0", "tf-keras==2.17.0", "numpy<2", "pandas<3", "pyarrow<26",
-        "scikit-learn", "biopython", "matplotlib",
-    ])
+    runtime = make_env(root, "keras-env", python, runtime_requirements("netcleave").worker_pip_packages)
     # NetCleave uses modern Keras in the same environment; only the two legacy
     # wrappers set TF_USE_LEGACY_KERAS for their individual subprocesses.
     config.update(DEEPIMMUNO_PYTHON=str(runtime), TLIMMUNO2_PYTHON=str(runtime),
@@ -164,8 +162,7 @@ def phagescout(root, python, config):
 
 
 def gfeller(root, python, config):
-    runtime = make_env(root, "gfeller-env", python, [
-        "numpy", "pandas<3", "scipy", "logomaker", "matplotlib"])
+    runtime = make_env(root, "gfeller-env", python, runtime_requirements("mixmhcpred").worker_pip_packages)
     mix = root / "MixMHCpred"
     checkout(mix, "https://github.com/GfellerLab/MixMHCpred.git",
              "0a7f9b9e20d1cf02236f4a0a90d16735be879b38")

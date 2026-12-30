@@ -52,11 +52,16 @@ def make_parser(command_name="predictors"):
     )
     parser.add_argument("name", nargs="*", help="Optional integration names")
     parser.add_argument(
-        "--check", choices=CAPABILITY_LEVELS, default="runnable",
-        help="Highest capability to attempt (default: runnable)")
+        "--check", choices=(*CAPABILITY_LEVELS, "plan"), default="runnable",
+        help="Highest capability to attempt (default: runnable). Choose plan to list "
+             "runtime requirements as JSON offline without launching predictors.")
+    parser.add_argument(
+        "--alleles", nargs="+", help="Check allele eligibility with --check plan. "
+        "Place the predictor names before this option.")
     parser.add_argument(
         "--strict", action="store_true",
-        help="Exit nonzero unless every selected integration meets --check")
+        help="Exit nonzero unless every selected integration meets --check. "
+             "For plan, fail on any rejected or unverified allele.")
     parser.add_argument(
         "--timeout", type=float, default=10,
         help="Seconds allowed for each bounded launch probe (default: 10)")
@@ -70,10 +75,37 @@ def make_parser(command_name="predictors"):
     return parser
 
 
+def predictor_plans(names, alleles):
+    """Describe installation and eligibility without running capability probes."""
+    from ..metadata import (
+        filter_supported_alleles, list_predictor_metadata, predictor_metadata, runtime_requirements,
+    )
+
+    for name in names or list_predictor_metadata():
+        meta = predictor_metadata(name)
+        row = {"name": name, "runtime": runtime_requirements(name).to_dict(),
+               "is_allele_dependent": meta.is_allele_dependent}
+        if alleles and meta.is_allele_dependent:
+            row["supported_alleles"], row["rejected_alleles"] = filter_supported_alleles(name, alleles)
+        yield row
+
+
 def predictors_main(args_list=None, command_name="predictors"):
     """Run the predictor capability-report command."""
     parser = make_parser(command_name=command_name)
     args = parser.parse_args(args_list)
+
+    if args.check == "plan":
+        if args.data_dir:
+            parser.error("Use MHCTOOLS_DATA_DIR to select a catalog store for --check plan")
+        try:
+            plans = list(predictor_plans(args.name, args.alleles))
+        except CLI_ERROR_TYPES as error:
+            parser.error(cli_error_message(error))
+        print(json.dumps(plans, indent=2))
+        return int(args.strict and any(row.get("rejected_alleles") for row in plans))
+    if args.alleles:
+        parser.error("--alleles requires --check plan")
 
     from ..integrations import list_integrations
     try:

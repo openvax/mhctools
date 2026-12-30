@@ -187,6 +187,17 @@ class RankCalibrator:
             else {}
         )
         object.__setattr__(self, "pooled_fallback_by_class", by_class)
+        self.validate_rank_grid()
+
+    def validate_rank_grid(self) -> None:
+        """Require one shared grid because the file stores only the score knots per table."""
+        for group, tables in (("alleles", self.alleles),
+                              ("pooled_fallback_by_class", self.pooled_fallback_by_class)):
+            for name, table in tables.items():
+                if table.rank_grid != self.rank_grid:
+                    raise ValueError(f"{group}[{name!r}] must use the calibrator's rank_grid")
+        if self.pooled_fallback is not None and self.pooled_fallback.rank_grid != self.rank_grid:
+            raise ValueError("pooled_fallback must use the calibrator's rank_grid")
 
     def table_for_allele(
             self,
@@ -235,6 +246,8 @@ class RankCalibrator:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a JSON-compatible dictionary."""
+        # The table mappings can still be edited after construction.
+        self.validate_rank_grid()
         model_entry: dict[str, Any] = {
             "weights_version": self.weights_version,
             "alleles": {

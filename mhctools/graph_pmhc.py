@@ -240,6 +240,24 @@ def normalize_graph_pmhc_allele(
     )
 
 
+def graph_pmhc_catalog(root: Path) -> tuple[dict, dict[str, str]]:
+    """Read the sequence schema and allele table independently of the checkpoint."""
+    json_path = root / "models" / "baseline_model" / "json_input.json"
+    seq_path = root / "gpmhc" / "mhc_seq_df.csv"
+    config = json.loads(json_path.read_text(encoding="utf-8"))
+    full_seqs: dict[str, str] = {}
+    with seq_path.open(newline="", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            if row.get("mhc_class") == "II":
+                name = (row.get("allele") or "").strip()
+                seq = (row.get("full_sequence") or "").strip()
+                if name and seq:
+                    full_seqs[name] = seq
+    if not full_seqs:
+        raise ValueError(f"No class II sequences found in {seq_path}")
+    return config, full_seqs
+
+
 def _load_assets(root: Path) -> tuple[dict, dict[str, str], str]:
     json_path = root / "models" / "baseline_model" / "json_input.json"
     seq_path = root / "gpmhc" / "mhc_seq_df.csv"
@@ -256,17 +274,7 @@ def _load_assets(root: Path) -> tuple[dict, dict[str, str], str]:
     if cached is not None:
         return cached
 
-    config = json.loads(json_path.read_text(encoding="utf-8"))
-    full_seqs: dict[str, str] = {}
-    with seq_path.open(newline="", encoding="utf-8") as handle:
-        for row in csv.DictReader(handle):
-            if row.get("mhc_class") == "II":
-                name = (row.get("allele") or "").strip()
-                seq = (row.get("full_sequence") or "").strip()
-                if name and seq:
-                    full_seqs[name] = seq
-    if not full_seqs:
-        raise ValueError(f"No class II sequences found in {seq_path}")
+    config, full_seqs = graph_pmhc_catalog(root)
     digest = sha256_file(ckpt_path)
     result = (config, full_seqs, digest)
     with _CACHE_LOCK:
