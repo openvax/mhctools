@@ -11,6 +11,14 @@ promoted to success. See [inventory is not capability](artifacts.md#inventory-is
 mhctools predictors netmhcpan calis --check reproduced --json
 ```
 
+## A lettered NetMHC build cannot be found
+
+`netmhcpan42e` requires the exact 4.2e build. Check the bundle with
+`netMHCpan-4.2e --version`, or list managed builds with
+`mhctools ls netmhcpan --versions`. For a manually installed executable,
+put its directory on `PATH` or pass its full path as `program_name` in Python.
+See [release selection](predictors/binding.md#compare-netmhcpan-and-netmhciipan-releases).
+
 ## `UnsupportedAllele`
 
 The predictor does not support that allele, or the allele is the wrong class

@@ -119,6 +119,7 @@ class NetMHCIIpan3(NetMHCIIpanBase):
             self,
             alleles=alleles,
             parse_output_fn=parse_netmhciipan_stdout,
+            parse_to_preds_fn=partial(parse_netmhciipan_to_preds, mode="binding_affinity"),
             default_peptide_lengths=default_peptide_lengths,
             program_name=program_name,
             process_limit=process_limit,
@@ -337,6 +338,7 @@ def NetMHCIIpan(
 class NetMHCIIpan43(NetMHCIIpanBase):
     """
     Wrapper for NetMHCIIpan 4.3 supporting elution-only and EL+BA modes.
+    Pass ``program_name="netMHCIIpan-4.3k"`` to pin an installed patch.
 
     In ``mode="elution_score"`` (default), ``-BA`` is omitted so NetMHCIIpan
     evaluates eluted-ligand presentation only. In ``mode="binding_affinity"``

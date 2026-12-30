@@ -50,17 +50,16 @@ A benchmark table usually has columns like `sample_id`, `hit`, `peptide` and a
 per-row genotype, and needs scores appended. `annotate_table` is I/O-free and works on any `DataFrame`:
 
 ```python
-from mhctools import annotate_table, AnnotationSpec, NetMHCpan42_BA
+from mhctools import annotate_table
 
 annotated = annotate_table(
     df,
-    [AnnotationSpec(
-        predictor=lambda alleles: NetMHCpan42_BA(alleles=alleles),
-        output_column="netmhcpan4.2.ba",
-        field="affinity")],
-    peptide_column="peptide",
+    ["netmhcpan42c-ba:ic50_c", "netmhcpan42f-ba:ic50_f"],
     allele_column="hla")
 ```
 
-There's a [CLI equivalent](cli.md#annotate-a-table-predict-table) that reads and
-writes CSV.
+This compares two installed builds on the same rows. The default peptide
+column is `peptide`. Set `allele_column` to the column holding each row's
+alleles. The [CLI equivalent](cli.md#annotate-a-table-predict-table) reads
+and writes CSV. See the [PRAME example](predictors/prame.md) to compare
+percentile ranks with and without source flanks.

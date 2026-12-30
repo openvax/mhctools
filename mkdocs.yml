@@ -71,6 +71,7 @@ nav:
       - Supported predictors: predictors/index.md
       - Prediction tasks:
           - MHC binding and presentation: predictors/binding.md
+          - PRAME with NetMHCpan 4.2c and 4.2f: predictors/prame.md
           - Immunogenicity: predictors/immunogenicity.md
           - Foreignness: predictors/foreignness.md
           - TCR specificity: predictors/tcr.md

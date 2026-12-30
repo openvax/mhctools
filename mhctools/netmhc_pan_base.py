@@ -11,12 +11,17 @@ from copy import copy
 from dataclasses import replace
 from functools import cached_property
 import logging
+import os
+from pathlib import Path
 import re
+import shutil
+import tempfile
 
 from ._validation import sequence_list
 from .base_commandline_predictor import BaseCommandlinePredictor
 from .binding_prediction import BindingPrediction
 from .binding_prediction_collection import BindingPredictionCollection
+from .metadata import pan_release
 from .parsing import netmhcpan_version_from_banner, netmhciipan_version_from_banner
 from .pred import Kind, PeptideResult, aligned_peptide_results
 from .proforma import CANONICAL_AMINO_ACIDS
@@ -60,6 +65,57 @@ class NetMHCPanBase(BaseCommandlinePredictor):
             if flag in ("-context", "-termAcon", "-pmhc"):
                 raise ValueError(f"Cannot pass {flag} directly. Supply n_flanks and c_flanks to predict()")
         super().__init__(extra_flags=flags, **kwargs)
+        _, launcher = pan_release(os.path.basename(kwargs["program_name"]))
+        if launcher:
+            self.predictor_version = launcher.split("-")[1]
+            if self.predictor_version != type(self).predictor_version:
+                self.prediction_method_name = launcher
+        # Let the bundle choose writable scratch space on the execution host.
+        if self.bundle_launcher:
+            self.tempdir_flag = None
+
+    @cached_property
+    def bundle_launcher(self):
+        """Keep the versioned link name when launching the bundle dispatcher."""
+        program = shutil.which(self.program_name)
+        if program and Path(program).resolve().name == "run-pan-release":
+            return os.path.abspath(program)
+        return None
+
+    def _parse_output(self, parser, allele_aliases=None, **kwargs):
+        # A result labeled with a patch must come from that exact patch.
+        expected = self.predictor_version
+        if expected[-1:].isalpha():
+            read_version = (netmhcpan_version_from_banner if self.mhc_class == "I"
+                            else netmhciipan_version_from_banner)
+            actual = read_version(kwargs["stdout"])
+            if actual != expected:
+                raise ValueError(
+                    f"Expected {expected} from {self.program_name}, "
+                    f"got {actual or 'no version banner'}")
+        return super()._parse_output(parser, allele_aliases, **kwargs)
+
+    def run_prediction_commands(self, commands, input_filenames, **kwargs):
+        """Give the bundle's native and container launchers the same relative inputs."""
+        program = self.bundle_launcher
+        if not program:
+            super().run_prediction_commands(commands, input_filenames, **kwargs)
+            return
+
+        # The bundle mounts one read-only input directory at /work on Docker.
+        # Share just this batch, never the host temp directory.
+        with tempfile.TemporaryDirectory() as work:
+            inputs = {path: os.path.basename(path) for path in input_filenames}
+            for path, name in inputs.items():
+                os.link(path, Path(work) / name)
+            batch = {
+                output: [program, *(inputs.get(a, a) for a in args[1:])]
+                for output, args in commands.items()
+            }
+            env = dict(kwargs.pop("env", os.environ))
+            env.pop("NETMHCII_43H_INPUT_DIR", None)
+            env["NETMHC_BUNDLE_INPUT_DIR"] = work
+            super().run_prediction_commands(batch, input_filenames, cwd=work, env=env, **kwargs)
 
     @cached_property
     def context_input_format(self) -> tuple[str, int]:

@@ -427,10 +427,15 @@ def managed_executable(program_name, data_dir=None):
 
 
 def predictor_command(program_name):
-    """Keep explicit paths and PATH commands intact, otherwise try the DTU store."""
+    """Prefer explicit paths and PATH, then the exact bundle command and the DTU store."""
     if (not program_name.startswith("net") or os.path.dirname(program_name)
             or shutil.which(program_name)):
         return program_name
+    bundle = os.getenv("NETMHC_BUNDLE_HOME")
+    if bundle and program_name.partition("-")[0] in ("netMHCpan", "netMHCIIpan"):
+        launcher = shutil.which(str(Path(bundle).expanduser() / "bin" / program_name))
+        if launcher:
+            return launcher
     return managed_executable(program_name) or program_name
 
 

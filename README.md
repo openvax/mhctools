@@ -82,6 +82,17 @@ Subcommands cover artifacts (`ls`, `fetch`, `install`, `uninstall`, `predictors`
 `mhctools --help` to see commands and prediction options, or
 `mhctools --version` to identify the installed release.
 
+With licensed NetMHCpan builds on your path, compare their predictions for
+a CSV with `peptide` and `allele` columns.
+
+```sh
+mhctools predict-table --input peptides.csv --alleles-column allele \
+    --predictor netmhcpan42c-el netmhcpan42f-el --out comparison.csv
+```
+
+See [how to select a patch in Python or on the command line](https://openvax.github.io/mhctools/predictors/binding/#compare-netmhcpan-and-netmhciipan-releases)
+and [the PRAME comparison with and without flanking residues](https://openvax.github.io/mhctools/predictors/prame/).
+
 Enable Bash/zsh tab completion for this shell:
 
 ```sh

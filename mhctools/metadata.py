@@ -21,6 +21,7 @@ predictor instance to an immutable :class:`PredictorMetadata` record.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
+import re
 from typing import Any
 
 VALID_LICENSE_TIERS = ("builtin", "open", "academic", "dtu", "unlicensed")
@@ -926,6 +927,31 @@ def _build_metadata_registry() -> tuple[dict[str, PredictorMetadata], dict[str, 
 _METADATA_BY_NAME, _METADATA_ALIASES = _build_metadata_registry()
 
 
+def pan_release(name: str) -> tuple[str, str | None]:
+    """Split a versioned DTU launcher spec into its registry key and exact command.
+
+    Ordinary predictor names pass through unchanged. Only the registered
+    wrapper selects the mode. The patch letter and build belong to the command.
+    """
+    # Expand only lettered 4.x builds. Bare names like netmhcpan42 keep
+    # their existing registry defaults and --predictor-path behavior.
+    token = re.sub(r"^(netmhcpan|netmhciipan)_?4_?([0-9])(?=[a-z])",
+                   r"\1-4.\2", name.lower())
+    match = re.fullmatch(
+        r"(netmhcpan|netmhciipan)-([0-9])\.([0-9])([a-z](?:-static)?)?(-ba|-el)?",
+        token)
+    if not match:
+        return name, None
+    family, major, minor, build, mode = match.groups("")
+    if build and major != "4":
+        return name, None
+    suffix = major if minor == "0" else major + minor
+    if family == "netmhciipan" and suffix in ("31", "32"):
+        suffix = "3"
+    tool = "netMHCpan" if family == "netmhcpan" else "netMHCIIpan"
+    return family + suffix + mode, f"{tool}-{major}.{minor}{build}"
+
+
 def list_predictor_metadata() -> dict[str, PredictorMetadata]:
     """Return a copy of all registered :class:`PredictorMetadata` entries."""
     return dict(_METADATA_BY_NAME)
@@ -953,14 +979,16 @@ def predictor_metadata(predictor_or_name: Any) -> PredictorMetadata:
         return predictor_or_name
 
     if isinstance(predictor_or_name, str):
-        key = predictor_or_name.strip()
+        name = predictor_or_name.strip()
+        key, launcher = pan_release(name)
         canonical = _METADATA_ALIASES.get(key) or _METADATA_ALIASES.get(key.lower())
         if canonical is None:
             raise KeyError(
                 f"Unknown predictor {predictor_or_name!r}; available: "
                 f"{', '.join(sorted(_METADATA_BY_NAME))}"
             )
-        return _METADATA_BY_NAME[canonical]
+        meta = _METADATA_BY_NAME[canonical]
+        return replace(meta, name=name.lower()) if launcher else meta
 
     is_instance = not isinstance(predictor_or_name, type) and not callable(predictor_or_name)
     cls_or_fn = type(predictor_or_name) if is_instance else predictor_or_name
