@@ -53,6 +53,40 @@ any supported list) to the constructor or `peptide_lengths=` to
 `process_limit`, `max_peptides_per_file` and `max_alleles_per_command` control
 how large batches are split across `netMHCpan` processes.
 
+### Protein context for class I and class II
+
+NetMHCpan 4.2c and later 4.2 builds and [NetMHCIIpan 4.3](#netmhciipan)
+use the context model when you supply flanks or scan a source protein.
+Plain `predict(peptides)`, `predict_pairs()` and standalone reference
+peptides use the peptide-only model.
+
+```python
+from mhctools import NetMHCpan42
+
+predictor = NetMHCpan42(alleles=["HLA-A*02:01"])
+result, = predictor.predict(["ALWGPDPAAAF"], n_flanks=["ALL"], c_flanks=["VNQ"])
+print(result.presentation.model_name, result.presentation.software_version)
+```
+
+Supply both flanks in protein order. The model sees the nearest three
+residues on each side, plus the first and last three residues of the
+peptide. An empty string marks a protein boundary. Missing positions,
+including an omitted side, are filled with `X`. Omit **both** flank
+arguments if you only know the peptide sequence.
+
+`predict_proteins()` and CLI protein scans extract these windows automatically.
+`mhctools predict-table` reads the `n_flank` and `c_flank` columns.
+Use `predict_dataframe()` for the full provenance. Context predictions
+have `model_name` set to `netmhcpan_context` or `netmhciipan_context`.
+With `-BA`, both the presentation score and the affinity estimate can
+change. The underlying physical binding affinity of a given peptide–MHC
+pair does not depend on the source flanks.
+
+DTU corrected context training data in
+[NetMHCpan 4.2e](https://services.healthtech.dtu.dk/services/NetMHCpan-4.2/)
+and [NetMHCIIpan 4.3k](https://services.healthtech.dtu.dk/services/NetMHCIIpan-4.3/).
+Earlier builds log a warning. Record the exact version when comparing runs.
+
 ## NetMHC
 
 `NetMHC(...)` inspects the installed tool and returns `NetMHC3` (3.4) or
@@ -91,6 +125,9 @@ emit `pMHC_presentation` only, whereas `NetMHCIIpan43_BA` / `NetMHCIIpan4_BA`
 (or `mode="binding_affinity"`) pass `-BA` and emit both `pMHC_affinity` and
 `pMHC_presentation` in a single invocation (`NetMHCIIpan3` emits `pMHC_affinity`
 only).
+
+For 4.3, see [protein context](#protein-context-for-class-i-and-class-ii)
+for flank inputs, terminal padding and version differences.
 
 ```python
 from mhctools import NetMHCIIpan
@@ -162,6 +199,42 @@ back to `mhcseqs` for non-human class I alleles, a built-in table of canonical
 HLA-A/B/C alleles, or an explicit `mhc_sequences=` / `mhc_sequence_path=`
 override. Use `SPEARMINT_Stage2` (or `SPEARMINT(..., stage=2)`) for the
 SPA 37 °C Stage 2 checkpoint.
+
+## TLStab
+
+[TLStab](#tlstab) (Fasoulis, Paliouras & Kavraki;
+[KavrakiLab/TL-MHC](https://github.com/KavrakiLab/TL-MHC)) is a 10-fold
+transfer-learned multilayer perceptron ensemble predicting MHC class I
+peptide-complex kinetic half-life (`Kind.pMHC_stability`, `value` and `score`
+in hours) from 8–15mer peptides and 34-residue NetMHCpan class I
+pseudosequences.
+
+Upstream publishes no LICENSE file (`unlicensed` tier). Passing
+`--accept-license` records that you confirmed your own use is authorized:
+
+```sh
+mhctools fetch tlstab --accept-license
+```
+
+mhctools runs the exact 10-fold PyTorch MLP ensemble directly on CPU, Apple
+Silicon MPS, or CUDA (including multi-GPU sharding) with vectorized BLOSUM62
+encoding and zero `biopython` or `scikit-learn` runtime dependency.
+
+```python
+from mhctools import TLStab
+
+predictor = TLStab(alleles=["HLA-A*02:01", "HLA-A*01:01"])
+results = predictor.predict(["ALSKGVHFV", "GILGFVFTL"])
+results[0].stability.value   # predicted complex half-life in hours
+
+detailed = predictor.predict_detailed(["ALSKGVHFV", "GILGFVFTL"])
+detailed.table[["allele", "half_life_hours", "fold_std", "n_folds"]]
+```
+
+TLStab resolves 34-residue pseudosequences from upstream's 5,327-allele table
+(`updated_pseudosequences.csv`, covering human HLA-A/B/C, mouse H-2, Mamu,
+BoLA, SLA, and Patr), falling back to `mhcseqs` for uncataloged IPD-MHC alleles
+or explicit `pseudosequences=` overrides.
 
 ## MHCflurry
 

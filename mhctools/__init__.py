@@ -422,6 +422,7 @@ if TYPE_CHECKING:
     from .netmhc_pan3 import (
         NetMHCpan3 as NetMHCpan3,
     )
+    from .netmhc_pan_base import netmhc_context as netmhc_context
     from .netmhc_pan4 import (
         NetMHCpan4 as NetMHCpan4,
         NetMHCpan4_BA as NetMHCpan4_BA,
@@ -534,6 +535,11 @@ if TYPE_CHECKING:
         SPEARMINTResult as SPEARMINTResult,
         SPEARMINT_Stage2 as SPEARMINT_Stage2,
         normalize_spearmint_allele as normalize_spearmint_allele,
+    )
+    from .tlstab import (
+        TLStab as TLStab,
+        TLStabResult as TLStabResult,
+        normalize_tlstab_allele as normalize_tlstab_allele,
     )
     from .mhcflurry import (
         MHCflurry as MHCflurry,
@@ -830,6 +836,7 @@ _LAZY_IMPORTS = {
     "resolve_netmhcpan": (".netmhc_pan", "resolve_netmhcpan"),
     "NetMHCpan28": (".netmhc_pan28", "NetMHCpan28"),
     "NetMHCpan3": (".netmhc_pan3", "NetMHCpan3"),
+    "netmhc_context": (".netmhc_pan_base", "netmhc_context"),
     "NetMHCpan4": (".netmhc_pan4", "NetMHCpan4"),
     "NetMHCpan4_BA": (".netmhc_pan4", "NetMHCpan4_BA"),
     "NetMHCpan4_EL": (".netmhc_pan4", "NetMHCpan4_EL"),
@@ -901,6 +908,9 @@ _LAZY_IMPORTS = {
     "SPEARMINTResult": (".spearmint", "SPEARMINTResult"),
     "SPEARMINT_Stage2": (".spearmint", "SPEARMINT_Stage2"),
     "normalize_spearmint_allele": (".spearmint", "normalize_spearmint_allele"),
+    "TLStab": (".tlstab", "TLStab"),
+    "TLStabResult": (".tlstab", "TLStabResult"),
+    "normalize_tlstab_allele": (".tlstab", "normalize_tlstab_allele"),
     "MHCflurry": (".mhcflurry", "MHCflurry"),
     "MHCflurry_Affinity": (".mhcflurry", "MHCflurry_Affinity"),
     "MHCflurry_Processing": (".mhcflurry", "MHCflurry_Processing"),
@@ -951,7 +961,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.52.33"
+__version__ = "4.52.36"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

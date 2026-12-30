@@ -11,7 +11,7 @@ lists every supported class and command-line name.
 | Class I binding affinity | [NetMHCpan](predictors/binding.md#netmhcpan) or [MHCflurry](predictors/binding.md#mhcflurry) |
 | Class I presentation | [NetMHCpan 4.1/4.2](predictors/binding.md#netmhcpan), [MHCflurry](predictors/binding.md#mhcflurry), [MixMHCpred](predictors/binding.md#mixmhcpred), [BigMHC (EL)](predictors/binding.md#bigmhc), [CapHLA](predictors/binding.md#caphla) |
 | Class II binding or presentation | [NetMHCIIpan](predictors/binding.md#netmhciipan) for affinity or presentation; [MixMHC2pred](predictors/binding.md#mixmhc2pred) for presentation |
-| Peptide-MHC complex stability | [SPEARMINT](predictors/binding.md#spearmint) (open, MIT) or [NetMHCstabpan](predictors/binding.md#netmhcstabpan) (DTU) |
+| Peptide-MHC complex stability | [SPEARMINT](predictors/binding.md#spearmint) (open, MIT), [TLStab](predictors/binding.md#tlstab) (unlicensed), or [NetMHCstabpan](predictors/binding.md#netmhcstabpan) (DTU) |
 | Proteasomal cleavage | [Pepsickle](predictors/processing.md#pepsickle) or [NetChop](predictors/processing.md#netchop) |
 | Class II cleavage | [NetCleave (class II)](predictors/processing.md#netcleave) |
 | TAP transport | [DeepTAP](predictors/processing.md#deeptap) |

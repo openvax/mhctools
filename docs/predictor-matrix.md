@@ -15,14 +15,15 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 
 | Predictor | MHC class | Input |
 |---|---|---|
-| [NetMHCpan 4.1 / 4.2](predictors/binding.md#netmhcpan) | I | peptides + alleles |
+| [NetMHCpan 4.1 / 4.2](predictors/binding.md#netmhcpan) | I | peptides + alleles, optional flanks (4.2c+) |
 | [NetMHCpan 4.0](predictors/binding.md#netmhcpan) | I | peptides + alleles |
 | [NetMHCpan 3.0 / 2.8](predictors/binding.md#netmhcpan) | I | peptides + alleles |
 | [NetMHC 3.4 / 4.0](predictors/binding.md#netmhc) | I | peptides + alleles |
 | [NetMHCcons](predictors/binding.md#netmhccons) | I | peptides + alleles |
-| [NetMHCIIpan 4.3 / 4.1 / 4.0 / 3.x](predictors/binding.md#netmhciipan) | II | peptides + alleles |
+| [NetMHCIIpan 4.3 / 4.1 / 4.0 / 3.x](predictors/binding.md#netmhciipan) | II | peptides + alleles, optional flanks (4.3) |
 | [NetMHCstabpan](predictors/binding.md#netmhcstabpan) | I | peptides + alleles |
 | [SPEARMINT](predictors/binding.md#spearmint) | I | 8-15mer peptides + full MHC class I sequences (optional assay & temperature) |
+| [TLStab](predictors/binding.md#tlstab) | I | 8-15mer peptides + class I alleles (34-aa pseudosequences) |
 | [MHCflurry](predictors/binding.md#mhcflurry) | I | peptides + alleles (flanks optional) |
 | [Class1Presentation](predictors/binding.md#class1presentation) | I | peptides + alleles (optional flanks and alt_tpm) |
 | [BigMHC](predictors/binding.md#bigmhc) | I | peptides + alleles |
@@ -112,6 +113,15 @@ See the [mhc binding and presentation guide](predictors/binding.md) for examples
 - Default scanning lengths: 8-12 (8-15 supported)
 - Installation: `mhctools fetch spearmint` + PyTorch (no transformers or safetensors required)
 - License: open
+
+### TLStab
+
+- Python classes: `TLStab`
+- CLI names: `tlstab`
+- Prediction kinds: `pMHC_stability`
+- Default scanning lengths: 8-12 (8-15 supported)
+- Installation: `mhctools fetch tlstab --accept-license` + PyTorch
+- License: unlicensed
 
 ### MHCflurry
 

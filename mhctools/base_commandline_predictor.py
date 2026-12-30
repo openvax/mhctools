@@ -556,13 +556,17 @@ class BaseCommandlinePredictor(BasePredictor):
     def _resolve_mhcseqs_allele(self, allele: str) -> ResolvedMhcseqsAllele | None:
         return None
 
+    @property
+    def supported_alleles_header(self) -> str:
+        """Native version and configuration comments from the allele listing."""
+        return _supported_alleles_header_cache.get(
+            (self.program_name, self.supported_alleles_flag), "")
+
     def _mhcseqs_threshold_dir(self) -> str | None:
         if not getattr(self, "_mhcseqs_threshold_dir_checked", False):
-            header = _supported_alleles_header_cache.get(
-                (self.program_name, self.supported_alleles_flag), "")
             self._mhcseqs_threshold_dir_cache = extract_threshold_dir(
                 self.program_name,
-                supported_alleles_header=header,
+                supported_alleles_header=self.supported_alleles_header,
                 tool=getattr(self, "_mhcseqs_tool", "netmhcpan"),
             )
             self._mhcseqs_threshold_dir_checked = True
@@ -1198,8 +1202,12 @@ class BaseCommandlinePredictor(BasePredictor):
             self,
             peptides,
             alleles,
-            allele_cli_names=None):
+            allele_cli_names=None,
+            *,
+            input_rows=None):
         self._check_peptide_inputs(peptides)
+        if input_rows is not None and (len(input_rows) != len(peptides) or self.group_peptides_by_length):
+            raise ValueError("Expected one input row per peptide in original order")
         # Distinct requests can use the same native input (DR beta vs pair).
         # Score each native input once and restore all requests after parsing.
         by_native = {}
@@ -1207,7 +1215,7 @@ class BaseCommandlinePredictor(BasePredictor):
             by_native.setdefault(self._cli_allele_name(allele, allele_cli_names), allele)
         unique_alleles = list(by_native.values())
         input_filenames = create_input_peptides_files(
-            peptides,
+            peptides if input_rows is None else input_rows,
             max_peptides_per_file=self.max_peptides_per_file,
             group_by_length=self.group_peptides_by_length)
         logger.debug("Created %d input files" % len(input_filenames))
@@ -1605,17 +1613,23 @@ class BaseCommandlinePredictor(BasePredictor):
         Predict for a list of peptide sequences.
 
         Returns one PeptideResult per input occurrence, in input order, with
-        all requested alleles and available kinds. Repeated peptides are
+        all requested alleles and available kinds. Repeated inputs are
         scored once and expanded back to their input positions. Missing
         peptide/allele predictions raise ValueError.
         """
         self._require_alleles()
-        peptides, _, _ = self._check_flank_inputs(
-            peptides, n_flanks, c_flanks)
+        if n_flanks is not None or c_flanks is not None:
+            return self.predict_with_flanks(peptides, n_flanks, c_flanks)
         return self._predict_for_alleles(
-            peptides=peptides,
+            peptides=sequence_list(peptides),
             alleles=self.alleles,
             allele_cli_names=getattr(self, "_allele_cli_names", None))
+
+    def predict_with_flanks(self, peptides, n_flanks, c_flanks):
+        """Reject explicit context unless the adapter implements it."""
+        if n_flanks is None and c_flanks is None:
+            return self.predict(peptides)
+        raise ValueError(f"{type(self).__name__} does not support flanking sequences")
 
     def predict_peptides(self, peptides):
         self._require_alleles()

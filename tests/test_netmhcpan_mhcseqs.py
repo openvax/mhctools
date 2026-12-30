@@ -629,8 +629,9 @@ def test_live_netmhcpan42_uncataloged_ipd_mhc_alleles():
     if shutil.which("netMHCpan-4.2") is None or not _mhcseqs_ready():
         pytest.skip("requires netMHCpan-4.2 and mhcseqs catalog")
 
+    # DLA08197 has both groove boundaries. DLA07967 is a partial record.
     predictor = NetMHCpan42(
-        alleles=["DLA-88*001:01", "DLA-12*001:01", "FLA-E*003:01", "Mafa-A1*001:01"],
+        alleles=["DLA-64*001:01", "DLA-12*001:01", "FLA-E*003:01", "Mafa-A1*001:01"],
         program_name="netMHCpan-4.2",
         mode="binding_affinity",
     )
@@ -645,7 +646,7 @@ def test_live_netmhcpan42_uncataloged_ipd_mhc_alleles():
     }
     observed_alleles = {p.allele for r in results for p in r.preds}
     assert observed_alleles == {
-        "DLA-88*001:01", "DLA-12*001:01", "FLA-E*003:01", "Mafa-A1*001:01"}
+        "DLA-64*001:01", "DLA-12*001:01", "FLA-E*003:01", "Mafa-A1*001:01"}
     assert "USER_DEF" not in observed_alleles
 
     # Mafa-A1*001:01 shares Mamu-A1*001:01's 34-aa pseudosequence -> exact match!
@@ -672,7 +673,7 @@ def test_live_netmhcpan42_uncataloged_ipd_mhc_alleles():
     assert by_key[("CTPYDINQM", "Mafa-A1*001:01", Kind.pMHC_presentation)].percentile_rank <= 0.5
 
     # Novel pseudosequences return valid scores + IC50 and percentile_rank=None
-    for novel_allele in ("DLA-88*001:01", "DLA-12*001:01", "FLA-E*003:01"):
+    for novel_allele in ("DLA-64*001:01", "DLA-12*001:01", "FLA-E*003:01"):
         aff = by_key[("SIINFEKL", novel_allele, Kind.pMHC_affinity)]
         el = by_key[("SIINFEKL", novel_allele, Kind.pMHC_presentation)]
         assert aff.value is not None and aff.value > 0

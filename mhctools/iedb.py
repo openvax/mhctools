@@ -39,6 +39,8 @@ class IedbNetMHCcons(NetMHCcons):
 class IedbNetMHCIIpan(NetMHCIIpan43_BA):
     """Local NetMHCIIpan 4.3 with the historical affinity-only IEDB contract."""
 
+    uses_flanking_sequences = False
+
     @classmethod
     def class_kind_support(cls):
         return {
