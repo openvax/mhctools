@@ -26,14 +26,16 @@ compare eluted-ligand scores side by side.
 
 ```sh
 mhctools predict-table --input class1.csv --alleles-column allele \
-    --predictor netMHCpan-4.2c-el netMHCpan-4.2f-el --out class1-scores.csv
+    --predictor netMHCpan-4.2c-el netMHCpan-4.2e-el netMHCpan-4.2f-el \
+    --out class1-scores.csv
 mhctools predict-table --input class2.csv --alleles-column allele \
-    --predictor netMHCIIpan-4.3h-el netMHCIIpan-4.3k-el --out class2-scores.csv
+    --predictor netMHCIIpan-4.3b-el netMHCIIpan-4.3h-el netMHCIIpan-4.3k-el \
+    --out class2-scores.csv
 ```
 
-The first command adds `netmhcpan_4_2c_el_presentation` and
-`netmhcpan_4_2f_el_presentation` plus their allele columns. Use `-ba` for
-binding affinity. Omit the mode to keep the wrapper's default fields.
+Each release gets its own score and allele columns, such as
+`netmhcpan_4_2c_el_presentation` and `netmhcpan_4_2c_el_presentation_best_allele`.
+Use `-ba` for binding affinity. Omit the mode to keep the wrapper's default fields.
 For a peptide-only comparison, omit flank columns.
 
 ```python
@@ -51,6 +53,7 @@ MHCTools looks for the requested command on `PATH`, in
 `$NETMHC_BUNDLE_HOME/bin`, then in managed DTU installations. A letter pins
 the patch. A missing or mismatched patch raises an error. A name without
 a letter, such as `netMHCpan-4.2`, follows the installed 4.2 default.
+Check a bundle launcher directly with `netMHCpan-4.2c --version`.
 The optional `-static` build suffix comes before the mode.
 
 ## NetMHCpan

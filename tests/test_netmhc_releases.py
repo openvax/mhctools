@@ -42,11 +42,11 @@ print('--------')
 print('Pos MHC Peptide Identity Score_EL %Rank_EL', 'Score_BA Aff(nM) %Rank_BA' if first else '')
 print('--------')
 for i, peptide in enumerate(source.read_text().splitlines(), 1):
-    score = 0.12 if version in ('4.2c', '4.3e') else 0.34
+    score = 0.12 if version in ('4.2c', '4.3h') else 0.34
     print(i, allele, peptide, 'Sequence', score, 5, '0.5 200 10' if first else '')
 """)
     script.chmod(0o700)
-    for name in ("netMHCpan-4.2c", "netMHCpan-4.2f", "netMHCIIpan-4.3e",
+    for name in ("netMHCpan-4.2c", "netMHCpan-4.2f", "netMHCIIpan-4.3h",
                  "netMHCIIpan-4.3k", "netMHCIIpan-4.3k-static"):
         (bin_dir / name).symlink_to(script)
     monkeypatch.setenv("PATH", str(tmp_path))
@@ -69,7 +69,7 @@ def test_table_compares_versions_and_reuses_one_run_per_release(bundle):
 
 
 def test_class_ii_cli_and_panel_keep_patch_and_build(bundle, capsys):
-    names = ["netMHCIIpan-4.3e", "netMHCIIpan-4.3k-static-el"]
+    names = ["netMHCIIpan-4.3h", "netMHCIIpan-4.3k-static-el"]
     args = ["--predictor", ",".join(names), "--mhc-alleles", "HLA-DRB1*01:01"]
     peptide = "PAPAPSWPLSSSVPS"
     main([*args, "--sequence", peptide])
@@ -78,10 +78,10 @@ def test_class_ii_cli_and_panel_keep_patch_and_build(bundle, capsys):
     models = predictors_from_args(make_mhc_arg_parser().parse_args(args))
     result = Panel(models).predict([peptide])[0]
     assert [(p.predictor_name, p.software_version, p.score) for p in result.preds] == [
-        ("netMHCIIpan-4.3e", "4.3e", 0.12), ("netMHCIIpan-4.3k-static", "4.3k", 0.34)]
+        ("netMHCIIpan-4.3h", "4.3h", 0.12), ("netMHCIIpan-4.3k-static", "4.3k", 0.34)]
     assert predictor_metadata(names[1]).mhc_class == "II"
     annotated = annotate_table(pd.DataFrame({"peptide": [peptide]}), models)
-    assert annotated.netmhciipan_4_3e_presentation.tolist() == [0.12]
+    assert annotated.netmhciipan_4_3h_presentation.tolist() == [0.12]
     assert annotated.netmhciipan_4_3k_static_presentation.tolist() == [0.34]
 
 

@@ -506,7 +506,10 @@ IC50 cohorts can be audited reproducibly before any model scoring.
 [Versioned launcher names](predictors/binding.md#compare-netmhcpan-and-netmhciipan-releases)
 select the existing wrapper for the corresponding release. The full command
 and measurement mode identify each table run. A patch letter must agree
-with the prediction banner. Regression tests also check the native 3.x
+with the prediction banner. In the local bundle, the unlettered 4.2
+and 4.3 commands matched 4.2c and 4.3k respectively. We compared
+4.2c, 4.2e and 4.2f side by side for class I and 4.3b, 4.3h and 4.3k
+for class II. Regression tests also check the native 3.x
 NetMHCIIpan headers against the same SMAD4 window. Version 3.0 omits
 `Core_Rel`, 3.1 adds it, and 3.2 starts numbering windows at one.
 Both result formats use the named affinity and rank columns and report
@@ -532,8 +535,7 @@ adapter supplies an unused placeholder. Newer builds and NetMHCpan 4.2c+
 accept the two columns directly. Regression tests compare scores, ranks
 and affinity estimates with native FASTA scans of human preproinsulin
 (UniProt P01308, residues 12–32), including both termini. Local validation
-used 4.2c, 4.2e and 4.3e. The 4.3k format is covered by an offline fixture
-pending validation with that executable.
+used 4.2c, 4.2e, 4.3e and 4.3k.
 
 ## Uncataloged IPD-MHC alleles and percentile-rank calibration
 
