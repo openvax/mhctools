@@ -104,6 +104,27 @@ def test_build_allele_rank_table_recovers_uniform_pit():
         assert observed_pct == pytest.approx(target, abs=1.0)
 
 
+@pytest.mark.parametrize("grid", [(0, 5, 100), (0, 100)])
+@pytest.mark.parametrize("field", ["alleles", "pooled_fallback", "pooled_fallback_by_class"])
+def test_rank_calibrator_rejects_different_table_grids(grid, field):
+    table = AlleleRankTable(grid, (1, .5, 0) if len(grid) == 3 else (1, 0))
+    options = {"alleles": {}}
+    options[field] = {
+        "alleles": {"HLA-A*02:01": table},
+        "pooled_fallback": table,
+        "pooled_fallback_by_class": {"II": table},
+    }[field]
+    with pytest.raises(ValueError, match=field + ".*rank_grid"):
+        RankCalibrator(model_name="example", rank_grid=(0, 50, 100), **options)
+
+
+def test_rank_calibrator_checks_edits_before_serialization():
+    cal = RankCalibrator(model_name="example", rank_grid=(0, 50, 100), alleles={})
+    cal.alleles["HLA-A*02:01"] = AlleleRankTable((0, 5, 100), (1, .5, 0))
+    with pytest.raises(ValueError, match="alleles.*rank_grid"):
+        cal.to_dict()
+
+
 def test_rank_calibrator_fallback_and_serialization(tmp_path):
     t_a02 = AlleleRankTable((0.0, 50.0, 100.0), (0.9, 0.2, 0.0))
     t_c1_pool = AlleleRankTable((0.0, 50.0, 100.0), (0.8, 0.1, 0.0))
@@ -132,6 +153,12 @@ def test_rank_calibrator_fallback_and_serialization(tmp_path):
     # Missing / non-finite scores return None
     assert cal.percentile_rank(None, "HLA-A*02:01") is None
     assert cal.percentile_rank(float("nan"), "HLA-A*02:01") is None
+
+    restored = RankCalibrator.from_dict(cal.to_dict())
+    for allele, group in [("A0201", "I"), ("HLA-A*68:01", "I"), ("DRB1_1301", "II"), ("", None)]:
+        for score in (0.05, 0.2, 0.5):
+            assert restored.percentile_rank(score, allele, mhc_class=group) == cal.percentile_rank(
+                score, allele, mhc_class=group)
 
     # JSON file round-trip
     out = tmp_path / "cal.json"

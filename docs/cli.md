@@ -98,6 +98,21 @@ flags so they never collide with a host application's own `--num-workers` or
 compatible predictor. If no selected predictor accepts it, the CLI fails
 before loading a model.
 
+## Plan workers offline
+
+```sh
+mhctools predictors --check plan > runtimes.json
+mhctools predictors netmhciipan43k-el mixmhc2pred --check plan \
+    --alleles 'DRB1_0101' 'HLA-DQA1*01:02/DQB1*06:02'
+```
+
+The first command lists the [runtime requirements](api.md#plan-a-predictor-run-offline)
+of every registered predictor as JSON. The second adds `supported_alleles` and
+`rejected_alleles` for the requested models. Each rejection includes a reason.
+`--strict` returns exit code 1 for any rejected or unverified allele.
+Use `MHCTOOLS_DATA_DIR` to select the local artifact store. The planner
+never launches a predictor, loads weights or downloads data.
+
 ## Predict for peptides you supply
 
 ```sh

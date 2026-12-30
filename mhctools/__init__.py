@@ -115,6 +115,10 @@ if TYPE_CHECKING:
     from .metadata import (
         PredictorMetadata as PredictorMetadata,
         list_predictor_metadata as list_predictor_metadata,
+        RuntimeRequirements as RuntimeRequirements,
+        filter_supported_alleles as filter_supported_alleles,
+        is_allele_supported as is_allele_supported,
+        runtime_requirements as runtime_requirements,
         predictor_metadata as predictor_metadata,
     )
     from .peptide_input import (
@@ -657,6 +661,10 @@ _LAZY_IMPORTS = {
     "close_warm_workers": (".warm_worker", "close_warm_workers"),
     "PredictorMetadata": (".metadata", "PredictorMetadata"),
     "list_predictor_metadata": (".metadata", "list_predictor_metadata"),
+    "RuntimeRequirements": (".metadata", "RuntimeRequirements"),
+    "filter_supported_alleles": (".metadata", "filter_supported_alleles"),
+    "is_allele_supported": (".metadata", "is_allele_supported"),
+    "runtime_requirements": (".metadata", "runtime_requirements"),
     "predictor_metadata": (".metadata", "predictor_metadata"),
     "PeptideContext": (".peptide_input", "PeptideContext"),
     "PeptideInput": (".peptide_input", "PeptideInput"),
@@ -961,7 +969,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.53.1"
+__version__ = "4.54.0"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

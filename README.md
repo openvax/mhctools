@@ -82,6 +82,14 @@ Subcommands cover artifacts (`ls`, `fetch`, `install`, `uninstall`, `predictors`
 `mhctools --help` to see commands and prediction options, or
 `mhctools --version` to identify the installed release.
 
+To [plan a run offline](https://openvax.github.io/mhctools/api/#predictor-metadata),
+inspect runtime requirements and allele eligibility before allocating workers.
+The command reads local allele catalogs without loading model weights.
+
+```sh
+mhctools predictors netmhcpan42f-el bigmhc-el --check plan --alleles 'HLA-A*02:01' 'HLA-E*01:03'
+```
+
 With licensed NetMHCpan builds on your path, compare their predictions for
 a CSV with `peptide` and `allele` columns.
 

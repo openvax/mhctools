@@ -273,6 +273,55 @@ radii, peptide and precursor length limits, minimum C-flank length, allele
 dependence, MHC class, and license tier without importing PyTorch or
 TensorFlow.
 
+### Plan a predictor run offline
+
+```python
+from mhctools import filter_supported_alleles, is_allele_supported, runtime_requirements
+
+name = "netmhcpan42f-el"
+requested = ["HLA-A*02:01", "HLA-E*01:03", "HLA-DRB1*01:01"]
+accepted, rejected = filter_supported_alleles(name, requested)
+for allele, reason in rejected:
+    print(allele, reason)
+print(is_allele_supported(name, "A0201"))
+print(runtime_requirements(name).to_dict())
+```
+
+Use the batch call for a panel. It reads each catalog once and preserves input
+spellings, order and duplicates in each output. An `unverified:` reason means
+the planner lacks evidence, for example when a required file is missing.
+The single-allele check returns `False` in that case. Skip the check entirely
+for predictors with `is_allele_dependent=False`.
+
+Check on a host with the same catalogs as the workers. BigMHC and CapHLA use
+their local vocabulary files. MixMHCpred includes its pan-allele sequence
+database. MixMHC2pred checks the pair against the installed allele map.
+NetMHCpan and NetMHCIIpan use the selected release's list and, where
+supported, the installed [mhcseqs](https://github.com/openvax/mhcseqs)
+catalog for sequence fallback. Workers need the same optional catalog for
+that fallback. A sequence match does not guarantee a native percentile rank.
+
+For [HLApollo](predictors/binding.md#hlapollo), the offline check covers
+classical HLA-A/B/C and resolution rules. Its final lookup is embedded in
+the executable. The planner cannot certify that lookup, peptide lengths,
+particular TCR targets or model readiness. Use
+[capability checks](artifacts.md#inventory-is-not-capability) for installation tests.
+
+Group workers by `compatibility_group` and combine their `pip_packages` and
+`system_packages`. Install `worker_pip_packages` in the separate interpreter
+identified by `worker_python_env` and `worker_python_version`. Provision
+`manual_assets` separately. Review license terms before running any
+`model_download_commands` that require acceptance. Reading the plan runs
+none of those commands.
+
+::: mhctools.filter_supported_alleles
+
+::: mhctools.is_allele_supported
+
+::: mhctools.runtime_requirements
+
+::: mhctools.RuntimeRequirements
+
 Source: [predictor metadata](https://github.com/openvax/mhctools/blob/master/mhctools/metadata.py).
 
 ::: mhctools.PredictorMetadata
@@ -292,6 +341,11 @@ GRCh38 tables (`BigMHC_EL`, `CapHLA_EL`),
 custom background, or `RankCalibrator.fit_from_scores()` to build curves from
 precomputed score arrays (for example, novel `-hlaseq` alleles in
 `NetMHCpan` and `NetMHCIIpan`).
+
+All allele tables, the global pooled fallback and each class-specific fallback
+must use the calibrator's exact `rank_grid`. Since 4.54.0, mismatched grids
+raise `ValueError` at construction or when serializing an edited mapping.
+Valid version 1 files keep the same format.
 
 Source: [rank calibration](https://github.com/openvax/mhctools/blob/master/mhctools/rank_calibration.py).
 
