@@ -81,8 +81,10 @@ predictor = NetMHCpan42(alleles=["HLA-A*02:01", "HLA-B*07:02"])
 results = predictor.predict(peptides)
 ```
 
-The [binding and presentation guide](predictors/binding.md) explains the
-available versions and modes. Predictors in other families may need flanking
+The class selects the minor release (4.2). To fix a patch, pass
+`program_name="netMHCpan-4.2e"` to `NetMHCpan42`. See
+[comparing installed releases](predictors/binding.md#compare-netmhcpan-and-netmhciipan-releases)
+and the [PRAME results](predictors/prame.md). Predictors in other families may need flanking
 residues or TCR sequences; see [input shapes](predictors/index.md#input-shapes).
 
 ## Next steps

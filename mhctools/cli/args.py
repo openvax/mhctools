@@ -326,8 +326,8 @@ def add_mhc_args(arg_parser, *, predictor_required=True, standalone=False):
         help=(
             "One or more predictor names; repeatable, space- or comma-separated "
             "('--mhc-predictor' is an alias). "
-            "Use exact launcher names to compare releases, e.g. "
-            "'--predictor netMHCpan-4.2c netMHCpan-4.2f'. Other examples include "
+            "Compare installed builds with '--predictor netmhcpan42c netmhcpan42f' "
+            "(also accepts launcher names like netMHCpan-4.2c). Other examples include "
             "'--predictor mhcflurry calis weirdo', "
             "'--predictor mhcflurry,calis,weirdo', or "
             "'--predictor mhcflurry --predictor calis'. "

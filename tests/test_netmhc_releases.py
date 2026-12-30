@@ -58,18 +58,21 @@ for i, peptide in enumerate(source.read_text().splitlines(), 1):
 def test_table_compares_versions_and_reuses_one_run_per_release(bundle):
     table = pd.DataFrame({"peptide": ["SIINFKELA"] * 2, "allele": ["HLA-A*02:01"] * 2})
     result = annotate_table(table, [
-        "netMHCpan-4.2c", "netmhcpan-4.2f:new:presentation", "netmhcpan-4.2f:ba:affinity",
+        "netMHCpan-4.2c", "netmhcpan42f:new:presentation", "netmhcpan-4.2f:ba:affinity",
+        "netmhcpan_4_2f:other:presentation", "netmhcpan_42f:last:affinity",
     ], allele_column="allele")
     assert result.netmhcpan_4_2c_presentation.tolist() == [0.12, 0.12]
     assert result.new.tolist() == [0.34, 0.34]
     assert result.ba.tolist() == [200, 200]
+    assert result.other.equals(result.new)
+    assert result["last"].equals(result.ba)
     calls = [line.split(" ", 1) for line in (bundle / "calls").read_text().splitlines()]
     assert [name for name, _ in calls] == ["netMHCpan-4.2c", "netMHCpan-4.2f"]
     assert all(not Path(work).exists() for _, work in calls)
 
 
 def test_class_ii_cli_and_panel_keep_patch_and_build(bundle, capsys):
-    names = ["netMHCIIpan-4.3h", "netMHCIIpan-4.3k-static-el"]
+    names = ["NetMHCIIpan43h", "netmhciipan43k-static-el"]
     args = ["--predictor", ",".join(names), "--mhc-alleles", "HLA-DRB1*01:01"]
     peptide = "PAPAPSWPLSSSVPS"
     main([*args, "--sequence", peptide])

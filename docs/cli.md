@@ -65,7 +65,7 @@ and non-MHC predictors (such as `mhcflurry`, `netmhcpan42`, `calis`, `weirdo`,
 `cavaco`, `pepsickle`, `bigmhc`, `caphla`) can be run directly or combined in
 one call. Companion path flags `--predictor-path` (`--mhc-predictor-path`) and
 `--predictor-models-path` (`--mhc-predictor-models-path`) also share the unified
-naming across `mhctools`, `topiary`, and `vaxrank`. The accepted names are listed
+naming across `mhctools`, `topiary`, and `vaxrank`. Base predictor names are listed
 by `mhctools --help` and in the CLI names column of the
 [predictor matrix](predictor-matrix.md). TCR predictors have no name here because
 their input is a peptide plus a TCR.
@@ -175,7 +175,17 @@ pair of renames.
 Each predictor adds its natural score column(s) and selects the best allele for
 each row when an allele column is supplied.
 To [compare installed releases](predictors/binding.md#compare-netmhcpan-and-netmhciipan-releases),
-use versioned names such as `--predictor netMHCpan-4.2c netMHCpan-4.2f`.
+use `--predictor netmhcpan42c netmhcpan42f`. The same names work in
+the main prediction command. For example, `netmhcpan42e`, `netmhcpan_42e`,
+`netmhcpan_4_2e` and `netMHCpan-4.2e` select the same installed patch.
+
+`--peptide-column` defaults to `peptide`. Use `--peptide-column sequence` if
+your header is `sequence`. `--alleles-column` has no default because some
+predictors work without alleles. For NetMHCpan and NetMHCIIpan, pass the
+actual column name, for example `--alleles-column allele`. One cell may
+contain multiple alleles. Use one per row for a matched comparison.
+For the effect of including `n_flank` and `c_flank`, see the
+[PRAME comparison](predictors/prame.md).
 
 ```sh
 # Auto-infer natural output fields (mhcflurry emits affinity, presentation,

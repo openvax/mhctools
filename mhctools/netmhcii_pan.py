@@ -338,6 +338,7 @@ def NetMHCIIpan(
 class NetMHCIIpan43(NetMHCIIpanBase):
     """
     Wrapper for NetMHCIIpan 4.3 supporting elution-only and EL+BA modes.
+    Pass ``program_name="netMHCIIpan-4.3k"`` to pin an installed patch.
 
     In ``mode="elution_score"`` (default), ``-BA`` is omitted so NetMHCIIpan
     evaluates eluted-ligand presentation only. In ``mode="binding_affinity"``
