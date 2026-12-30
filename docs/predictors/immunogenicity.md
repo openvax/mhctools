@@ -63,9 +63,9 @@ results = predictor.predict(["GILGFVFTL", "NLVPMVATV"])
 results[0].immunogenicity.score
 ```
 
-`mixmhcpred_python` overrides `MIXMHCPRED_PYTHON` (CLI `--mixmhcpred-python`)
-so mhctools stays on pandas 3 while MixMHCpred runs in its isolated pandas 2
-environment.
+Set `MIXMHCPRED_PYTHON` to the Python executable in the isolated
+[MixMHCpred environment](binding.md#mixmhcpred). In Python, the
+`mixmhcpred_python` argument overrides this setting.
 
 ## DeepImmuno
 

@@ -5,6 +5,25 @@ annotation, model downloads, and specialized workflows. Run `mhctools --help`
 or `mhctools <command> --help` for full options, and `mhctools --version`
 (`-V`) to print the installed release.
 
+## Find predictors offline
+
+```sh
+mhctools predictors --list
+mhctools predictors --list --json
+```
+
+The list shows names accepted by `--predictor`, grouped by MHC class and
+allele dependence. JSON maps canonical names to their default aliases.
+Listing does not load models, check executables or download files. Run
+`mhctools predictors` without `--list` for installation diagnostics.
+The [predictor matrix](predictor-matrix.md) also covers models with other
+input requirements, including paired T cell receptors.
+
+Use `--predictor` once or repeatedly. Separate names with spaces or commas.
+Supply `--alleles` or `--alleles-file` for allele-dependent models.
+The older `--mhc-predictor`, `--mhc-alleles`, `--mhc-alleles-file` and
+`--mhc-peptide-lengths` spellings remain available.
+
 ## Predict for peptides or FASTA
 
 Pass sequences directly, from a newline-delimited file (`--input-peptides-file`),
@@ -15,13 +34,13 @@ tab-separated values (use `--output-csv` to write a file):
 # Score explicit peptides
 mhctools --sequence SIINFEKL GILGFVFTL \
     --predictor mhcflurry \
-    --mhc-alleles 'HLA-A*02:01' 'HLA-B*07:02'
+    --alleles 'HLA-A*02:01' 'HLA-B*07:02'
 
 # Scan protein sequences for 8-10mers and filter strong binders
 mhctools --input-fasta-file proteins.fasta \
-    --mhc-peptide-lengths 8-10 \
+    --peptide-lengths 8-10 \
     --predictor mhcflurry \
-    --mhc-alleles 'HLA-A*02:01' \
+    --alleles 'HLA-A*02:01' \
     --max-affinity 500
 ```
 
@@ -33,16 +52,16 @@ source_sequence_name	offset	peptide	allele	score	affinity	percentile_rank	predic
 
 Key options:
 
-- **Predictors**: `--predictor` (`--mhc-predictor` alias) accepts one or more
+- **Predictors**: `--predictor` (`--predictor` alias) accepts one or more
   names (repeated, space-, or comma-separated) from the
   [predictor matrix](predictor-matrix.md), including allele-independent models
   such as `calis`, `weirdo`, `cavaco`, `pepsickle`, and `deeptap`.
-- **Alleles**: `--mhc-alleles` accepts space- or comma-separated values (quote
-  patterns containing `*` so the shell does not expand them); `--mhc-alleles-file`
-  reads one allele per line. Pass one `--mhc-alleles` flag with all values.
+- **Alleles**: `--alleles` accepts space- or comma-separated values (quote
+  patterns containing `*` so the shell does not expand them); `--alleles-file`
+  reads one allele per line. Pass one `--alleles` flag with all values.
 - **Subsequences**: pass `--extract-subsequences` with `--sequence` (or
   `--input-fasta-file`, which extracts windows automatically) and
-  `--mhc-peptide-lengths 8,9,11-13`. Unnamed sequences are labeled `seq_0`,
+  `--peptide-lengths 8,9,11-13`. Unnamed sequences are labeled `seq_0`,
   `seq_1`, etc.
 - **Filtering**: `--max-affinity`, `--max-percentile-rank`, and `--min-score`
   filter rows that report each field; predictors without that field pass
@@ -120,6 +139,7 @@ How `predict-table` works:
 | `mhctools fetch` | Download model weights and tool snapshots | [Installing models](artifacts.md) |
 | `mhctools install` | Install local model files or a licensed DTU archive | [DTU archives](artifacts.md#install-a-licensed-dtu-archive) |
 | `mhctools uninstall` | Remove a managed DTU release | [DTU archives](artifacts.md#install-a-licensed-dtu-archive) |
+| `mhctools predictors --list` | List predictor names and aliases offline | [Offline discovery](#find-predictors-offline) |
 | `mhctools predictors` | Check which predictors can run (`integrations` alias) | [Capability checks](artifacts.md#inventory-is-not-capability) |
 | `mhctools hardware` | Show detected GPUs, MPS, CPUs, RAM, and overrides | [Environment variables](env-vars.md) |
 
@@ -207,6 +227,7 @@ if args.rescore:
     predictors = predictors_from_args(args)
 ```
 
+Use `mhctools.cli.predictor_catalog()` to show accepted names and aliases in the host CLI.
 Parsing does not construct predictors or read allele files. Calling
-`predictors_from_args()` validates that `--mhc-predictor` and any required
+`predictors_from_args()` validates that `--predictor` and any required
 alleles were supplied.

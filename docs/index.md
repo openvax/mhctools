@@ -29,7 +29,7 @@ df = predictor.predict_dataframe(["SIINFEKL", "GILGFVFTL"])
 Or on the command line:
 
 ```sh
-mhctools --sequence SIINFEKL GILGFVFTL --predictor mhcflurry --mhc-alleles 'HLA-A*02:01'
+mhctools --sequence SIINFEKL GILGFVFTL --predictor mhcflurry --alleles 'HLA-A*02:01'
 ```
 
 Walk through results, protein scans, and switching predictors in the

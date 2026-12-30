@@ -44,8 +44,8 @@ preserves the canonical three-digit family. See [IPD-MHC's canine section](https
 Supported alleles and percentile calibration still depend on the loaded bundle.
 
 Constructors take a list (`alleles=["HLA-A*02:01", "HLA-B*07:02"]`), a single
-string, or a comma-separated string. The command line takes `--mhc-alleles`
-(comma- or space-separated) or `--mhc-alleles-file` (one per line); there is no
+string, or a comma-separated string. The command line takes `--alleles`
+(comma- or space-separated) or `--alleles-file` (one per line); there is no
 default allele.
 
 ## In each tool's spelling

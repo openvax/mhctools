@@ -17,7 +17,7 @@
 Commandline options for MHC Binding Prediction
 """
 
-from argparse import Action, ArgumentError, BooleanOptionalAction
+from argparse import SUPPRESS, Action, ArgumentError, ArgumentTypeError, BooleanOptionalAction
 from functools import partial
 import inspect
 import logging
@@ -198,6 +198,33 @@ def _predictor_names():
     return globals().get("mhc_predictors", _PREDICTORS).keys()
 
 
+def predictor_catalog() -> dict[str, tuple[str, ...]]:
+    """List CLI predictor names and aliases without loading or probing a model.
+
+    Returns
+    -------
+    dict of str to tuple of str
+        Registered names mapped to alternative names for the same default
+        CLI configuration. Explicit release pins and flank modifiers are
+        accepted by the parser separately. The catalog describes syntax,
+        independent of installed software and model data.
+    """
+    names = _predictor_names()
+    # These wrappers choose the same mode when invoked through the CLI.
+    # Keep their separate factories and output labels when users select them.
+    defaults = {"bigmhc": "bigmhc-el", "netcleave": "netcleave-i",
+                "tap-smm": "tap-smm-human"}
+    catalog: dict[str, list[str]] = {}
+    for name in sorted(names):
+        primary = defaults.get(name, name)
+        if primary not in names:
+            primary = name
+        catalog.setdefault(primary, [])
+        if primary != name:
+            catalog[primary].append(name)
+    return {name: tuple(aliases) for name, aliases in catalog.items()}
+
+
 def resolve_predictor(name):
     """Resolve one CLI predictor by name without eagerly importing all predictors.
 
@@ -243,23 +270,24 @@ def _cls_accepts(cls, param_name):
     return param_name in sig.parameters
 
 
-def _parse_predictor_names(value):
-    """Normalize a single CLI token: lowercase, split on commas, validate."""
+def _parse_predictor_names(value, *, extra_predictors=()):
+    """Parse and validate a group of predictor names."""
     from .._validation import unknown_choice_message
 
-    names = [s.strip().lower() for s in value.split(",") if s.strip()]
+    names = [s.lower() for s in re.split(r"[\s,]+", value) if s]
+    if not names:
+        raise ArgumentTypeError("Supply at least one predictor name")
+    available = _predictor_names() | set(extra_predictors)
     for name in names:
-        if pan_spec(name)[0] not in _predictor_names():
-            from argparse import ArgumentTypeError
+        if pan_spec(name)[0] not in available:
             raise ArgumentTypeError(
-                unknown_choice_message("predictor", name, _predictor_names())
+                unknown_choice_message("predictor", name, sorted(available))
             )
     return names
 
 
 def _parse_num_workers(value):
     """Parse ``--mhc-num-workers`` / ``--num-workers`` as ``'auto'`` or a positive integer."""
-    from argparse import ArgumentTypeError
 
     text = str(value).strip().lower()
     if text == "auto":
@@ -277,9 +305,9 @@ def _parse_num_workers(value):
     return parsed
 
 
-def _complete_predictor_names(prefix, **kwargs):
+def _complete_predictor_names(prefix, *, extra_predictors=(), **kwargs):
     head, separator, tail = prefix.rpartition(",")
-    return [head + separator + name for name in sorted(_predictor_names())
+    return [head + separator + name for name in sorted(_predictor_names() | set(extra_predictors))
             if name.startswith(tail.lower())]
 
 
@@ -303,12 +331,19 @@ class _StoreAlleleArguments(Action):
     def __call__(self, parser, namespace, values, option_string=None):
         if getattr(namespace, self.dest, ""):
             logger.warning(
-                "Repeated --mhc-alleles replaces earlier values. "
-                "Supply all alleles after one --mhc-alleles option.")
+                "Repeated %s replaces earlier values. "
+                "Supply all alleles after one %s option.", option_string, option_string)
         setattr(namespace, self.dest, " ".join(values))
 
 
-def add_mhc_args(arg_parser, *, predictor_required=True, standalone=False):
+def deprecated_mixmhcpred_python(value):
+    """Warn only callers still passing the interpreter on the command line."""
+    logger.warning("--mixmhcpred-python is deprecated. Set MIXMHCPRED_PYTHON for MixMHCpred and PRIME.")
+    return value
+
+
+def add_mhc_args(arg_parser, *, predictor_required=True, standalone=False, extra_predictors=(),
+                 predictor_list_command="mhctools predictors --list"):
     """Add the shared predictor options to an application's parser.
 
     Parameters
@@ -327,113 +362,56 @@ def add_mhc_args(arg_parser, *, predictor_required=True, standalone=False):
         ``--mhc-num-workers``. Embedded host parsers (such as ``isovar``,
         ``topiary``, or ``vaxrank``) default to False so host-owned flags
         like ``--num-workers`` never collide.
+    extra_predictors : iterable of str, optional
+        Additional names handled by the host before calling predictors_from_args.
+    predictor_list_command : str, optional
+        Command to show in help for offline discovery in the host application.
     """
-    mhc_options_arg_group = arg_parser.add_argument_group(
-        title="Prediction Options",
-        description="Model selection and prediction options")
-    add_flank_padding_arg(mhc_options_arg_group)
+    extra_predictors = tuple(extra_predictors)
+    models = arg_parser.add_argument_group("Predictors and alleles")
+    predictor = models.add_argument(
+        "--predictor", "--mhc-predictor", dest="mhc_predictor", metavar="NAME",
+        action="extend", nargs="+", required=predictor_required,
+        type=partial(_parse_predictor_names, extra_predictors=extra_predictors),
+        help="Repeat or separate names with spaces or commas. "
+             f"Try --predictor mhcflurry. Run '{predictor_list_command}' for names.")
+    setattr(predictor, "completer", partial(_complete_predictor_names, extra_predictors=extra_predictors))
+    models.add_argument(
+        "--alleles", "--mhc-alleles", dest="mhc_alleles", metavar="ALLELE",
+        nargs="+", action=_StoreAlleleArguments, default="",
+        help="Separate alleles with spaces or commas. Quote names containing '*'. "
+             "Repeating this option replaces the previous list.")
+    models.add_argument(
+        "--alleles-file", "--mhc-alleles-file", dest="mhc_alleles_file", metavar="FILE",
+        help="Add one allele per line to the requested alleles.")
+    models.add_argument(
+        "--peptide-lengths", "--mhc-peptide-lengths", dest="mhc_peptide_lengths",
+        metavar="LENGTHS", type=parse_int_list, action=ExtendPeptideLengths,
+        help="Lengths or ranges such as 8-10,12. Repeat to add distinct lengths. "
+             "Each predictor supplies its own defaults.")
+    if not standalone:
+        # Released Topiary versions read this destination when lengths are omitted.
+        arg_parser.set_defaults(mhc_epitope_lengths=None)
+    add_flank_padding_arg(models)
 
-    mhc_options_arg_group.add_argument(
-        "--predictor",
-        "--mhc-predictor",
-        dest="mhc_predictor",
-        action="extend",
-        nargs="+",
-        type=_parse_predictor_names,
-        required=predictor_required,
-        help=(
-            "One or more predictor names; repeatable, space- or comma-separated "
-            "('--mhc-predictor' is an alias). "
-            "Compare installed builds with '--predictor netmhcpan42c netmhcpan42f' "
-            "(also accepts launcher names like netMHCpan-4.2c). Append -no-flank "
-            "to a 4.2 class I or 4.3 class II spec for peptide-only scoring. Other examples include "
-            "'--predictor mhcflurry calis weirdo', "
-            "'--predictor mhcflurry,calis,weirdo', or "
-            "'--predictor mhcflurry --predictor calis'. "
-            "Available: %s" % ", ".join(sorted(_predictor_names()))
-        )).completer = _complete_predictor_names
-
-    mhc_options_arg_group.add_argument(
-        "--predictor-path",
-        "--mhc-predictor-path",
-        dest="mhc_predictor_path",
-        help="Executable or BigMHC, CapHLA or NetCleave installation path "
-             "('--mhc-predictor-path' is an alias)",
-        default=None,
-        required=False)
-
-    mhc_options_arg_group.add_argument(
-        "--predictor-models-path",
-        "--mhc-predictor-models-path",
-        dest="mhc_predictor_models_path",
-        help="Model path for MHCflurry, WEIRDO or NetCleave "
-             "('--mhc-predictor-models-path' is an alias).")
-
-    mhc_options_arg_group.add_argument(
-        "--mixmhcpred-python",
-        help="Isolated pandas<3 Python executable for MixMHCpred or PRIME; "
-             "overrides MIXMHCPRED_PYTHON without changing host dependencies.")
-
-    device_flags = ("--mhc-device", "--device") if standalone else ("--mhc-device",)
-    device_alias_note = " ('--device' is an alias)" if standalone else ""
-    mhc_options_arg_group.add_argument(
-        *device_flags,
-        dest="mhc_device",
-        default=None,
-        help="Execution device override ('auto', 'cuda', 'cuda:<idx>', 'mps', "
-             "'cpu', or 'cpu:<workers>'). Defaults to 'auto' (or $MHCTOOLS_DEVICE)"
-             + device_alias_note + ".")
-
-    workers_flags = (
-        ("--mhc-num-workers", "--num-workers")
-        if standalone
-        else ("--mhc-num-workers",)
-    )
-    workers_alias_note = " ('--num-workers' is an alias)" if standalone else ""
-    mhc_options_arg_group.add_argument(
-        *workers_flags,
-        dest="mhc_num_workers",
-        type=_parse_num_workers,
-        default=None,
-        help="Worker count override ('auto' or positive integer) for "
-             "multi-process CPU or multi-GPU predictors. Defaults to 'auto' "
-             "(or $MHCTOOLS_NUM_WORKERS)" + workers_alias_note + ".")
-
-    lengths = mhc_options_arg_group.add_mutually_exclusive_group()
-    lengths.add_argument(
-        "--mhc-peptide-lengths",
-        type=parse_int_list,
-        action=ExtendPeptideLengths,
-        help="Distinct positive lengths or ascending ranges, e.g. '9' or '8-12' or '8,9,10'. "
-             "Repeat to add more lengths without overlap. "
-             "Defaults to each predictor's own default lengths (8-12 for "
-             "class I predictors supporting 8-12mers such as MHCflurry, "
-             "NetMHCpan, MixMHCpred, PRIME, and Pepsickle; 9 for legacy "
-             "allele-specific NetMHC/SMM; 15-20 for NetMHCIIpan).")
-
-    lengths.add_argument(
-        "--mhc-epitope-lengths",
-        type=parse_int_list,
-        action=ExtendPeptideLengths,
-        help="Deprecated name for --mhc-peptide-lengths")
-
-    mhc_options_arg_group.add_argument(
-        "--mhc-alleles-file",
-        help="File with one HLA allele per line")
-
-    mhc_options_arg_group.add_argument(
-        "--mhc-alleles",
-        nargs="+",
-        action=_StoreAlleleArguments,
-        metavar="ALLELE",
-        default="",
-        help="One or more alleles, as separate quoted values or a quoted "
-             "comma/space-separated list. Quote '*' to prevent shell expansion. "
-             "E.g. --mhc-alleles 'HLA-A*02:01' 'HLA-B*07:02'. Required (here or via "
-             "--mhc-alleles-file) for every allele-specific predictor; "
-             "there is no default allele. Repeating --mhc-alleles replaces earlier values.")
-
-    return mhc_options_arg_group
+    runtime = arg_parser.add_argument_group("Predictor runtime")
+    runtime.add_argument(
+        "--predictor-path", "--mhc-predictor-path", dest="mhc_predictor_path", metavar="PATH",
+        help="Executable or BigMHC, CapHLA or NetCleave installation path.")
+    runtime.add_argument(
+        "--predictor-models-path", "--mhc-predictor-models-path",
+        dest="mhc_predictor_models_path", metavar="PATH",
+        help="Weights for MHCflurry, WEIRDO or NetCleave.")
+    runtime.add_argument("--mixmhcpred-python", type=deprecated_mixmhcpred_python, help=SUPPRESS)
+    runtime.add_argument(
+        *(("--device", "--mhc-device") if standalone else ("--mhc-device",)),
+        dest="mhc_device", metavar="DEVICE",
+        help="Use auto, cpu, cpu:N, cuda, cuda:N or mps. Defaults to MHCTOOLS_DEVICE or auto.")
+    runtime.add_argument(
+        *(("--num-workers", "--mhc-num-workers") if standalone else ("--mhc-num-workers",)),
+        dest="mhc_num_workers", metavar="N", type=_parse_num_workers,
+        help="Predictor workers, a positive integer or auto. Defaults to MHCTOOLS_NUM_WORKERS or auto.")
+    return models
 
 
 def make_mhc_arg_parser(**kwargs):
@@ -460,7 +438,7 @@ def mhc_alleles_from_args(args):
                     alleles.append(normalize_allele_name_or_raw(line))
     if len(alleles) == 0:
         raise ValueError(
-            "MHC alleles required (use --mhc-alleles or --mhc-alleles-file)")
+            "MHC alleles required (use --alleles or --alleles-file)")
     return alleles
 
 def _flatten_predictor_names(args):
@@ -513,7 +491,7 @@ def _build_predictor(cls, name, alleles, peptide_lengths, args):
 
 
 def predictors_from_args(args):
-    """Build predictor instances from --mhc-predictor.
+    """Build predictor instances from --predictor.
 
     Returns a list of instantiated predictor objects.
     """
@@ -567,8 +545,6 @@ def predictors_from_args(args):
         alleles = mhc_alleles_from_args(args)
 
     peptide_lengths = getattr(args, "mhc_peptide_lengths", None)
-    if not peptide_lengths:
-        peptide_lengths = getattr(args, "mhc_epitope_lengths", None)
 
     return [
         _build_predictor(resolved[name], name, alleles, peptide_lengths, args)
@@ -577,7 +553,7 @@ def predictors_from_args(args):
 
 
 def mhc_binding_predictor_from_args(args):
-    """Build a single predictor from --mhc-predictor (legacy entry point)."""
+    """Build a single predictor from --predictor (legacy entry point)."""
     names = _flatten_predictor_names(args)
     if len(names) != 1:
         raise ValueError(

@@ -82,7 +82,7 @@ SUBCOMMANDS = (
         ".artifacts", "uninstall_main", parser_factory="make_uninstall_parser"),
     Subcommand(
         "predictors",
-        "Report artifact location, launchability and reference reproduction",
+        "List predictor names offline with --list, or check installed tools",
         ".integrations", "predictors_main", aliases=("integrations",)),
     Subcommand(
         "hardware",
@@ -172,7 +172,7 @@ def add_input_args(arg_parser):
         help=(
             "Extract subsequences from peptides supplied by --sequence or "
             "--input-peptides-file, lengths specified by "
-            "--mhc-peptide-lengths argument. NetMHCpan 4.2 and NetMHCIIpan "
+            "--peptide-lengths argument. NetMHCpan 4.2 and NetMHCIIpan "
             "4.3 use the surrounding protein sequence for context."))
     input_source.add_argument(
         "--input-peptides-file",
@@ -351,12 +351,11 @@ def _run_single_predictor(predictor, args, predictor_name=None, *, inputs=None):
 
     if scanning:
         lengths = (getattr(args, "mhc_peptide_lengths", None)
-                   or getattr(args, "mhc_epitope_lengths", None)
                    or getattr(predictor, "default_peptide_lengths", None))
         if not lengths:
             raise ValueError(
                 f"{name} has no default_peptide_lengths for subsequence extraction. "
-                "Pass --mhc-peptide-lengths or supply whole peptides.")
+                "Pass --peptide-lengths or supply whole peptides.")
         results = protein_scan_results(predictor, inputs, scan_lengths(lengths), **kwargs)
     else:
         checked = aligned_peptide_results(inputs, predictor.predict(inputs, **kwargs))
@@ -528,7 +527,7 @@ def main(args_list=None):
             --sequence SILQQQAQAQQAQAASSSC \
             --extract-subsequences \
             --predictor netmhc \
-            --mhc-alleles HLA-A0201 H2-Db \
+            --alleles HLA-A0201 H2-Db \
             --output-csv epitope.csv
 
     The ``predict-table`` subcommand annotates an existing CSV of peptides
@@ -565,7 +564,7 @@ def main(args_list=None):
             validate_output_paths(
                 {"--input-fasta-file": args.input_fasta_file,
                  "--input-peptides-file": args.input_peptides_file,
-                 "--mhc-alleles-file": args.mhc_alleles_file},
+                 "--alleles-file": args.mhc_alleles_file},
                 {"--output-csv": args.output_csv})
         binding_predictions = run_predictor(args)
         n_before = len(binding_predictions)

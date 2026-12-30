@@ -399,6 +399,7 @@ def test_fasta_rejects_incomplete_records(tmp_path, text):
 @pytest.mark.parametrize("option,content", [
     ("--input-fasta-file", ">one\nSIINFEKLA\n"),
     ("--input-peptides-file", "SIINFEKLA\n"),
+    ("--alleles-file", "A0201\n"),
     ("--mhc-alleles-file", "A0201\n")])
 @pytest.mark.parametrize("alias", ["direct", "symlink", "hardlink"])
 def test_prediction_output_cannot_replace_input(tmp_path, capsys, option, content, alias):
@@ -411,10 +412,11 @@ def test_prediction_output_cannot_replace_input(tmp_path, capsys, option, conten
         target.hardlink_to(source)
     else:
         target = source
-    other = ["--sequence", "SIINFEKLA"] if option == "--mhc-alleles-file" else ["--mhc-alleles", "A0201"]
+    canonical = option.replace("--mhc-", "--")
+    other = ["--sequence", "SIINFEKLA"] if canonical == "--alleles-file" else ["--alleles", "A0201"]
     with pytest.raises(SystemExit):
         main(["--predictor", "random", option, str(source), *other, "--output-csv", str(target)])
-    assert "different file from " + option in capsys.readouterr().err
+    assert "different file from " + canonical in capsys.readouterr().err
     assert source.read_text() == target.read_text() == content
 
 

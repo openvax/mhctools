@@ -128,7 +128,9 @@ preds = collection.to_preds()
 | Old | New |
 |---|---|
 | `mhctools integrations` | `mhctools predictors` (the old spelling is an alias) |
-| `--mhc-epitope-lengths` | `--mhc-peptide-lengths` (deprecated name still accepted) |
+| `--mhc-epitope-lengths` | Removed in 4.55.0. Use `--peptide-lengths`. Embedded parsers still set the retired destination to `None` for existing callers. |
+| `--mhc-alleles`, `--mhc-alleles-file`, `--mhc-peptide-lengths` | Prefer `--alleles`, `--alleles-file`, `--peptide-lengths`. Both forms set the same parser destinations. |
+| `--mixmhcpred-python` | Deprecated in 4.55.0. Set `MIXMHCPRED_PYTHON` to the interpreter path for MixMHCpred and PRIME. |
 
 ## Kinds
 

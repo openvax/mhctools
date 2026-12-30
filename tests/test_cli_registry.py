@@ -552,17 +552,17 @@ def test_predictor_without_predict_methods_still_directs_to_predict_table():
         _run_single_predictor(_Unsupported(), Namespace())
 
 
-@pytest.mark.parametrize("option", ["--mhc-peptide-lengths", "--mhc-epitope-lengths"])
+@pytest.mark.parametrize("option", ["--peptide-lengths", "--mhc-peptide-lengths"])
 @pytest.mark.parametrize("lengths", ["", ",", "11-8", "9,11-8", "0", "9,9", "8-10,10", "9,"])
 def test_shared_parser_rejects_bad_lengths(option, lengths):
     with pytest.raises(SystemExit):
         make_mhc_arg_parser().parse_args(["--predictor", "random", option, lengths])
 
 
-def test_shared_parser_rejects_competing_length_options():
+def test_shared_parser_rejects_retired_epitope_lengths():
     with pytest.raises(SystemExit):
         make_mhc_arg_parser().parse_args([
-            "--predictor", "random", "--mhc-peptide-lengths", "9", "--mhc-epitope-lengths", "8"])
+            "--predictor", "random", "--mhc-epitope-lengths", "8"])
 
 
 @pytest.mark.parametrize("model,flag", [

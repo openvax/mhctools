@@ -65,7 +65,7 @@ def test_allele_option_requires_a_value():
     assert exc.value.code == 2
 
 
-@pytest.mark.parametrize("option", ["--mhc-peptide-lengths", "--mhc-epitope-lengths"])
+@pytest.mark.parametrize("option", ["--peptide-lengths", "--mhc-peptide-lengths"])
 def test_repeated_length_groups_reach_the_predictor_in_order(option):
     parser = _optional_parser()
     args = parser.parse_args([
@@ -75,7 +75,7 @@ def test_repeated_length_groups_reach_the_predictor_in_order(option):
     assert parser.parse_args([]).mhc_peptide_lengths is None
 
 
-@pytest.mark.parametrize("option", ["--mhc-peptide-lengths", "--mhc-epitope-lengths"])
+@pytest.mark.parametrize("option", ["--peptide-lengths", "--mhc-peptide-lengths"])
 def test_overlapping_length_groups_are_rejected(option, capsys):
     with pytest.raises(SystemExit) as error:
         _optional_parser().parse_args([option, "8-10", option, "10-11"])
@@ -139,16 +139,16 @@ def test_optional_parser_can_run_an_explicit_predictor():
 
 
 @pytest.mark.parametrize("factory", [predictors_from_args, mhc_binding_predictor_from_args])
-@pytest.mark.parametrize("tokens", [[], ["--mhc-predictor", ","]])
-def test_fresh_prediction_requires_a_nonempty_selection(factory, tokens):
-    args = _optional_parser().parse_args(tokens)
+def test_fresh_prediction_requires_a_nonempty_selection(factory):
+    args = _optional_parser().parse_args([])
     with pytest.raises(ValueError, match="MHC predictor required.*--mhc-predictor"):
         factory(args)
 
 
-def test_optional_parser_still_validates_predictor_names():
+@pytest.mark.parametrize("bad", ["not-a-predictor", ","])
+def test_optional_parser_still_validates_predictor_names(bad):
     with pytest.raises(SystemExit) as exc:
-        _optional_parser().parse_args(["--mhc-predictor", "not-a-predictor"])
+        _optional_parser().parse_args(["--mhc-predictor", bad])
     assert exc.value.code == 2
 
 
@@ -284,3 +284,34 @@ def test_embedded_parser_does_not_collide_with_host_num_workers_or_device(tmp_pa
     [standalone_pred] = predictors_from_args(standalone_args)
     assert standalone_pred.device == "cpu"
     assert standalone_pred._requested_num_workers == 3
+
+
+def test_host_predictor_extension_and_options_share_one_parser(tmp_path):
+    parser = ArgumentParser()
+    parser.add_argument("--num-workers", type=int)
+    add_mhc_args(parser, predictor_required=False, extra_predictors=("host-model",),
+                 predictor_list_command="host list-predictors")
+    help_text = " ".join(parser.format_help().split())
+    assert "host list-predictors" in help_text and "Available:" not in help_text
+    assert "--mixmhcpred-python" not in help_text
+    models, runtime = help_text.split("Predictor runtime:")
+    assert "Predictors and alleles:" in models and "--peptide-lengths" in models
+    assert "--predictor-path" in runtime and "--mhc-num-workers" in runtime
+    defaults = parser.parse_args([])
+    assert defaults.mhc_predictor is None
+    assert (defaults.mhc_peptide_lengths or defaults.mhc_epitope_lengths) is None
+    path = tmp_path / "alleles.txt"
+    path.write_text("HLA-C*07:02\n")
+    args = parser.parse_args([
+        "--predictor", "host-model,random", "--mhc-predictor", "calis", "netmhcpan42f",
+        "--alleles", "A0201", "--alleles-file", str(path),
+        "--peptide-lengths", "8-9", "--mhc-peptide-lengths", "11",
+        "--num-workers", "3", "--mhc-num-workers", "2"])
+    assert args.mhc_predictor == [["host-model", "random"], ["calis"], ["netmhcpan42f"]]
+    assert mhc_alleles_from_args(args) == ["HLA-A*02:01", "HLA-C*07:02"]
+    assert args.mhc_peptide_lengths == [8, 9, 11]
+    assert (args.num_workers, args.mhc_num_workers) == (3, 2)
+    action = next(a for a in parser._actions if a.dest == "mhc_predictor")
+    assert action.completer(prefix="random,host") == ["random,host-model"]
+    with pytest.raises(SystemExit):
+        _optional_parser().parse_args(["--predictor", "host-model"])

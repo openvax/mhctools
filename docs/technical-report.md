@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.54.1 · 2026-12-30**
+**MHCTools 4.55.0 · 2026-12-30**
 
 ## Composition and occurrence identity
 
@@ -630,6 +630,13 @@ and affinity estimates with native FASTA scans of human preproinsulin
 used 4.2c, 4.2e, 4.3e and 4.3k.
 
 ## Offline predictor planning
+
+Version 4.55.0 separates CLI name discovery from installation checks.
+`predictor_catalog()` lists the names accepted by `--predictor` and groups
+aliases by their default CLI configuration. Validation and shell completion
+read the same registry. Release pins and flank modifiers are parsed separately.
+The planning registry additionally describes models that need other inputs,
+such as T cell receptors.
 
 Version 4.54.0 adds [offline planning](api.md#plan-a-predictor-run-offline)
 for the 95 registered predictor names. The planner parses allele identities

@@ -152,3 +152,44 @@ assert not hasattr(mhctools, 'nonexistent_export')
 """
     result = subprocess.run([sys.executable, "-c", source], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_offline_catalog_matches_completion_and_validation(tmp_path):
+    import json
+
+    from mhctools import predictor_catalog
+    from mhctools.cli import make_mhc_arg_parser
+
+    catalog = predictor_catalog()
+    assert catalog["bigmhc-el"] == ("bigmhc",)
+    assert catalog["tap-smm-human"] == ("tap-smm",)
+    assert "netmhcpan-iedb" in catalog  # Historical wrapper with distinct defaults.
+    names = sorted(name for key, aliases in catalog.items() for name in (key, *aliases))
+    assert set(names) == complete(tmp_path, "mhctools --predictor ")
+    args = make_mhc_arg_parser().parse_args(["--predictor", *names])
+    assert [item for group in args.mhc_predictor for item in group] == names
+    result = subprocess.run([sys.executable, "-c", """
+import sys
+def offline(event, args):
+    if event in {"socket.connect", "socket.getaddrinfo", "subprocess.Popen"}:
+        raise AssertionError(event)
+sys.addaudithook(offline)
+from mhctools.cli.script import main
+assert main(["predictors", "--list", "--json"]) == 0
+assert not {"torch", "tensorflow", "numpy", "pandas", "mhctools.integrations",
+            "mhctools.artifacts", "mhctools.netmhc_pan"} & sys.modules.keys()
+"""], check=True, capture_output=True, text=True)
+    assert json.loads(result.stdout) == {key: list(values) for key, values in catalog.items()}
+
+
+def test_catalog_does_not_run_checks_or_ignore_incompatible_arguments(capsys):
+    from mhctools.cli.integrations import predictors_main
+
+    assert predictors_main(["--list"]) == 0
+    output = capsys.readouterr().out
+    assert "netmhcpan42-el" in output
+    assert "netcleave = netcleave-i" in output
+    for extra in (["--check", "plan"], ["--strict"], ["--alleles", "A0201"], ["random"]):
+        with pytest.raises(SystemExit) as error:
+            predictors_main(["--list", *extra])
+        assert error.value.code == 2

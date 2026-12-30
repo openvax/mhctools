@@ -273,6 +273,10 @@ radii, peptide and precursor length limits, minimum C-flank length, allele
 dependence, MHC class, and license tier without importing PyTorch or
 TensorFlow.
 
+### List CLI predictors offline
+
+::: mhctools.predictor_catalog
+
 ### Plan a predictor run offline
 
 ```python

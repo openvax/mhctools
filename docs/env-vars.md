@@ -51,6 +51,7 @@ mhctools runs in.
 
 | Variable | Used by | Needs |
 |---|---|---|
+| `MIXMHCPRED_PYTHON` | [MixMHCpred](predictors/binding.md#mixmhcpred) and [PRIME](predictors/immunogenicity.md#prime) | Python in the isolated MixMHCpred environment |
 | `MHCPRIME_PYTHON` | [MHCPrime](predictors/binding.md#mhcprime) | Python with the `mhcprime` extra |
 | `HLAIIPRED_PYTHON` | [HLAIIPred](predictors/binding.md#hlaiipred) | Python with the `hlaiipred` extra |
 | `PREPIBIND_PYTHON` | [PREpiBind](predictors/binding.md#prepibind) | Python with the `prepibind` extra |

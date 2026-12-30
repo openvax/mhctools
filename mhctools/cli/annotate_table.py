@@ -73,16 +73,9 @@ def make_arg_parser():
         required=True,
         metavar="NAME[:OUTPUT_COLUMN[:FIELD]]",
         help=(
-            "One or more predictor specs (space-separated, comma-separated, "
-            "or repeated --predictor). OUTPUT_COLUMN and FIELD are optional: "
-            "omitting FIELD infers each predictor's natural output field(s) "
-            "(expanding multi-output predictors like mhcflurry or netmhcpan42 "
-            "into all of their default columns in a single run). FIELD is one "
-            "of: %s. Compare exact releases with 'netmhcpan42c-el netmhcpan42f-el' "
-            "or 'netmhciipan43h netmhciipan43k'. Append -no-flank to ignore "
-            "n_flank and c_flank, e.g. 'netmhcpan42f-ba netmhcpan42f-ba-no-flank'. "
-            "Other examples include 'calis weirdo', 'mhcflurry', or "
-            "'netmhcpan42-ba:netmhcpan4.2.ba:affinity'."
+            "Repeat or separate specs with spaces or commas. Try --predictor mhcflurry. "
+            "Omit FIELD to include all default outputs. Run 'mhctools predictors --list' "
+            "for names. Available fields include %s."
             % ", ".join(output_field_tokens())))
     setattr(predictor_action, "completer", _complete_predictor_names)
     parser.add_argument(

@@ -8,8 +8,10 @@
 from .help import HelpArgumentParser as ArgumentParser
 import json
 import sys
+from textwrap import fill
 
 from ..capabilities import CAPABILITY_LEVELS
+from .args import predictor_catalog
 from .errors import CLI_ERROR_TYPES, cli_error_message
 from .formatting import format_table, print_model_identities
 
@@ -47,11 +49,13 @@ def make_parser(command_name="predictors"):
     parser = ArgumentParser(
         prog="mhctools %s" % command_name,
         description=(
-            "Report artifact location, bounded launchability, and reference "
-            "inference reproduction as separate capabilities."),
+            "Use --list for offline names. With no options, check whether installed tools launch."),
     )
-    parser.add_argument("name", nargs="*", help="Optional integration names")
-    parser.add_argument(
+    parser.add_argument("name", nargs="*", help="Optional integration names for diagnostics or planning.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--list", action="store_true", help="List --predictor names and aliases without checking installations.")
+    mode.add_argument(
         "--check", choices=(*CAPABILITY_LEVELS, "plan"), default="runnable",
         help="Highest capability to attempt (default: runnable). Choose plan to list "
              "runtime requirements as JSON offline without launching predictors.")
@@ -63,7 +67,7 @@ def make_parser(command_name="predictors"):
         help="Exit nonzero unless every selected integration meets --check. "
              "For plan, fail on any rejected or unverified allele.")
     parser.add_argument(
-        "--timeout", type=float, default=10,
+        "--timeout", type=float,
         help="Seconds allowed for each bounded launch probe (default: 10)")
     parser.add_argument(
         "--data-dir",
@@ -73,6 +77,36 @@ def make_parser(command_name="predictors"):
     parser.add_argument(
         "--json", action="store_true", help="Emit machine-readable JSON")
     return parser
+
+
+def format_predictor_catalog(*, extra_predictors=()):
+    """Group accepted CLI names without importing predictors or checking installations."""
+    from ..metadata import predictor_metadata
+
+    groups = {label: [] for label in ("MHC Class I", "MHC Class II", "MHC Classes I and II",
+                                      "Allele-independent", "Other")}
+    aliases = []
+    for name, alternatives in predictor_catalog().items():
+        try:
+            meta = predictor_metadata(name)
+        except KeyError:  # A host can register a predictor without metadata.
+            heading = "Other"
+        else:
+            heading = {"I": "MHC Class I", "II": "MHC Class II",
+                       "both": "MHC Classes I and II"}.get(meta.mhc_class, "Other")
+            if not meta.is_allele_dependent:
+                heading = "Allele-independent"
+        groups[heading].append(name)
+        aliases.extend(f"{alias} = {name}" for alias in alternatives)
+    if extra_predictors:
+        groups["Additional predictors"] = sorted(extra_predictors)
+    groups["Aliases for default configurations"] = aliases
+    sections = [heading + "\n" + fill(", ".join(sorted(names)), width=78,
+                                     initial_indent="  ", subsequent_indent="  ")
+                for heading, names in groups.items() if names]
+    sections.append("NetMHC release pins also accept compact names such as netmhcpan42f-el.\n"
+                    "Append -no-flank for peptide-only NetMHCpan 4.2 or NetMHCIIpan 4.3.")
+    return "\n\n".join(sections)
 
 
 def predictor_plans(names, alleles):
@@ -95,6 +129,12 @@ def predictors_main(args_list=None, command_name="predictors"):
     parser = make_parser(command_name=command_name)
     args = parser.parse_args(args_list)
 
+    if args.list:
+        if args.name or args.alleles or args.strict or args.data_dir is not None or args.timeout is not None:
+            parser.error("--list only accepts --json")
+        print(json.dumps(predictor_catalog(), indent=2) if args.json else format_predictor_catalog())
+        return 0
+
     if args.check == "plan":
         if args.data_dir:
             parser.error("Use MHCTOOLS_DATA_DIR to select a catalog store for --check plan")
@@ -113,7 +153,7 @@ def predictors_main(args_list=None, command_name="predictors"):
             args.name or None,
             check=args.check,
             data_dir=args.data_dir,
-            timeout=args.timeout,
+            timeout=10 if args.timeout is None else args.timeout,
         )
     except CLI_ERROR_TYPES as error:
         parser.error(cli_error_message(error))
