@@ -90,7 +90,9 @@ uses those coordinates to classify candidate cuts inside versus beside it.
           "enzyme": "MME",
           "uniprot": "P08473",
           "species": "Homo sapiens",
-          "compartments": ["extracellular"],
+          "compartments": [
+            "extracellular"
+          ],
           "evidence": "motif_rule",
           "references": [
             "https://pubmed.ncbi.nlm.nih.gov/6349683/",
@@ -113,20 +115,76 @@ uses those coordinates to classify candidate cuts inside versus beside it.
           },
           "model": "mme-hydrophobic",
           "sites": [
-            {"bond": 1, "match": 0, "source_bond": 1},
-            {"bond": 2, "match": 0, "source_bond": 2},
-            {"bond": 3, "match": 0, "source_bond": 3},
-            {"bond": 4, "match": 1, "source_bond": 4},
-            {"bond": 5, "match": 1, "source_bond": 5},
-            {"bond": 6, "match": 1, "source_bond": 6},
-            {"bond": 7, "match": 0, "source_bond": 7},
-            {"bond": 8, "match": 1, "source_bond": 8},
-            {"bond": 9, "match": 0, "source_bond": 9},
-            {"bond": 10, "match": 0, "source_bond": 10},
-            {"bond": 11, "match": 1, "source_bond": 11},
-            {"bond": 12, "match": 0, "source_bond": 12},
-            {"bond": 13, "match": 0, "source_bond": 13},
-            {"bond": 14, "match": 0, "source_bond": 14}
+            {
+              "bond": 1,
+              "match": 0,
+              "source_bond": 1
+            },
+            {
+              "bond": 2,
+              "match": 0,
+              "source_bond": 2
+            },
+            {
+              "bond": 3,
+              "match": 0,
+              "source_bond": 3
+            },
+            {
+              "bond": 4,
+              "match": 1,
+              "source_bond": 4
+            },
+            {
+              "bond": 5,
+              "match": 1,
+              "source_bond": 5
+            },
+            {
+              "bond": 6,
+              "match": 1,
+              "source_bond": 6
+            },
+            {
+              "bond": 7,
+              "match": 0,
+              "source_bond": 7
+            },
+            {
+              "bond": 8,
+              "match": 1,
+              "source_bond": 8
+            },
+            {
+              "bond": 9,
+              "match": 0,
+              "source_bond": 9
+            },
+            {
+              "bond": 10,
+              "match": 0,
+              "source_bond": 10
+            },
+            {
+              "bond": 11,
+              "match": 1,
+              "source_bond": 11
+            },
+            {
+              "bond": 12,
+              "match": 0,
+              "source_bond": 12
+            },
+            {
+              "bond": 13,
+              "match": 0,
+              "source_bond": 13
+            },
+            {
+              "bond": 14,
+              "match": 0,
+              "source_bond": 14
+            }
           ]
         }
       ]

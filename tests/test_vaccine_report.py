@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
+import textwrap
 
 import pytest
 
@@ -115,8 +117,10 @@ def test_documented_simple_manifest_uses_actual_tool_output(tmp_path, capsys):
     manifest_path.write_text(source.read_text())
     cleavage_main(["--sequence", "AAAKIILNFTTLAAA", "--model", "mme-hydrophobic",
                    "--out", str(tmp_path / "cleavage.json")])
-    inline_output = guide.split("## Inspect `cleavage.json`\n", 1)[1].split(
-        "```json\n", 1)[1].split("\n```", 1)[0]
+    inspect_section = guide.split("## Inspect `cleavage.json`\n", 1)[1]
+    json_match = re.search(r"^[ \t]*```json\n(.*?)\n[ \t]*```", inspect_section, re.M | re.S)
+    assert json_match is not None
+    inline_output = textwrap.dedent(json_match.group(1))
     assert inline_output + "\n" == (tmp_path / "cleavage.json").read_text()
     report_main(["--input", str(manifest_path), "--output-dir", str(tmp_path)])
     output = Path(capsys.readouterr().out.strip())
