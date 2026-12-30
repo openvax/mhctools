@@ -1,6 +1,7 @@
 """Headless test setup and the optional fully provisioned release gate."""
 
 import os
+import sys
 
 import pytest
 
@@ -16,6 +17,11 @@ def pytest_configure(config):
 
     # Static plot tests must not open a GUI on macOS framework Python (#607).
     matplotlib.use("Agg")
+    # Direct pytest runs also share the machine with other suites. Tests of
+    # explicit multi-worker plans set their own worker count.
+    if "MHCTOOLS_NUM_WORKERS" not in os.environ:
+        os.environ["MHCTOOLS_NUM_WORKERS"] = "1"
+        config.add_cleanup(lambda: os.environ.pop("MHCTOOLS_NUM_WORKERS", None))
     if config.getoption("--require-all"):
         config.pluginmanager.register(_RequireAllTests(), "mhctools-require-all")
 
@@ -92,3 +98,12 @@ def artifact_http_server():
         finally:
             server.shutdown()
             thread.join()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def release_backend_workers():
+    """Reuse loaded predictors within a module and release them before the next one."""
+    yield
+    workers = sys.modules.get("mhctools.warm_worker")
+    if workers is not None:
+        workers.close_warm_workers()
