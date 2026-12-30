@@ -164,9 +164,19 @@ print(result.presentation.model_name, result.presentation.software_version)
 
 Supply both flanks in protein order. The model sees the nearest three
 residues on each side, plus the first and last three residues of the
-peptide. An empty string marks a protein boundary. Missing positions,
-including an omitted side, are filled with `X`. Omit **both** flank
-arguments if you only know the peptide sequence.
+peptide. Omit **both** flank arguments for peptide-only scoring.
+
+Since 4.53.1, `alanine_pad_flanks=True` fills missing outer positions with
+`A` when a flank has zero, one or two residues. An empty string marks a
+boundary. If you supply only one side, the other is empty. For example,
+`n_flank="L"` and `c_flank="VX"` encode as `AAL` and `VXA`. The supplied
+`X` stays in place. Results retain the original flanks.
+
+To reproduce earlier MHCTools or DTU's default FASTA padding, set
+`alanine_pad_flanks=False` on the predictor or `netmhc_context()`, or use
+`--no-alanine-pad-flanks` on the CLI. This keeps context enabled and fills
+missing positions with `X`. DTU's `-termAcon` selects A padding for FASTA.
+MHCTools encodes the same choice in the 12-residue context it sends to DTU.
 
 Longer flanks are accepted. Only the nearest three residues on each side
 are validated and encoded. A stop (`*`) ends the sequence in that direction.
@@ -177,7 +187,8 @@ the peptide. Adjacent canonical peptides retain their original offsets.
 `predict_proteins()` and CLI protein scans extract these windows automatically.
 `mhctools predict-table` reads the `n_flank` and `c_flank` columns.
 Use `predict_dataframe()` for the full provenance. Context predictions
-have `model_name` set to `netmhcpan_context` or `netmhciipan_context`.
+have `model_name` set to `netmhcpan_context` or `netmhciipan_context`,
+with `_pad_a` or `_pad_x` appended only on rows that required padding.
 With `-BA`, both the presentation score and the affinity estimate can
 change. The underlying physical binding affinity of a given peptide–MHC
 pair does not depend on the source flanks.

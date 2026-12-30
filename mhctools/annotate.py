@@ -162,7 +162,7 @@ class AnnotationSpec:
         return observed == self.matrix or observed.endswith(" " + self.matrix)
 
 
-def parse_annotation_specs(token, *, device=None, num_workers=None):
+def parse_annotation_specs(token, *, device=None, num_workers=None, alanine_pad_flanks=None):
     """Parse a CLI predictor spec ``NAME[:OUTPUT_COLUMN[:FIELD]]`` into specs.
 
     When ``FIELD`` is omitted, the natural output field(s) for ``NAME`` are
@@ -190,6 +190,8 @@ def parse_annotation_specs(token, *, device=None, num_workers=None):
     num_workers : int or "auto", optional
         Optional worker count forwarded to predictors that accept ``num_workers``
         or ``process_limit``.
+    alanine_pad_flanks : bool, optional
+        Override terminal A padding for NetMHC context models. False uses X.
 
     Returns
     -------
@@ -198,7 +200,7 @@ def parse_annotation_specs(token, *, device=None, num_workers=None):
     """
     # Resolve only the requested predictor without eagerly importing all 58+
     # non-heavy predictors in the registry.
-    from .cli.args import _cls_accepts, _predictor_names, resolve_predictor
+    from .cli.args import _cls_accepts, _predictor_names, resolve_predictor, supports_alanine_padding
     from .metadata import pan_spec
 
     parts = [p.strip() for p in str(token).split(":")]
@@ -218,11 +220,15 @@ def parse_annotation_specs(token, *, device=None, num_workers=None):
             % (name, ", ".join(sorted(available_names))))
 
     cls = resolve_predictor(name)
+    if alanine_pad_flanks is not None and not supports_alanine_padding(cls):
+        alanine_pad_flanks = None
 
     def factory(alleles):
         kwargs = {}
         if alleles is not None and _cls_accepts(cls, "alleles"):
             kwargs["alleles"] = alleles
+        if alanine_pad_flanks is not None:
+            kwargs["alanine_pad_flanks"] = alanine_pad_flanks
         if device is not None and _cls_accepts(cls, "device"):
             kwargs["device"] = device
         if num_workers is not None:
@@ -235,7 +241,8 @@ def parse_annotation_specs(token, *, device=None, num_workers=None):
     # Repeated fields for one release share a run, even though resolving
     # the launcher creates a fresh partial for each spec.
     factory_id = (id(cls.func), launcher, use_flanks) if launcher or not use_flanks else id(cls)
-    setattr(factory, "_mhctools_spec_key", ("cli_predictor", key, factory_id, device, num_workers))
+    setattr(factory, "_mhctools_spec_key", (
+        "cli_predictor", key, factory_id, device, num_workers, alanine_pad_flanks))
 
     if explicit_field is not None:
         if explicit_field not in _OUTPUT_FIELDS:
@@ -283,7 +290,7 @@ def parse_annotation_specs(token, *, device=None, num_workers=None):
     ]
 
 
-def parse_annotation_spec(token, *, device=None, num_workers=None):
+def parse_annotation_spec(token, *, device=None, num_workers=None, alanine_pad_flanks=None):
     """Parse a single-output CLI predictor spec ``NAME[:OUTPUT_COLUMN[:FIELD]]``.
 
     For single-output predictors or specs with an explicit ``FIELD``, returns
@@ -301,13 +308,16 @@ def parse_annotation_spec(token, *, device=None, num_workers=None):
     num_workers : int or "auto", optional
         Optional worker count forwarded to predictors that accept ``num_workers``
         or ``process_limit``.
+    alanine_pad_flanks : bool, optional
+        Override terminal A padding for NetMHC context models. False uses X.
 
     Returns
     -------
     AnnotationSpec
         Parsed annotation specification.
     """
-    specs = parse_annotation_specs(token, device=device, num_workers=num_workers)
+    specs = parse_annotation_specs(
+        token, device=device, num_workers=num_workers, alanine_pad_flanks=alanine_pad_flanks)
     if len(specs) != 1:
         fields = ", ".join(spec.field for spec in specs)
         raise ValueError(

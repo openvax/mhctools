@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.53.0 · 2026-12-30**
+**MHCTools 4.53.1 · 2026-12-30**
 
 ## Composition and occurrence identity
 
@@ -573,6 +573,28 @@ This test exercises repeated inputs and output expansion. It does not
 estimate runtime or peak memory for a proteome of distinct peptides.
 
 ## NetMHCpan and NetMHCIIpan protein context
+
+In 4.53.1, NetMHCpan 4.2c and later 4.2 builds and NetMHCIIpan 4.3
+default to `alanine_pad_flanks=True`. Only unavailable positions in the
+three-residue flanks receive alanine. Supplied `X` residues stay `X`.
+The [class I](https://services.healthtech.dtu.dk/services/NetMHCpan-4.2/)
+and [class II](https://services.healthtech.dtu.dk/services/NetMHCIIpan-4.3/)
+DTU services offer this choice for FASTA input (`-termAcon`). MHCTools
+constructs explicit context strings. Set `alanine_pad_flanks=False` to
+reproduce the X padding in the 4.53.0 benchmarks and the PRAME comparison.
+
+In [terminal controls](https://github.com/openvax/mhctools/issues/977),
+NetMHCIIpan 4.3k gave the same 13-alanine peptide a 21.89% elution rank
+inside a polyalanine sequence and 0.00% with both sides X-padded.
+Padding with alanine restored 21.89%. This sensitivity can confound comparisons
+when terminal windows differ in frequency between groups. The control measures sensitivity
+to encoding and provides no experimental evidence of binding.
+
+We checked both padding settings against native FASTA output for eight
+positions per build (NetMHCpan 4.2c, 4.2e, 4.2f and NetMHCIIpan 4.3b,
+4.3h, 4.3k). All 96 elution scores and ranks matched at printed precision.
+On 4.2f and 4.3k, both EL and BA scores and ranks also matched on 64
+flank combinations per build and padding setting.
 
 In 4.53.0 `use_flanks=False` and the `-no-flank` spec suffix set both radii
 to zero, even on tables with flanks. The context encoder validates only

@@ -67,6 +67,8 @@ def test_every_cli_predictor_and_matrix_row_has_matching_metadata():
 
 
 def test_canonical_predictor_metadata_values():
+    for name in ("netmhcpan41", "netmhcpan42a", "netmhcpan42b", "netmhciipan4", "mhcflurry"):
+        assert not predictor_metadata(name).alanine_pad_flanks
     mhcflurry = predictor_metadata("mhcflurry")
     assert (mhcflurry.flank_radius_n, mhcflurry.flank_radius_c) == (15, 15)
     assert mhcflurry.uses_flanking_sequences is True

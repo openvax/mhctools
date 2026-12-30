@@ -50,7 +50,9 @@ for i, row in enumerate(source.read_text().splitlines(), 1):
     assert bool(rest) == context
     score = 0.12 if version in ('4.2c', '4.3h') else 0.34
     binding = '0.6 100 2' if context else '0.5 200 10'
-    print(i, allele, peptide, peptide[:9], 'Sequence', 0.56 if context else score, 5, binding if ba else '')
+    if context:
+        score = 0.78 if rest[-1].endswith('XXX') else 0.56
+    print(i, allele, peptide, peptide[:9], 'Sequence', score, 5, binding if ba else '')
 """)
     script.chmod(0o700)
     for name in ("netMHCpan-4.2c", "netMHCpan-4.2f", "netMHCIIpan-4.3h",
@@ -79,14 +81,26 @@ def test_flank_policy_separates_runs_and_columns(bundle, name, allele, peptide):
     assert result[name + "_el_presentation"].tolist() == [0.56]
     assert result[name + "_el_no_flank_presentation"].tolist() == [0.34]
     assert result.c_flank.tolist() == ["U"]
+    predict_table(["--input", str(source), "--alleles-column", "allele",
+                   "--predictor", name + "-el", name + "-el-no-flank",
+                   "--no-alanine-pad-flanks", "--out", str(out)])
+    legacy = pd.read_csv(out)
+    assert legacy[name + "_el_presentation"].tolist() == [0.78]
+    assert legacy[name + "_el_no_flank_presentation"].tolist() == [0.34]
     for suffix in ("", "-el", "-ba"):
         assert predictor_metadata(name + suffix).uses_flanking_sequences
+        assert predictor_metadata(name + suffix).alanine_pad_flanks
         assert not predictor_metadata(name + suffix + "-no-flank").uses_flanking_sequences
+        assert not predictor_metadata(name + suffix + "-no-flank").alanine_pad_flanks
     args = ["--predictor", name, name + "-no-flank", "--mhc-alleles", allele]
     models = predictors_from_args(make_mhc_arg_parser().parse_args(args))
     assert [m.uses_flanking_sequences for m in models] == [True, False]
-    paired = annotate_table(df, models)
-    assert len([c for c in paired if c.endswith("_presentation")]) == 2
+    assert [m.alanine_pad_flanks for m in models] == [True, False]
+    x_models = predictors_from_args(make_mhc_arg_parser().parse_args([*args, "--no-alanine-pad-flanks"]))
+    assert not any(m.alanine_pad_flanks for m in x_models)
+    paired = annotate_table(df, [*models, x_models[0]])
+    assert len([c for c in paired if c.endswith("_presentation")]) == 3
+    assert paired.filter(regex="_pad_x_presentation$").values.tolist() == [[0.78]]
     frame = next(models[1].iter_predict_dataframe(peptide, n_flanks="ALL"))
     assert frame.presentation.tolist() == [0.34]
     assert "n_flank" not in frame

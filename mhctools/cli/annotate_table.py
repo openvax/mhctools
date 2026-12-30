@@ -26,7 +26,10 @@ from .outputs import staged_outputs, validate_output_paths
 from .help import HelpArgumentParser as ArgumentParser
 
 from ..annotation_fields import output_field_tokens
-from .args import _cls_accepts, _complete_predictor_names, _parse_num_workers, resolve_predictor
+from .args import (
+    _cls_accepts, _complete_predictor_names, _parse_num_workers, add_flank_padding_arg,
+    resolve_predictor, supports_alanine_padding,
+)
 from .errors import CLI_ERROR_TYPES, predictor_error_message
 
 
@@ -110,6 +113,7 @@ def make_arg_parser():
         help="Worker count override ('auto' or positive integer) for "
              "multi-process CPU or multi-GPU predictors. Defaults to 'auto' "
              "(or $MHCTOOLS_NUM_WORKERS).")
+    add_flank_padding_arg(parser)
     return parser
 
 
@@ -249,12 +253,16 @@ def main(args_list=None):
                 token,
                 device=args.device,
                 num_workers=args.num_workers,
+                alanine_pad_flanks=args.alanine_pad_flanks,
             )
             specs.extend(expanded)
             raw_specs.extend([token] * len(expanded))
             predictor_names.append(token.split(":", 1)[0].strip().lower())
 
         resolved = {name: resolve_predictor(name) for name in dict.fromkeys(predictor_names)}
+        if (args.alanine_pad_flanks is not None
+                and not any(map(supports_alanine_padding, resolved.values()))):
+            raise ValueError("Flank padding requires NetMHCpan 4.2 or NetMHCIIpan 4.3")
         if args.device is not None:
             if not str(args.device).strip():
                 raise ValueError("--device must be a non-empty string")

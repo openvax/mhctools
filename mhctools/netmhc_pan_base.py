@@ -33,7 +33,8 @@ logger = logging.getLogger(__name__)
 AMBIGUOUS_FLANKS = str.maketrans("UBZJO", "XXXXX")
 
 
-def netmhc_context(peptide: str, n_flank: str, c_flank: str) -> str:
+def netmhc_context(
+        peptide: str, n_flank: str, c_flank: str, *, alanine_pad_flanks: bool = True) -> str:
     """Encode the two peptide boundaries for DTU's context models.
 
     Parameters
@@ -43,21 +44,27 @@ def netmhc_context(peptide: str, n_flank: str, c_flank: str) -> str:
     n_flank, c_flank : str
         Upstream and downstream sequences in N-to-C order. A stop ends
         the source sequence. Rare and ambiguous flank residues become X.
+    alanine_pad_flanks : bool, default True
+        Fill missing outer positions with A, as in DTU FASTA -termAcon.
+        Set False for X padding. Supplied X residues stay X in both modes.
 
     Returns
     -------
     str
-        Three residues on each side of each boundary, with X for missing
-        positions beyond a protein terminus.
+        Three residues on each side of each peptide boundary.
     """
+    if not isinstance(alanine_pad_flanks, bool):
+        raise TypeError("alanine_pad_flanks must be a bool")
     if len(peptide) < 6:
         raise ValueError("NetMHC context requires at least six peptide residues")
-    n_flank = n_flank[-3:].rpartition("*")[2].translate(AMBIGUOUS_FLANKS)
-    c_flank = c_flank[:3].partition("*")[0].translate(AMBIGUOUS_FLANKS)
+    width = PAN_FLANK_LENGTH
+    n_flank = n_flank[-width:].rpartition("*")[2].translate(AMBIGUOUS_FLANKS)
+    c_flank = c_flank[:width].partition("*")[0].translate(AMBIGUOUS_FLANKS)
     for name, sequence in (("peptide", peptide), ("n_flank", n_flank), ("c_flank", c_flank)):
         if set(sequence) - CANONICAL_AMINO_ACIDS - {"X"}:
             raise ValueError(f"Invalid amino acid in NetMHC {name} {sequence!r}")
-    return n_flank.rjust(3, "X") + peptide[:3] + peptide[-3:] + c_flank.ljust(3, "X")
+    pad = "A" if alanine_pad_flanks else "X"
+    return n_flank.rjust(width, pad) + peptide[:3] + peptide[-3:] + c_flank.ljust(width, pad)
 
 
 class NetMHCPanBase(BaseCommandlinePredictor):
@@ -66,14 +73,19 @@ class NetMHCPanBase(BaseCommandlinePredictor):
     flank_length = PAN_FLANK_LENGTH
     skip_window_residues = frozenset("UBZJOX*")
     use_flanks = True
+    alanine_pad_flanks = False
     mode: str
 
     def __init__(self, *, extra_flags=(), **kwargs):
         if not isinstance(self.use_flanks, bool):
             raise TypeError("use_flanks must be a bool")
+        if not isinstance(self.alanine_pad_flanks, bool):
+            raise TypeError("alanine_pad_flanks must be a bool")
         flags = list(extra_flags or ())
         for flag in flags:
-            if flag in ("-context", "-termAcon", "-pmhc"):
+            if flag == "-termAcon":
+                raise ValueError("Use alanine_pad_flanks=True for explicit context. -termAcon is for FASTA.")
+            if flag in ("-context", "-pmhc"):
                 raise ValueError(f"Cannot pass {flag} directly. Supply n_flanks and c_flanks to predict()")
         super().__init__(extra_flags=flags, **kwargs)
         _, launcher = pan_release(os.path.basename(kwargs["program_name"]))
@@ -91,9 +103,10 @@ class NetMHCPanBase(BaseCommandlinePredictor):
                 self.predictor_version = detected
         if not self.use_flanks or self.predictor_version in NETMHCPAN42_PEPTIDE_ONLY:
             self.uses_flanking_sequences = False
-        if not self.use_flanks:
+            self.alanine_pad_flanks = False
+        if not self.use_flanks or (self.uses_flanking_sequences and not self.alanine_pad_flanks):
             name = getattr(self, "prediction_method_name", type(self).__name__)
-            self.prediction_method_name = name + "_no_flank"
+            self.prediction_method_name = name + ("_no_flank" if not self.use_flanks else "_pad_x")
         # Let the bundle choose writable scratch space on the execution host.
         if self.bundle_launcher:
             self.tempdir_flag = None
@@ -194,8 +207,18 @@ class NetMHCPanBase(BaseCommandlinePredictor):
         for peptide, n, c in zip(
                 peptides, nf or [""] * len(peptides), cf or [""] * len(peptides), strict=True):
             n, c = n.strip().upper(), c.strip().upper()
-            requests.append(((peptide, netmhc_context(peptide, n, c)), n, c))
+            context = netmhc_context(peptide, n, c, alanine_pad_flanks=self.alanine_pad_flanks)
+            requests.append(((peptide, context), n, c))
         return requests
+
+    def context_model_name(self, n_flank, c_flank):
+        """Label padding on the original row, even when encoded inputs coincide."""
+        model = "netmhcpan_context" if self.mhc_class == "I" else "netmhciipan_context"
+        width = PAN_FLANK_LENGTH
+        if (len(n_flank) < width or len(c_flank) < width
+                or "*" in n_flank[-width:] or "*" in c_flank[:width]):
+            return model + ("_pad_a" if self.alanine_pad_flanks else "_pad_x")
+        return model
 
     def _pan_commands(self, inputs, *, context, workers=None):
         view = copy(self)
@@ -229,7 +252,7 @@ class NetMHCPanBase(BaseCommandlinePredictor):
         peptides : iterable of str
             Peptides in source-protein orientation.
         n_flanks, c_flanks : iterable of str or None
-            One flank per peptide. A missing side is padded with X. Omit
+            One flank per peptide. Short sides are padded with A by default. Omit
             both arguments to predict() to use the peptide-only model.
 
         Returns
@@ -267,7 +290,7 @@ class NetMHCPanBase(BaseCommandlinePredictor):
                 if (not 0 <= pred.offset < size or index >= len(inputs)
                         or pred.peptide != inputs[index][0]):
                     raise ValueError(f"Unexpected NetMHC context row {pred.offset + 1} for {pred.peptide}")
-                yield replace(pred, offset=index, model_name=pred.model_name + "_context")
+                yield replace(pred, offset=index)
 
         predictions = self._run_commands_and_parse_with_files(commands, files, dirs, parse_context)
         restored = self._restore_requested_identities(predictions, self.alleles, self._allele_cli_names)
@@ -284,8 +307,10 @@ class NetMHCPanBase(BaseCommandlinePredictor):
             group = by_input[key]
             if group.keys() != expected:
                 raise ValueError(f"Missing or unexpected NetMHC context predictions for row {index + 1}")
+            model_name = self.context_model_name(n, c)
             results.append(PeptideResult(preds=tuple(
-                replace(pred, offset=index, n_flank=n, c_flank=c) for pred in group.values())))
+                replace(pred, offset=index, n_flank=n, c_flank=c, model_name=model_name)
+                for pred in group.values())))
         return results
 
     def iter_predict_dataframe(self, peptides, *, n_flanks=None, c_flanks=None, chunk_size=10_000):
@@ -377,7 +402,6 @@ class NetMHCPanBase(BaseCommandlinePredictor):
                     scores[i, j, 0], alleles[j], mhc_class=self.mhc_class)
 
         count = len(alleles)
-        model = "netmhcpan" if self.mhc_class == "I" else "netmhciipan"
         data = {
             "input_index": np.repeat(np.arange(start, start + len(requests)), count),
             "peptide": np.repeat([key[0] for key, _, _ in requests], count),
@@ -385,9 +409,10 @@ class NetMHCPanBase(BaseCommandlinePredictor):
             "predictor_name": self._canonical_predictor_name(),
             "predictor_version": versions[0],
             "software_version": versions[0],
-            "model_name": model + ("_context" if context else ""),
+            "model_name": "netmhcpan" if self.mhc_class == "I" else "netmhciipan",
         }
         if context:
+            data["model_name"] = np.repeat([self.context_model_name(n, c) for _, n, c in requests], count)
             data["n_flank"] = np.repeat([n for _, n, _ in requests], count)
             data["c_flank"] = np.repeat([c for _, _, c in requests], count)
         data.update(zip(names, scores[positions].reshape(-1, len(names)).T, strict=True))

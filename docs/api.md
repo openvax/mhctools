@@ -62,6 +62,12 @@ and [sample helper](https://github.com/openvax/mhctools/blob/master/mhctools/sam
 [streaming per-allele scores](predictors/binding.md#stream-netmhc-scores).
 Pass `use_flanks=False` at construction to keep peptide-only scoring even
 when the same inputs supply flanks to other predictors.
+With context enabled, `alanine_pad_flanks=True` fills only missing outer
+positions of flanks shorter than three residues. Set it to `False` to
+reproduce the X padding used through 4.53.0. Inspect the effective setting
+with `predictor_metadata(model).alanine_pad_flanks`.
+
+::: mhctools.netmhc_context
 
 ::: mhctools.netmhc_pan_base.NetMHCPanBase.iter_predict_dataframe
 

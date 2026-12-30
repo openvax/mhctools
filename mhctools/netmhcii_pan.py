@@ -281,7 +281,7 @@ def NetMHCIIpan(
         timeout=10,
         num_workers=None,
         rank_calibrator=None,
-        *, use_flanks=True):
+        *, use_flanks=True, alanine_pad_flanks=True):
     """
     This function wraps NetMHCIIpan4 and NetMHCIIpan3 to automatically detect which class to use.
     """
@@ -325,7 +325,7 @@ def NetMHCIIpan(
         logger.info("Using NetMHCIIpan 4.x")
         if mode is not None:
             kwargs["mode"] = mode
-        return NetMHCIIpan43(use_flanks=use_flanks, **kwargs)
+        return NetMHCIIpan43(use_flanks=use_flanks, alanine_pad_flanks=alanine_pad_flanks, **kwargs)
     if "NetMHCIIpan-3" in output_str:
         logger.info("Using NetMHCIIpan 3.x")
         if mode is not None and mode != "binding_affinity":
@@ -341,6 +341,8 @@ class NetMHCIIpan43(NetMHCIIpanBase):
     Wrapper for NetMHCIIpan 4.3 supporting elution-only and EL+BA modes.
     Pass ``program_name="netMHCIIpan-4.3k"`` to pin an installed patch.
     Set ``use_flanks=False`` for peptide-only input even on a flanked table.
+    Missing positions in short flanks default to A. Set
+    ``alanine_pad_flanks=False`` for X padding.
 
     In ``mode="elution_score"`` (default), ``-BA`` is omitted so NetMHCIIpan
     evaluates eluted-ligand presentation only. In ``mode="binding_affinity"``
@@ -349,6 +351,7 @@ class NetMHCIIpan43(NetMHCIIpanBase):
     """
     predictor_version = "4.3"
     uses_flanking_sequences = True
+    alanine_pad_flanks = True
     supports_mhcseqs_fallback = True
     _mhcseqs_uses_allname = False
     _mhcseqs_tool = "netmhciipan"
@@ -375,9 +378,10 @@ class NetMHCIIpan43(NetMHCIIpanBase):
             extra_flags=(),
             num_workers=None,
             rank_calibrator=None,
-            *, use_flanks=True):
+            *, use_flanks=True, alanine_pad_flanks=True):
 
         self.use_flanks = use_flanks
+        self.alanine_pad_flanks = alanine_pad_flanks
         if mode not in ('binding_affinity', 'elution_score'):
             raise ValueError("Unsupported mode", mode)
         self.mode = mode
@@ -433,7 +437,7 @@ class NetMHCIIpan43_EL(NetMHCIIpan43):
             extra_flags=(),
             num_workers=None,
             rank_calibrator=None,
-            *, use_flanks=True):
+            *, use_flanks=True, alanine_pad_flanks=True):
         NetMHCIIpan43.__init__(
             self,
             alleles=alleles,
@@ -444,7 +448,8 @@ class NetMHCIIpan43_EL(NetMHCIIpan43):
             extra_flags=extra_flags,
             num_workers=num_workers,
             rank_calibrator=rank_calibrator,
-            use_flanks=use_flanks)
+            use_flanks=use_flanks,
+            alanine_pad_flanks=alanine_pad_flanks)
 
 
 class NetMHCIIpan43_BA(NetMHCIIpan43):
@@ -474,7 +479,7 @@ class NetMHCIIpan43_BA(NetMHCIIpan43):
             extra_flags=(),
             num_workers=None,
             rank_calibrator=None,
-            *, use_flanks=True):
+            *, use_flanks=True, alanine_pad_flanks=True):
         NetMHCIIpan43.__init__(
             self,
             alleles=alleles,
@@ -485,4 +490,5 @@ class NetMHCIIpan43_BA(NetMHCIIpan43):
             extra_flags=extra_flags,
             num_workers=num_workers,
             rank_calibrator=rank_calibrator,
-            use_flanks=use_flanks)
+            use_flanks=use_flanks,
+            alanine_pad_flanks=alanine_pad_flanks)

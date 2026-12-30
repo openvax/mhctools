@@ -115,7 +115,7 @@ def NetMHCpan(
         mode="binding_affinity",
         num_workers=None,
         rank_calibrator=None,
-        *, use_flanks=True):
+        *, use_flanks=True, alanine_pad_flanks=True):
     """
     Auto-detecting wrapper for any installed version of NetMHCpan.
 
@@ -169,6 +169,7 @@ def NetMHCpan(
         common_kwargs["mode"] = mode
     if cls is NetMHCpan42:
         common_kwargs["use_flanks"] = use_flanks
+        common_kwargs["alanine_pad_flanks"] = alanine_pad_flanks
     predictor = cls(**common_kwargs)
     if version_str:
         if predictor.predictor_version[-1:].isalpha() and predictor.predictor_version != version_str:

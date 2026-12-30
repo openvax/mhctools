@@ -25,12 +25,15 @@ class NetMHCpan42(NetMHCpan4Base):
     %Rank_BA, Aff(nM) columns). The class selects the 4.2 series.
     Pass ``program_name="netMHCpan-4.2e"`` to pin an installed patch.
     Set ``use_flanks=False`` for peptide-only input even on a flanked table.
+    Missing positions in short flanks default to A. Set
+    ``alanine_pad_flanks=False`` for X padding.
     """
 
     parse_stdout_fn = staticmethod(parse_netmhcpan41_stdout)
     affinity_mode_kinds = (Kind.pMHC_affinity, Kind.pMHC_presentation)
     predictor_version = "4.2"
     uses_flanking_sequences = True
+    alanine_pad_flanks = True
 
     def __init__(
             self,
@@ -44,7 +47,7 @@ class NetMHCpan42(NetMHCpan4Base):
             max_alleles_per_command="auto",
             num_workers=None,
             rank_calibrator=None,
-            *, use_flanks=True):
+            *, use_flanks=True, alanine_pad_flanks=True):
         """
         Wrapper for NetMHCpan 4.2.
 
@@ -55,6 +58,7 @@ class NetMHCpan42(NetMHCpan4Base):
         "elution_score".
         """
         self.use_flanks = use_flanks
+        self.alanine_pad_flanks = alanine_pad_flanks
         NetMHCpan4Base.__init__(
             self,
             alleles=alleles,
@@ -83,7 +87,7 @@ class NetMHCpan42_EL(NetMHCpan42):
             max_alleles_per_command="auto",
             num_workers=None,
             rank_calibrator=None,
-            *, use_flanks=True):
+            *, use_flanks=True, alanine_pad_flanks=True):
         NetMHCpan42.__init__(
             self,
             alleles=alleles,
@@ -96,7 +100,8 @@ class NetMHCpan42_EL(NetMHCpan42):
             max_alleles_per_command=max_alleles_per_command,
             num_workers=num_workers,
             rank_calibrator=rank_calibrator,
-            use_flanks=use_flanks)
+            use_flanks=use_flanks,
+            alanine_pad_flanks=alanine_pad_flanks)
 
 
 class NetMHCpan42_BA(NetMHCpan42):
@@ -113,7 +118,7 @@ class NetMHCpan42_BA(NetMHCpan42):
             max_alleles_per_command="auto",
             num_workers=None,
             rank_calibrator=None,
-            *, use_flanks=True):
+            *, use_flanks=True, alanine_pad_flanks=True):
         NetMHCpan42.__init__(
             self,
             alleles=alleles,
@@ -126,4 +131,5 @@ class NetMHCpan42_BA(NetMHCpan42):
             max_alleles_per_command=max_alleles_per_command,
             num_workers=num_workers,
             rank_calibrator=rank_calibrator,
-            use_flanks=use_flanks)
+            use_flanks=use_flanks,
+            alanine_pad_flanks=alanine_pad_flanks)
