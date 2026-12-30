@@ -111,9 +111,9 @@ def test_cli_routes_configured_interpreter_to_a_real_runtime_probe(predictor, tm
     executable = tmp_path / "MixMHCpred"
     executable.write_text("#!/bin/sh\n")
     executable.chmod(0o755)
-    args = parser.parse_args(["--mhc-predictor", predictor, "--mhc-alleles", "HLA-A*02:01",
-                              "--mhc-predictor-path", str(executable),
-                              "--mixmhcpred-python", "/missing/backend/python"])
+    monkeypatch.setenv("MIXMHCPRED_PYTHON", "/missing/backend/python")
+    args = parser.parse_args(["--predictor", predictor, "--alleles", "HLA-A*02:01",
+                              "--predictor-path", str(executable)])
     model, = predictors_from_args(args)
     if predictor == "prime":
         monkeypatch.setattr(model, "_validate_mixmhcpred", lambda: ("/unused/MixMHCpred", "3.0"))
@@ -121,9 +121,10 @@ def test_cli_routes_configured_interpreter_to_a_real_runtime_probe(predictor, tm
         model.predict(["SIINFEKL"])
 
 
-def test_cli_does_not_silently_ignore_runtime_for_other_predictors():
+def test_cli_does_not_silently_ignore_runtime_for_other_predictors(caplog):
     args = make_mhc_arg_parser().parse_args([
         "--mhc-predictor", "random", "--mhc-alleles", "HLA-A*02:01",
         "--mixmhcpred-python", "/unused"])
+    assert "deprecated. Set MIXMHCPRED_PYTHON" in caplog.text
     with pytest.raises(ValueError, match="requires MixMHCpred or PRIME"):
         predictors_from_args(args)

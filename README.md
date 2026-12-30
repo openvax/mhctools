@@ -33,6 +33,7 @@ ships with mhctools; `mhctools fetch mhcflurry` downloads its weights. Other
 predictors use `mhctools fetch <name>` or a local installation:
 
 - `mhctools ls` shows installed model artifacts.
+- `mhctools predictors --list` lists names and aliases offline.
 - `mhctools predictors` checks which backends can run.
 - `mhctools install netmhcpan /path/to/archive.tar.gz` installs a licensed DTU
   archive you obtained from DTU.
@@ -70,7 +71,7 @@ sequences, or `Panel` to combine multiple predictors in one call. See
 Score peptides or FASTA files and write tab-separated output to stdout:
 
 ```sh
-mhctools --sequence SIINFEKL GILGFVFTL --predictor mhcflurry --mhc-alleles 'HLA-A*02:01'
+mhctools --sequence SIINFEKL GILGFVFTL --predictor mhcflurry --alleles 'HLA-A*02:01'
 ```
 
 ```

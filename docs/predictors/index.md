@@ -93,6 +93,6 @@ predictor.predict_proteins(proteins, peptide_lengths=[8, 9, 10, 11, 12])
 MHCflurry(alleles=["HLA-A*02:01"], default_peptide_lengths=[8, 9, 10])
 ```
 
-On the command line, pass `--mhc-peptide-lengths 8-12`. Explicit calls to
+On the command line, pass `--peptide-lengths 8-12`. Explicit calls to
 `predict()` are bounded only by each model's supported range (for example
 MixMHCpred 8-14, CapHLA 7-25, DeepImmuno 9-10, ERAMER 9-16, PlifePred2 12-100).

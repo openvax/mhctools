@@ -101,7 +101,7 @@ python3.11 -m venv .mixmhcpred-venv
 export MIXMHCPRED_PYTHON="$PWD/.mixmhcpred-venv/bin/python"
 ```
 
-Pass `python_executable=` (or CLI `--mixmhcpred-python`) to override
+In Python, pass `python_executable=` to override
 `MIXMHCPRED_PYTHON`. Sequence alignment (`predict_allele_sequences()`) also
 requires `mafft` on `PATH`.
 

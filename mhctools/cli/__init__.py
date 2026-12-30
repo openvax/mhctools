@@ -21,6 +21,7 @@ from .args import (
     mhc_alleles_from_args,
     make_mhc_arg_parser,
     add_mhc_args,
+    predictor_catalog,
     predictors_from_args,
 )
 
@@ -30,6 +31,7 @@ __all__ = [
     "mhc_alleles_from_args",
     "mhc_binding_predictor_from_args",
     "mhc_predictors",
+    "predictor_catalog",
     "predictors_from_args",
 ]
 
