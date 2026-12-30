@@ -17,7 +17,7 @@
 Commandline options for MHC Binding Prediction
 """
 
-from argparse import Action, ArgumentError
+from argparse import Action, ArgumentError, BooleanOptionalAction
 from functools import partial
 import inspect
 import logging
@@ -218,6 +218,20 @@ def resolve_predictor(name):
     return partial(factory, **options) if options else factory
 
 
+def supports_alanine_padding(factory):
+    """Only forward the option to predictors declaring it, even in a mixed panel."""
+    return "alanine_pad_flanks" in inspect.signature(factory).parameters
+
+
+def add_flank_padding_arg(parser):
+    """Register the same terminal padding choice for protein and table scoring."""
+    parser.add_argument(
+        "--alanine-pad-flanks", action=BooleanOptionalAction, default=None,
+        help="Fill missing positions in short NetMHCpan 4.2 and NetMHCIIpan 4.3 "
+             "flanks with A (default). Use --no-alanine-pad-flanks for X padding. "
+             "Peptide-only scoring is unchanged.")
+
+
 def _cls_accepts(cls, param_name):
     """Check whether a predictor class/factory accepts a given __init__ parameter."""
     # Unwrap lazy predictors so inspect sees the real class.
@@ -317,6 +331,7 @@ def add_mhc_args(arg_parser, *, predictor_required=True, standalone=False):
     mhc_options_arg_group = arg_parser.add_argument_group(
         title="Prediction Options",
         description="Model selection and prediction options")
+    add_flank_padding_arg(mhc_options_arg_group)
 
     mhc_options_arg_group.add_argument(
         "--predictor",
@@ -465,6 +480,8 @@ PATH_PARAMETERS = {
 def _build_predictor(cls, name, alleles, peptide_lengths, args):
     """Build a single predictor instance, passing only kwargs it accepts."""
     kwargs = {}
+    if getattr(args, "alanine_pad_flanks", None) is not None and supports_alanine_padding(cls):
+        kwargs["alanine_pad_flanks"] = args.alanine_pad_flanks
     if alleles is not None and _cls_accepts(cls, "alleles"):
         kwargs["alleles"] = alleles
     if peptide_lengths is not None and _cls_accepts(cls, "default_peptide_lengths"):
@@ -507,6 +524,9 @@ def predictors_from_args(args):
         raise ValueError("--mixmhcpred-python requires MixMHCpred or PRIME selection")
 
     resolved = {name: resolve_predictor(name) for name in dict.fromkeys(names)}
+    if (getattr(args, "alanine_pad_flanks", None) is not None
+            and not any(map(supports_alanine_padding, resolved.values()))):
+        raise ValueError("Flank padding requires NetMHCpan 4.2 or NetMHCIIpan 4.3")
 
     device = getattr(args, "mhc_device", None)
     if device is not None:

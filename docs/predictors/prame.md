@@ -76,7 +76,9 @@ This single-protein comparison cannot establish which build is more accurate.
 Install both [versioned launchers](binding.md#compare-netmhcpan-and-netmhciipan-releases).
 We used the Darwin arm64 builds and UniProt sequence version 1 (509 residues).
 For each window the flanked run uses up to three native residues on either
-side, with missing terminal positions padded by the [context adapter](binding.md#protein-context-for-class-i-and-class-ii).
+side. The original runs used X padding for the 30 windows with incomplete
+flanks. On MHCTools 4.53.1 and later, the example explicitly requests that
+[padding policy](binding.md#protein-context-for-class-i-and-class-ii).
 Omit both flank arguments for the plain run. Passing two empty strings
 requests padded context. From 4.53.0, you can also keep the same inputs and
 set `use_flanks=False` on the plain model or use
@@ -101,7 +103,8 @@ data = pd.DataFrame([
 ], columns=["start", "peptide", "n_flank", "c_flank"])
 flanks = dict(n_flanks=data.n_flank.tolist(), c_flanks=data.c_flank.tolist())
 for version in ("4.2c", "4.2f"):
-    model = NetMHCpan42(alleles=["HLA-A*02:01"], program_name=f"netMHCpan-{version}")
+    model = NetMHCpan42(alleles=["HLA-A*02:01"], program_name=f"netMHCpan-{version}",
+                        alanine_pad_flanks=False)
     for condition, inputs in [("plain", {}), ("flanked", flanks)]:
         rows = model.predict(data.peptide.tolist(), **inputs)
         assert [r.peptide for r in rows] == data.peptide.tolist()

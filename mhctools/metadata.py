@@ -59,6 +59,8 @@ class PredictorMetadata:
         Target MHC pathway class.
     license_tier : {"builtin", "open", "academic", "dtu", "unlicensed"}, default "open"
         Upstream licensing tier matching ``docs/licensing.md``.
+    alanine_pad_flanks : bool, default False
+        Whether the predictor fills missing positions in short flanks with A.
     """
 
     name: str
@@ -71,10 +73,13 @@ class PredictorMetadata:
     is_allele_dependent: bool = True
     mhc_class: str = "I"
     license_tier: str = "open"
+    alanine_pad_flanks: bool = False
 
     def __post_init__(self) -> None:
         if not self.name or not isinstance(self.name, str):
             raise ValueError(f"name must be a non-empty string, got {self.name!r}")
+        if not isinstance(self.alanine_pad_flanks, bool):
+            raise TypeError("alanine_pad_flanks must be a bool")
         for attr in ("flank_radius_n", "flank_radius_c", "min_c_flank_length"):
             val = getattr(self, attr)
             if isinstance(val, bool) or not isinstance(val, int) or val < 0:
@@ -156,6 +161,7 @@ def _build_metadata_registry() -> tuple[dict[str, PredictorMetadata], dict[str, 
                 name=cli_name,
                 flank_radius_n=radius,
                 flank_radius_c=radius,
+                alanine_pad_flanks=bool(radius),
                 min_peptide_length=8,
                 max_peptide_length=15,
                 is_allele_dependent=True,
@@ -390,6 +396,7 @@ def _build_metadata_registry() -> tuple[dict[str, PredictorMetadata], dict[str, 
                 name=cli_name,
                 flank_radius_n=radius,
                 flank_radius_c=radius,
+                alanine_pad_flanks=bool(radius),
                 min_peptide_length=9,
                 max_peptide_length=None,
                 is_allele_dependent=True,
@@ -1009,7 +1016,8 @@ def predictor_metadata(predictor_or_name: Any) -> PredictorMetadata:
             )
         meta = _METADATA_BY_NAME[canonical]
         if not use_flanks or (launcher and launcher.split("-")[1] in NETMHCPAN42_PEPTIDE_ONLY):
-            return replace(meta, name=name.lower(), flank_radius_n=0, flank_radius_c=0)
+            return replace(meta, name=name.lower(), flank_radius_n=0, flank_radius_c=0,
+                           alanine_pad_flanks=False)
         return replace(meta, name=name.lower()) if launcher else meta
 
     is_instance = not isinstance(predictor_or_name, type) and not callable(predictor_or_name)
@@ -1031,14 +1039,14 @@ def predictor_metadata(predictor_or_name: Any) -> PredictorMetadata:
 
     # Refine static defaults with live instance settings where applicable.
     updates: dict[str, Any] = {}
-    if getattr(predictor_or_name, "use_context", None) is False:
+    if (getattr(predictor_or_name, "use_context", None) is False
+            or getattr(predictor_or_name, "use_flanks", None) is False):
         updates["flank_radius_n"] = 0
         updates["flank_radius_c"] = 0
-    elif getattr(predictor_or_name, "use_flanks", None) is False:
-        updates["flank_radius_n"] = 0
-        updates["flank_radius_c"] = 0
+        updates["alanine_pad_flanks"] = False
     elif canonical.partition("-")[0] in ("netmhcpan42", "netmhciipan43"):
         updates["flank_radius_n"], updates["flank_radius_c"] = predictor_or_name.protein_flank_lengths()
+        updates["alanine_pad_flanks"] = predictor_or_name.alanine_pad_flanks
 
     overhangs = getattr(predictor_or_name, "precursor_overhangs", None)
     if overhangs:

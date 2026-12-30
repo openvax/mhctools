@@ -201,6 +201,12 @@ mhctools predict-table --input class1.csv --alleles-column allele \
     --chunk-size 10000 --out comparison.csv
 ```
 
+For these context models, `--alanine-pad-flanks` is on by default. It fills
+only missing positions in flanks shorter than three residues. Use
+`--no-alanine-pad-flanks` for X padding in protein scans or `predict-table`.
+This leaves peptide-only predictors unchanged. For context-aware elution
+and peptide-only binding, select `--predictor netmhciipan43k-el netmhciipan43k-ba-no-flank`.
+
 ```sh
 # Auto-infer natural output fields (mhcflurry emits affinity, presentation,
 # and processing from a single run; calis emits immunogenicity; weirdo emits

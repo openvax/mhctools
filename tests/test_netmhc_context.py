@@ -19,12 +19,15 @@ GPX1 = "GSLRGKVLLIENVASLUGTTVRDYTQMNELQRR"
 
 def test_context_encodes_both_cleavage_boundaries_in_source_order():
     assert netmhc_context(CLASS_I, "LLPLLALL", "VNQHLC") == "ALLALWAAFVNQ"
-    assert netmhc_context(CLASS_II, "L", "LC") == "XXLALWNQHLCX"
-    assert netmhc_context(CLASS_I, "", "") == "XXXALWAAFXXX"
+    assert netmhc_context(CLASS_II, "L", "LC") == "AALALWNQHLCA"
+    assert netmhc_context(CLASS_I, "", "") == "AAAALWAAFAAA"
+    assert netmhc_context(CLASS_II, "L", "LC", alanine_pad_flanks=False) == "XXLALWNQHLCX"
+    assert netmhc_context(CLASS_I, "X", "U") == "AAXALWAAFXAA"
     with pytest.raises(ValueError, match="n_flank"):
         netmhc_context(CLASS_I, "L L", "VNQ")
     assert netmhc_context(CLASS_I, "?U*ALL", "VNQ*?") == "ALLALWAAFVNQ"
-    assert netmhc_context(CLASS_I, "A*L", "V*A") == "XXLALWAAFVXX"
+    assert netmhc_context(CLASS_I, "A*L", "V*A") == "AALALWAAFVAA"
+    assert netmhc_context(CLASS_I, "A*L", "V*A", alanine_pad_flanks=False) == "XXLALWAAFVXX"
     assert netmhc_context(CLASS_I, "BUZ", "JOA") == "XXXALWAAFXXA"
     with pytest.raises(ValueError, match="peptide"):
         netmhc_context(GPX1[12:21], "ALL", "VNQ")
@@ -64,7 +67,7 @@ for pos, row in reversed(list(enumerate(rows, 1))):
             peptide, sequence = row.split()
         assert len(sequence) == 12
         assert sequence[3:9] == peptide[:3] + peptide[-3:]
-        score = {'ALL': 0.12, 'XXL': 0.23, 'XXX': 0.34}.get(sequence[:3], 0.56)
+        score = {'ALL': 0.12, 'AAL': 0.23, 'AAA': 0.34, 'XXL': 0.67, 'XXX': 0.78}.get(sequence[:3], 0.56)
     else:
         assert ('-p' in args if first else args[args.index('-inptype') + 1] == '1')
         peptide, = row.split()
@@ -93,7 +96,7 @@ def test_context_input_formats_duplicate_rows_and_plain_calls(tmp_path, version)
     rows = predictor.predict([peptide] * len(flanks), n_flanks=iter(flanks))
     assert [r.presentation.score for r in rows] == [0.12, 0.23, 0.12, 0.34, 0.23]
     assert [r.presentation.n_flank for r in rows] == flanks
-    assert all(r.presentation.model_name == name + "_context" for r in rows)
+    assert all(r.presentation.model_name == name + "_context_pad_a" for r in rows)
     assert all(r.presentation.software_version == version for r in rows)
     assert all(r.presentation.predictor_version == version for r in rows)
 
@@ -182,6 +185,28 @@ def test_pan_metadata_matches_installed_build(tmp_path, version, radius):
     meta = predictor_metadata(model)
     assert (meta.flank_radius_n, meta.flank_radius_c) == model.protein_flank_lengths() == (radius, radius)
     assert meta.uses_flanking_sequences == model.uses_flanking_sequences
+    assert meta.alanine_pad_flanks is model.alanine_pad_flanks is bool(radius)
+
+
+@pytest.mark.parametrize("cls,version,allele,peptide", [
+    (NetMHCpan42, "4.2f", "HLA-A*02:01", CLASS_I),
+    (NetMHCIIpan43, "4.3k", "DRB1_0101", CLASS_II),
+])
+@pytest.mark.parametrize("pad,fill,score", [(True, "A", 0.23), (False, "X", 0.67)])
+def test_padding_preserves_original_rows_after_deduplication(
+        tmp_path, cls, version, allele, peptide, pad, fill, score):
+    model = cls(alleles=[allele], program_name=context_program(tmp_path, version),
+                mode="elution_score", alanine_pad_flanks=pad)
+    assert predictor_metadata(model).alanine_pad_flanks is pad
+    inputs = dict(peptides=[peptide] * 3, n_flanks=["L", fill * 2 + "L", "Q*L"],
+                  c_flanks=["VNQ"] * 3)
+    preds = [row.presentation for row in model.predict(**inputs)]
+    frame, = model.iter_predict_dataframe(**inputs)
+    assert frame.n_flank.tolist() == [p.n_flank for p in preds] == inputs["n_flanks"]
+    assert frame.presentation.tolist() == [p.score for p in preds] == [score] * 3
+    assert frame.model_name.tolist() == [p.model_name for p in preds]
+    assert preds[1].model_name.endswith("_context")
+    assert preds[0].model_name == preds[2].model_name == preds[1].model_name + "_pad_" + fill.lower()
 
 
 def test_unsupported_context_fails_before_prediction(tmp_path):
@@ -193,6 +218,10 @@ def test_unsupported_context_fails_before_prediction(tmp_path):
         NetMHCpan42(**kwargs).predict([CLASS_I], c_flanks=[])
     with pytest.raises(ValueError, match="context"):
         NetMHCpan42(**kwargs, extra_flags=["-context"])
+    with pytest.raises(TypeError, match="alanine_pad_flanks"):
+        NetMHCpan42(**kwargs, alanine_pad_flanks="False")
+    with pytest.raises(ValueError, match="alanine_pad_flanks"):
+        NetMHCpan42(**kwargs, extra_flags=["-termAcon"])
     for flag in ("-neo", "-pathogen", "-inptype"):
         with pytest.raises(ValueError, match="incompatible"):
             NetMHCpan42(**kwargs, extra_flags=[flag]).predict(CLASS_I, c_flanks=["VNQ"])
@@ -226,13 +255,15 @@ def test_rejects_incomplete_or_misaligned_context_output(tmp_path, fault, reason
     (NetMHCpan42, "netMHCpan-4.2", "HLA-A02:01", 11, "-l"),
     (NetMHCIIpan43, "netMHCIIpan-4.3", "DRB1_0101", 15, "-length"),
 ])
-def test_context_matches_native_fasta(tmp_path, cls, program, allele, length, length_flag):
+@pytest.mark.parametrize("pad", [True, False])
+def test_context_matches_native_fasta(tmp_path, cls, program, allele, length, length_flag, pad):
     require_executable(program, args=("-h",))
     protein = tmp_path / "insulin.fa"
     protein.write_text(f">insulin\n{INSULIN}\n")
-    predictor = cls(alleles=[allele], program_name=program, mode="binding_affinity")
+    predictor = cls(alleles=[allele], program_name=program, mode="binding_affinity", alanine_pad_flanks=pad)
+    padding = ["-termAcon"] if pad else []
     output = subprocess.check_output(
-        [program, "-context", "-BA", "-a", allele, length_flag, str(length), "-f", str(protein)],
+        [program, "-context", *padding, "-BA", "-a", allele, length_flag, str(length), "-f", str(protein)],
         text=True)
     expected = predictor.parse_to_preds_fn(output)
     windows = predictor.predict_proteins({"insulin": INSULIN}, [length])["insulin"]
