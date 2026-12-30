@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.52.37 · 2026-12-30**
+**MHCTools 4.53.0 · 2026-12-30**
 
 ## Composition and occurrence identity
 
@@ -505,9 +505,11 @@ IC50 cohorts can be audited reproducibly before any model scoring.
 
 [Versioned launcher names](predictors/binding.md#compare-netmhcpan-and-netmhciipan-releases)
 and compact names such as `netmhcpan42e` select the same wrapper and patch.
-The command and measurement mode identify each table run. A patch letter must agree
-with the prediction banner. In the local bundle, the unlettered 4.2
-and 4.3 commands matched 4.2c and 4.3k respectively. We compared
+The command, measurement mode and flank setting identify each table run.
+As of 4.53.0 the 4.2 and 4.3 wrappers also read patch letters from the
+cached allele-listing banner for direct binary paths. A patch letter must
+agree with the prediction banner. Unlettered launchers can change with
+the local installation. We compared
 4.2c, 4.2e and 4.2f side by side for class I and 4.3b, 4.3h and 4.3k
 for class II. Regression tests also check the native 3.x
 NetMHCIIpan headers against the same SMAD4 window. Version 3.0 omits
@@ -522,7 +524,68 @@ top binding prediction from PRAME 435-443 to 100-108 in both builds.
 With flanks, the builds shared nine of the ten highest-ranked binding
 predictions. The comparison measures agreement between models on one protein.
 
+## Streaming NetMHC predictions
+
+MHCTools 4.53.0 adds [`iter_predict_dataframe()`](predictors/binding.md#stream-netmhc-scores)
+for class I 4.2 and class II 4.3. The iterator consumes one batch, groups
+identical model inputs, and splits the peptide list among workers. Each worker
+can pass several alleles to one executable. The parser uses column names
+and per-file positions to fill a NumPy array directly. It checks peptides,
+alleles, missing rows and duplicates before restoring the original order.
+Each frame has one row per input occurrence and allele, with EL and BA
+in separate columns. Peak memory depends on batch size and allele count.
+The CLI's `predict-table --chunk-size` batches the regular table annotation
+workflow, retaining its per-row allele selection and output columns.
+
+### Measurements on human PRAME
+
+On a 10-core Apple M1 Pro with 32 GB RAM, we timed one pass per condition
+from the first iterator call through writing Zstandard-compressed Parquet.
+Model construction and readback were outside the timer. The native arm64
+executables returned both BA and EL. Class I used the 2,500 windows of
+lengths 8–12 in the PRAME comparison. Class II used the 2,955 windows of
+lengths 15–20. Each run fit in one 10,000-input batch. We used `HLA-A*02:01`,
+`A*01:01`, `B*07:02`, `B*08:01`, `C*07:01` and `C*07:02` for class I and HLA-DRB1
+alleles 01:01, 03:01, 04:01, 07:01, 11:01 and 15:01 for class II.
+
+| Build | Workers | Pairs per run | Peptide-only pairs/s | Flanked pairs/s |
+|---|---:|---:|---:|---:|
+| NetMHCpan 4.2f | 1 | 15,000 | 655 | 590 |
+| NetMHCpan 4.2f | 4 | 15,000 | 2,333 | 2,205 |
+| NetMHCpan 4.2f | 8 | 15,000 | 3,458 | 3,158 |
+| NetMHCpan 4.2f | 10 | 15,000 | 3,105 | 3,154 |
+| NetMHCpan 4.2c | 8 | 15,000 | 3,741 | 2,734 |
+| NetMHCIIpan 4.3k | 8 | 17,730 | 3,033 | 3,214 |
+
+Eight workers were a good starting point on this machine. Timings vary
+with hardware, concurrent work, peptide lengths and allele count. We also
+verified the 4.2e, 4.3b and 4.3h Linux builds under emulation, excluding
+them from native timing comparisons. For HLA-A*02:01, all five printed
+measurements matched the [PRAME comparison](predictors/prame.md) across
+the 10,000 combinations of peptide, build and flank condition.
+
+A separate memory test cycled three PRAME windows through 1,850,000
+inputs with six alleles, flanks and 4.2f. We checked and released each
+60,000-row frame before reading the next. Across 185 batches the iterator
+returned 11.1 million rows. Peak Python process memory reached 392 MiB
+by batch 10 and 394 MiB by the final batch, excluding child processes.
+This test exercises repeated inputs and output expansion. It does not
+estimate runtime or peak memory for a proteome of distinct peptides.
+
 ## NetMHCpan and NetMHCIIpan protein context
+
+In 4.53.0 `use_flanks=False` and the `-no-flank` spec suffix set both radii
+to zero, even on tables with flanks. The context encoder validates only
+the three nearest external residues on each side, stops at `*` and maps
+`U`, `B`, `Z`, `J` and `O` in those flanks to `X`. Window scans omit
+peptides spanning these residues, `X` or a stop. Tests use the human
+[GPX1 sequence](https://www.uniprot.org/uniprotkb/P07203/entry) around
+selenocysteine 49 to check offsets on both sides of the omitted windows.
+
+As of MHCTools 4.52.38, `predictor_metadata()` reports three residues on
+each side for NetMHCpan 4.2c and later 4.2 builds and NetMHCIIpan 4.3.
+Bare 4.2 names describe the context-capable class. Pass a live instance
+or an exact release to identify 4.2a and 4.2b, which report zero on both sides.
 
 MHCTools 4.52.34 uses [source-protein context](predictors/binding.md#protein-context-for-class-i-and-class-ii)
 for NetMHCpan 4.2c and later 4.2 builds and NetMHCIIpan 4.3 when flanks

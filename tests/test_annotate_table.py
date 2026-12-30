@@ -1128,3 +1128,21 @@ def test_predict_table_cleans_missing_markers_in_alt_tpm_and_reference_peptide(
     assert [row["reference_peptide"] for row in rows] == ["NaN", "NA", "SIINFEKLV"]
     assert [float(row["pres"]) for row in rows] == [0.5, 0.5, 0.9]
     assert seen_calls == [(["SIINFEKLA", "SIINFEKLA"], [None, 12.5])]
+
+
+def test_predict_table_streams_compressed_output_and_discards_partial_results(tmp_path):
+    source, output, info = (tmp_path / name for name in ("in.csv", "out.csv.gz", "info.csv"))
+    source.write_text("sample,peptide\n001,ALWGPDPAAAF\n002,ALWGPDPAAAF\n003,ALWGPDPAAAF\n")
+    args = ["--input", str(source), "--out", str(output), "--predictor", "calis",
+            "--predictor-info", str(info), "--chunk-size"]
+    cli_main([*args, "2"])
+    scored = pd.read_csv(output, dtype={"sample": str})
+    assert scored["sample"].tolist() == ["001", "002", "003"]
+    assert scored.calis_immunogenicity.nunique() == 1
+    assert pd.read_csv(info).predictor.tolist() == ["calis"]
+    previous = output.read_bytes(), info.read_bytes()
+    source.write_text(source.read_text() + "004,too,many\n")
+    for size in ("1", "0", "-1"):
+        with pytest.raises(SystemExit):
+            cli_main([*args, size])
+        assert (output.read_bytes(), info.read_bytes()) == previous

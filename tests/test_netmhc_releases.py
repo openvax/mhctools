@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from mhctools import Panel, annotate_table, predictor_metadata
+from mhctools.cli.annotate_table import main as predict_table
 from mhctools.cli.args import make_mhc_arg_parser, predictors_from_args
 from mhctools.cli.script import main
 from mhctools.parsing import parse_netmhciipan_stdout, parse_netmhciipan_to_preds
@@ -36,14 +37,20 @@ assert not source.is_absolute() and work.samefile(Path.cwd())
 assert list(work.iterdir()) == [work / source] and '-tdir' not in sys.argv
 with (Path(__file__).resolve().parent / 'calls').open('a') as log:
     print(name, work, file=log)
-assert ('-BA' in sys.argv) == first
+context = '-context' in sys.argv
+ba = '-BA' in sys.argv
+print('# Prediction Mode: EL' + ('+BA' if ba else '') + (' with Context' if context else ''))
 allele = 'HLA-A*02:01' if first else 'DRB1_0101'
 print('--------')
-print('Pos MHC Peptide Identity Score_EL %Rank_EL', 'Score_BA Aff(nM) %Rank_BA' if first else '')
+aff = 'Aff(nM)' if first else 'Affinity(nM)'
+print('Pos MHC Peptide Core Identity Score_EL %Rank_EL', f'Score_BA {aff} %Rank_BA' if ba else '')
 print('--------')
-for i, peptide in enumerate(source.read_text().splitlines(), 1):
+for i, row in enumerate(source.read_text().splitlines(), 1):
+    peptide, *rest = row.split()
+    assert bool(rest) == context
     score = 0.12 if version in ('4.2c', '4.3h') else 0.34
-    print(i, allele, peptide, 'Sequence', score, 5, '0.5 200 10' if first else '')
+    binding = '0.6 100 2' if context else '0.5 200 10'
+    print(i, allele, peptide, peptide[:9], 'Sequence', 0.56 if context else score, 5, binding if ba else '')
 """)
     script.chmod(0o700)
     for name in ("netMHCpan-4.2c", "netMHCpan-4.2f", "netMHCIIpan-4.3h",
@@ -53,6 +60,40 @@ for i, peptide in enumerate(source.read_text().splitlines(), 1):
     monkeypatch.setenv("NETMHC_BUNDLE_HOME", str(tmp_path))
     monkeypatch.setenv("MHCTOOLS_DATA_DIR", str(tmp_path / "store"))
     return tmp_path
+
+
+@pytest.mark.parametrize("name,allele,peptide", [
+    ("netmhcpan42f", "HLA-A*02:01", "ALWGPDPAAAF"),
+    ("netmhciipan43k", "HLA-DRB1*01:01", "ALWGPDPAAAFVNQH"),
+])
+def test_flank_policy_separates_runs_and_columns(bundle, name, allele, peptide):
+    df = pd.DataFrame({"peptide": [peptide], "allele": [allele], "n_flank": ["ALL"], "c_flank": ["U"]})
+    specs = [name + suffix for suffix in ("-ba", "-ba-no-flank", "-el", "-el_no_flank")]
+    source, out = bundle / "input.csv", bundle / "result.csv"
+    df.to_csv(source, index=False)
+    predict_table(["--input", str(source), "--alleles-column", "allele",
+                   "--predictor", *specs, "--out", str(out)])
+    result = pd.read_csv(out)
+    assert result[name + "_ba_affinity"].tolist() == [100]
+    assert result[name + "_ba_no_flank_affinity"].tolist() == [200]
+    assert result[name + "_el_presentation"].tolist() == [0.56]
+    assert result[name + "_el_no_flank_presentation"].tolist() == [0.34]
+    assert result.c_flank.tolist() == ["U"]
+    for suffix in ("", "-el", "-ba"):
+        assert predictor_metadata(name + suffix).uses_flanking_sequences
+        assert not predictor_metadata(name + suffix + "-no-flank").uses_flanking_sequences
+    args = ["--predictor", name, name + "-no-flank", "--mhc-alleles", allele]
+    models = predictors_from_args(make_mhc_arg_parser().parse_args(args))
+    assert [m.uses_flanking_sequences for m in models] == [True, False]
+    paired = annotate_table(df, models)
+    assert len([c for c in paired if c.endswith("_presentation")]) == 2
+    frame = next(models[1].iter_predict_dataframe(peptide, n_flanks="ALL"))
+    assert frame.presentation.tolist() == [0.34]
+    assert "n_flank" not in frame
+    if name == "netmhcpan42f":
+        assert frame.native_ba_score.tolist() == [0.5]
+        assert frame.affinity_percentile_rank.tolist() == [10]
+        assert frame.affinity.tolist() == [200]
 
 
 def test_table_compares_versions_and_reuses_one_run_per_release(bundle):

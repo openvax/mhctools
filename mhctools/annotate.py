@@ -199,7 +199,7 @@ def parse_annotation_specs(token, *, device=None, num_workers=None):
     # Resolve only the requested predictor without eagerly importing all 58+
     # non-heavy predictors in the registry.
     from .cli.args import _cls_accepts, _predictor_names, resolve_predictor
-    from .metadata import pan_release
+    from .metadata import pan_spec
 
     parts = [p.strip() for p in str(token).split(":")]
     if len(parts) > 3:
@@ -211,7 +211,7 @@ def parse_annotation_specs(token, *, device=None, num_workers=None):
     explicit_field = parts[2].lower() if len(parts) > 2 and parts[2] else None
 
     available_names = _predictor_names()
-    key, launcher = pan_release(name)
+    key, launcher, use_flanks = pan_spec(name)
     if key not in available_names:
         raise ValueError(
             "Unknown predictor %r. Available: %s"
@@ -234,7 +234,7 @@ def parse_annotation_specs(token, *, device=None, num_workers=None):
 
     # Repeated fields for one release share a run, even though resolving
     # the launcher creates a fresh partial for each spec.
-    factory_id = (id(cls.func), launcher) if launcher else id(cls)
+    factory_id = (id(cls.func), launcher, use_flanks) if launcher or not use_flanks else id(cls)
     setattr(factory, "_mhctools_spec_key", ("cli_predictor", key, factory_id, device, num_workers))
 
     if explicit_field is not None:
