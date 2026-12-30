@@ -26,6 +26,8 @@ from typing import Any
 
 VALID_LICENSE_TIERS = ("builtin", "open", "academic", "dtu", "unlicensed")
 VALID_MHC_CLASSES = ("I", "II", "both", "none")
+PAN_FLANK_LENGTH = 3
+NETMHCPAN42_PEPTIDE_ONLY = ("4.2a", "4.2b")
 
 
 @dataclass(frozen=True)
@@ -147,10 +149,13 @@ def _build_metadata_registry() -> tuple[dict[str, PredictorMetadata], dict[str, 
         ("netmhcpan28", "NetMHCpan28"),
         ("netmhcpan-iedb", "IedbNetMHCpan"),
     ):
+        radius = PAN_FLANK_LENGTH if cli_name.partition("-")[0] == "netmhcpan42" else 0
         _register(
             reg, aliases,
             PredictorMetadata(
                 name=cli_name,
+                flank_radius_n=radius,
+                flank_radius_c=radius,
                 min_peptide_length=8,
                 max_peptide_length=15,
                 is_allele_dependent=True,
@@ -378,10 +383,13 @@ def _build_metadata_registry() -> tuple[dict[str, PredictorMetadata], dict[str, 
         ("netmhciipan43-el", "NetMHCIIpan43_EL"),
         ("netmhciipan-iedb", "IedbNetMHCIIpan"),
     ):
+        radius = PAN_FLANK_LENGTH if cli_name.partition("-")[0] == "netmhciipan43" else 0
         _register(
             reg, aliases,
             PredictorMetadata(
                 name=cli_name,
+                flank_radius_n=radius,
+                flank_radius_c=radius,
                 min_peptide_length=9,
                 max_peptide_length=None,
                 is_allele_dependent=True,
@@ -988,6 +996,8 @@ def predictor_metadata(predictor_or_name: Any) -> PredictorMetadata:
                 f"{', '.join(sorted(_METADATA_BY_NAME))}"
             )
         meta = _METADATA_BY_NAME[canonical]
+        if launcher and launcher.split("-")[1] in NETMHCPAN42_PEPTIDE_ONLY:
+            return replace(meta, name=name.lower(), flank_radius_n=0, flank_radius_c=0)
         return replace(meta, name=name.lower()) if launcher else meta
 
     is_instance = not isinstance(predictor_or_name, type) and not callable(predictor_or_name)
@@ -1015,6 +1025,8 @@ def predictor_metadata(predictor_or_name: Any) -> PredictorMetadata:
     elif getattr(predictor_or_name, "use_flanks", None) is False:
         updates["flank_radius_n"] = 0
         updates["flank_radius_c"] = 0
+    elif canonical.partition("-")[0] in ("netmhcpan42", "netmhciipan43"):
+        updates["flank_radius_n"], updates["flank_radius_c"] = predictor_or_name.protein_flank_lengths()
 
     overhangs = getattr(predictor_or_name, "precursor_overhangs", None)
     if overhangs:

@@ -23,6 +23,8 @@ import pytest
 
 from mhctools import (
     DeepTAP,
+    NetMHCIIpan43,
+    NetMHCpan42,
     Pepsickle,
     PredictorMetadata,
     list_predictor_metadata,
@@ -167,6 +169,29 @@ def test_live_instance_metadata_overrides(tmp_path):
     stub_meta = predictor_metadata(DeepMHCIIproStub())
     assert (stub_meta.flank_radius_n, stub_meta.flank_radius_c) == (0, 0)
     assert stub_meta.uses_flanking_sequences is False
+
+
+@pytest.mark.parametrize("name", [
+    "netmhcpan42", "netmhcpan42-ba", "netmhcpan42-el", "netMHCpan-4.2",
+    "netMHCpan-4.2c", "netmhcpan42f", "netmhcpan_4_2e-el", NetMHCpan42,
+    "netmhciipan43", "netmhciipan43-ba", "netmhciipan43-el", "netMHCIIpan-4.3",
+    "netmhciipan43a", "netMHCIIpan-4.3h", "netmhciipan43k-static-el", NetMHCIIpan43,
+])
+def test_pan_metadata_requests_three_residues_per_side(name):
+    meta = predictor_metadata(name)
+    assert meta.uses_flanking_sequences
+    assert (meta.flank_radius_n, meta.flank_radius_c) == (3, 3)
+
+
+@pytest.mark.parametrize("name", [
+    "netmhcpan28", "netmhcpan3", "netmhcpan4", "netmhcpan41b-el",
+    "netmhcpan42a", "netMHCpan-4.2b-ba", "netmhcpan42b-static-el",
+    "netMHCIIpan-3.2", "netmhciipan4-el",
+])
+def test_earlier_pan_releases_do_not_request_flanks(name):
+    meta = predictor_metadata(name)
+    assert not meta.uses_flanking_sequences
+    assert (meta.flank_radius_n, meta.flank_radius_c) == (0, 0)
 
 
 def test_predictor_metadata_validation_and_registry_copy():
