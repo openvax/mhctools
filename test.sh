@@ -14,7 +14,7 @@
 #   - BLAS/OpenMP thread pinning to 1 per worker.
 #
 # Tunables (env vars):
-#   PER_WORKER_GB            per-worker memory budget in GB (default: 2.0)
+#   PER_WORKER_GB            memory per pytest worker including children (local default 6 + 2 per child, CI 2)
 #   RAM_RESERVE_GB           RAM reserved for OS/apps in GB (default: 4 locally, 0 in CI)
 #   TEST_SH_MIN              floor on workers (default: 1)
 #   TEST_SH_MAX              hard ceiling on workers (default: unset)
@@ -30,10 +30,19 @@ if [[ -n "${MHCTOOLS_TEST_ENV:-}" || -f "$TEST_ENV_FILE" ]]; then
     source "$TEST_ENV_FILE"
 fi
 
-PER_WORKER_GB="${PER_WORKER_GB:-2.0}"
+# Each local worker can retain a model plus a separate backend interpreter.
+# Respect an explicit budget, including in provisioned backend environments.
+export MHCTOOLS_NUM_WORKERS="${MHCTOOLS_NUM_WORKERS:-1}"
 if [[ -n "${CI:-}" || -n "${GITHUB_ACTIONS:-}" ]]; then
+    PER_WORKER_GB="${PER_WORKER_GB:-2.0}"
     RAM_RESERVE_GB="${RAM_RESERVE_GB:-0}"
 else
+    if [[ ! "$MHCTOOLS_NUM_WORKERS" =~ ^[1-9][0-9]*$ ]]; then
+        printf 'MHCTOOLS_NUM_WORKERS must be a positive integer\n' >&2
+        exit 64
+    fi
+    # Estimate 6 GiB for pytest with a loaded model and 2 GiB per child.
+    PER_WORKER_GB="${PER_WORKER_GB:-$((6 + 2 * MHCTOOLS_NUM_WORKERS))}"
     RAM_RESERVE_GB="${RAM_RESERVE_GB:-4}"
 fi
 TEST_SH_MIN="${TEST_SH_MIN:-1}"
@@ -50,6 +59,8 @@ export MKL_NUM_THREADS="${MKL_NUM_THREADS:-1}"
 export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
 export VECLIB_MAXIMUM_THREADS="${VECLIB_MAXIMUM_THREADS:-1}"
 export NUMEXPR_NUM_THREADS="${NUMEXPR_NUM_THREADS:-1}"
+export POLARS_MAX_THREADS="${POLARS_MAX_THREADS:-1}"
+export RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-1}"
 export LOKY_MAX_CPU_COUNT="${LOKY_MAX_CPU_COUNT:-1}"
 
 case "$(uname -s)" in
@@ -129,6 +140,41 @@ available_bytes() {
     esac
 }
 
+# Acquire machine-wide local serialization lock unless in CI, opted out, or nested.
+acquire_local_lock() {
+    if [[ -n "${CI:-}" || -n "${GITHUB_ACTIONS:-}" || "$TEST_SH_ALLOW_CONCURRENT" == "1" ]]; then
+        return 0
+    fi
+    if [[ -n "${OPENVAX_TEST_LOCK_OWNER:-}" ]] && kill -0 "${OPENVAX_TEST_LOCK_OWNER}" 2>/dev/null; then
+        return 0
+    fi
+    exec 9>>"$OPENVAX_TEST_LOCK_FILE"
+    "$PYTHON_BIN" -c '
+import fcntl, os, sys, time
+lock_path, repo, owner = sys.argv[1], sys.argv[2], sys.argv[3]
+fd = 9
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    try:
+        with open(lock_path, "r", errors="replace") as f:
+            holder = f.read().strip() or "unknown"
+    except OSError:
+        holder = "unknown"
+    sys.stderr.write(f"[test.sh] waiting for active local test run ({holder})...\n")
+    sys.stderr.flush()
+    fcntl.flock(fd, fcntl.LOCK_EX)
+os.ftruncate(fd, 0)
+os.lseek(fd, 0, os.SEEK_SET)
+now = time.strftime("%H:%M:%S")
+os.write(fd, f"pid={owner} repo={repo} started={now}\n".encode())
+' "$OPENVAX_TEST_LOCK_FILE" "mhctools" "$$" || return $?
+    export OPENVAX_TEST_LOCK_OWNER="$$"
+}
+
+acquire_local_lock
+
+# Memory and load may have changed while waiting for another suite.
 CPUS=$(cpu_count)
 if [[ -n "${CI:-}" || -n "${GITHUB_ACTIONS:-}" ]]; then
     CPU_CAP=$CPUS
@@ -196,46 +242,17 @@ while (( i < ${#parse_args[@]} )); do
     i=$(( i + 1 ))
 done
 
-# Acquire machine-wide local serialization lock unless in CI, opted out, or nested.
-acquire_local_lock() {
-    if [[ -n "${CI:-}" || -n "${GITHUB_ACTIONS:-}" || "$TEST_SH_ALLOW_CONCURRENT" == "1" ]]; then
-        return 0
-    fi
-    if [[ -n "${OPENVAX_TEST_LOCK_OWNER:-}" ]] && kill -0 "${OPENVAX_TEST_LOCK_OWNER}" 2>/dev/null; then
-        return 0
-    fi
-    exec 9>>"$OPENVAX_TEST_LOCK_FILE"
-    "$PYTHON_BIN" -c '
-import fcntl, os, sys, time
-lock_path, repo, owner = sys.argv[1], sys.argv[2], sys.argv[3]
-fd = 9
-try:
-    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except BlockingIOError:
-    try:
-        with open(lock_path, "r", errors="replace") as f:
-            holder = f.read().strip() or "unknown"
-    except OSError:
-        holder = "unknown"
-    sys.stderr.write(f"[test.sh] waiting for active local test run ({holder})...\n")
-    sys.stderr.flush()
-    fcntl.flock(fd, fcntl.LOCK_EX)
-os.ftruncate(fd, 0)
-os.lseek(fd, 0, os.SEEK_SET)
-now = time.strftime("%H:%M:%S")
-os.write(fd, f"pid={owner} repo={repo} started={now}\n".encode())
-' "$OPENVAX_TEST_LOCK_FILE" "mhctools" "$$" || return $?
-    export OPENVAX_TEST_LOCK_OWNER="$$"
-}
-
-acquire_local_lock
-
 XDIST_FLAGS=()
 if "$PYTHON_BIN" -c "import xdist" 2>/dev/null; then
-    if [[ -z "$CALLER_N" ]]; then
+    # A single slot runs in this interpreter. Honor explicit -n overrides.
+    if [[ -z "$CALLER_N" ]] && (( WORKERS > 1 )); then
         XDIST_FLAGS=(-n "$WORKERS")
     fi
-    if [[ "$CALLER_N" != "0" ]]; then
+    if [[ "$CALLER_N" != "0" && ( -n "$CALLER_N" || "$WORKERS" -gt 1 ) ]]; then
+        case " $* ${PYTEST_ADDOPTS:-} " in
+            *" --dist="*|*" --dist "*|*" -d "*) ;;
+            *) XDIST_FLAGS+=(--dist=loadfile) ;;
+        esac
         case " $* ${PYTEST_ADDOPTS:-} " in
             *" --max-worker-restart"*) ;;
             *) XDIST_FLAGS+=(--max-worker-restart=0) ;;

@@ -19,6 +19,11 @@ def test_runner_propagates_lock_status(tmp_path, lock_status):
     python.write_text(f"#!{sys.executable}\n" + """
 import fcntl, os, sys
 if sys.argv[1:3] == ["-m", "pytest"]:
+    assert "-n" not in sys.argv
+    assert "--max-worker-restart=0" not in sys.argv
+    assert os.environ["MHCTOOLS_NUM_WORKERS"] == "1"
+    assert os.environ["POLARS_MAX_THREADS"] == "1"
+    assert os.environ["RAYON_NUM_THREADS"] == "1"
     assert os.environ["OPENVAX_TEST_LOCK_OWNER"] == str(os.getpid())
     with open(os.environ["OPENVAX_TEST_LOCK_FILE"], "a") as other:
         try:
@@ -36,7 +41,8 @@ else:
     env = dict(os.environ, PYTHON=str(python), LOCK_STATUS=str(lock_status),
                OPENVAX_TEST_LOCK_FILE=str(tmp_path / "test.lock"),
                TEST_SH_ALLOW_CONCURRENT="0", TEST_SH_MAX="1")
-    for name in ("CI", "GITHUB_ACTIONS", "OPENVAX_TEST_LOCK_OWNER", "MHCTOOLS_TEST_ENV"):
+    for name in ("CI", "GITHUB_ACTIONS", "OPENVAX_TEST_LOCK_OWNER", "MHCTOOLS_TEST_ENV",
+                 "MHCTOOLS_NUM_WORKERS", "POLARS_MAX_THREADS", "RAYON_NUM_THREADS"):
         env.pop(name, None)
     result = subprocess.run([str(script)], env=env, cwd=tmp_path,
                             capture_output=True, text=True, timeout=30)
