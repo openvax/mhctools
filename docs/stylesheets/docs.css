@@ -1,29 +1,34 @@
-/* A quiet reading surface for scientific guides and API reference. */
+/* Clean, low-clutter reading surface for mhctools documentation. */
 :root {
-  --md-text-font: "Helvetica Neue", Arial, sans-serif;
-  --md-code-font: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --md-text-font: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --md-code-font: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
 }
 
 body[data-md-color-scheme="default"] {
   --md-default-bg-color: #ffffff;
-  --md-default-fg-color: #263238;
-  --md-default-fg-color--light: #59636b;
-  --md-typeset-a-color: #1769aa;
-  --md-code-bg-color: #f5f7f9;
+  --md-default-fg-color: #1f2933;
+  --md-default-fg-color--light: #52606d;
+  --md-typeset-a-color: #1565c0;
+  --md-code-bg-color: #f6f8fa;
 }
 
+/* Single crisp hairline below the top tabs rather than stacked borders. */
 .md-header {
   box-shadow: none;
-  border-bottom: 1px solid #e2e6ea;
+}
+
+.md-tabs {
+  border-bottom: 1px solid #e4e7eb;
 }
 
 .md-content__inner {
-  max-width: 76ch;
+  max-width: 78ch;
+  padding-top: 0.8rem;
 }
 
 .md-typeset {
-  font-size: 0.85rem;
-  line-height: 1.65;
+  font-size: 0.84rem;
+  line-height: 1.66;
 }
 
 .md-typeset h1,
@@ -31,33 +36,80 @@ body[data-md-color-scheme="default"] {
 .md-typeset h3 {
   color: var(--md-default-fg-color);
   font-weight: 600;
-  letter-spacing: normal;
+  letter-spacing: -0.01em;
 }
 
 .md-typeset h1 {
-  font-size: 1.8rem;
+  font-size: 1.75rem;
+  margin-bottom: 0.9rem;
 }
 
 .md-typeset h2 {
-  font-size: 1.25rem;
+  font-size: 1.22rem;
+  margin-top: 2.1rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid #ebeff3;
 }
 
-/* Inline identifiers read as part of a sentence, rather than little badges. */
+.md-typeset h3 {
+  font-size: 1.02rem;
+  margin-top: 1.4rem;
+}
+
+.md-typeset p {
+  margin-top: 0.65em;
+  margin-bottom: 0.85em;
+}
+
+/* Subtle tint for inline identifiers so commands and fields scan cleanly. */
 .md-typeset :not(pre) > code {
-  background: transparent;
-  border-radius: 0;
-  padding: 0;
-  font-size: 0.88em;
-  color: inherit;
+  background: #f1f4f8;
+  border-radius: 3px;
+  padding: 0.08em 0.32em;
+  font-size: 0.86em;
+  color: #1f2933;
   box-shadow: none;
 }
 
-.md-typeset table:not([class]) {
-  font-size: 0.8rem;
-  line-height: 1.5;
+.md-typeset pre > code {
+  border: 1px solid #e4e8ee;
+  border-radius: 4px;
 }
 
-/* Keep an identifier intact; wide reference tables can scroll. */
+/* Clean, airy tables with subtle header shading. */
+.md-typeset table:not([class]) {
+  font-size: 0.79rem;
+  line-height: 1.5;
+  border: 1px solid #e4e7eb;
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+.md-typeset table:not([class]) th {
+  background: #f7f9fb;
+  color: #1f2933;
+  font-weight: 600;
+  padding: 0.55em 0.8em;
+  border-bottom: 1px solid #d9e0e7;
+}
+
+.md-typeset table:not([class]) td {
+  padding: 0.5em 0.8em;
+  border-top: 1px solid #eef1f5;
+  vertical-align: top;
+}
+
+/* Keep single identifiers intact while allowing comma-separated lists to wrap. */
 .md-typeset table code {
   white-space: nowrap;
+  padding: 0.04em 0.24em;
+}
+
+/* Restrained callouts and collapsible details. */
+.md-typeset .admonition,
+.md-typeset details {
+  box-shadow: none;
+  border-width: 1px;
+  border-left-width: 3px;
+  font-size: 0.82rem;
 }

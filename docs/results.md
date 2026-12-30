@@ -126,27 +126,24 @@ For results from `MultiSample`, use `mhctools.sample_results_dataframe(results)`
 to keep each sample's name. Both functions preserve occurrence order and
 return the same columns for empty batches.
 
-The columns are the same for every predictor, and are defined once as
-`mhctools.pred.COLUMNS`:
+The columns are the same for every predictor (`mhctools.pred.COLUMNS`):
 
-| Column | |
+| Column | Meaning |
 |---|---|
-| `sample_name` | who this was predicted for |
-| `peptide`, `n_flank`, `c_flank` | the peptide and its flanking residues |
-| `source_sequence_name`, `offset` | where it came from, if scanned |
-| `predictor_name`, `predictor_version` | what produced it |
-| `software_version`, `model_name` | predictor software and selected model |
-| `weights_version`, `weights_sha256` | model release and measured weight digest |
-| `allele`, `tcr` | the MHC allele and/or TCR, empty when not applicable |
-| `kind`, `score`, `value`, `percentile_rank` | [the prediction itself](kinds.md) |
-| `measurement_context`, `peptide_input`, `cache_key` | assay context and exact-input identity |
+| `sample_name` | Sample label, if provided |
+| `peptide`, `n_flank`, `c_flank` | Peptide sequence and flanking residues |
+| `source_sequence_name`, `offset` | Source protein name and zero-based offset (when scanned) |
+| `predictor_name`, `predictor_version` | Predictor identifier and combined version string |
+| `software_version`, `model_name` | Predictor software version and selected model/bundle |
+| `weights_version`, `weights_sha256` | Weight release and SHA-256 digest (when available) |
+| `allele`, `tcr` | Canonical MHC allele and/or TCR (empty when inapplicable) |
+| `kind`, `score`, `value`, `percentile_rank` | [Prediction endpoint and values](kinds.md) |
+| `measurement_context`, `peptide_input`, `cache_key` | Assay context, structured input chemistry, and cache identity |
 
-The four [model identity fields](artifacts.md#software-and-weights) also
-travel through Panel, protein scans and JSON round trips. Empty strings
-indicate unavailable information. Existing `predictor_version` values
-remain intact for cache compatibility and can combine several identifiers.
-Use the fields on the prediction to identify a completed batch. A later
-inventory check may see different files.
+The four [model identity fields](artifacts.md#software-and-weights) travel
+through `Panel`, protein scans, and JSON round trips (empty strings denote
+unavailable metadata). Use the fields stored on each prediction to identify a
+completed run, since later inventory checks may see updated files on disk.
 
 ## Ordering and repeated peptides
 

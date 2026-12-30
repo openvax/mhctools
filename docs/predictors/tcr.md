@@ -1,112 +1,92 @@
 # TCR specificity predictors
 
-Predictors of whether a T-cell receptor recognises a peptide-MHC complex. Their
-input is a peptide plus a `TCR` (the CDR loops, optionally V/J genes), not
-an allele, and they emit `pMHC_TCR_binding`, read with `result.tcr_binding`.
+Predictors of whether a T-cell receptor (`TCR`) recognizes a peptide-MHC
+complex. All emit `Kind.pMHC_TCR_binding`, read with `result.tcr_binding`.
 
-| Predictor | Input | Needs |
+| Predictor | Input | Setup |
 |---|---|---|
-| [NetTCR](#nettcr) | `(peptide, TCR)` pairs | `mhctools fetch nettcr --accept-license` (built-in pure-NumPy TFLite runtime) |
-| [Tulip](#tulip) | `(peptide, TCR)` pairs plus the presenting allele | `mhctools fetch tulip` + a TULIP-capable Python (`TULIP_HOME`, `TULIP_PYTHON`) |
-| [MixTCRpred](#mixtcrpred) | TCRs, scored against one fixed pMHC target per model | `pip install "mhctools[mixtcrpred]"` + `mhctools fetch mixtcrpred --accept-license` |
+| [NetTCR](#nettcr) | `(peptide, TCR)` pairs | `mhctools fetch nettcr --accept-license` (pure-NumPy runtime) |
+| [Tulip](#tulip) | `(peptide, TCR)` pairs + MHC allele | `mhctools fetch tulip` + isolated Python 3.11 (`TULIP_PYTHON`) |
+| [MixTCRpred](#mixtcrpred) | TCRs for one fixed pMHC target | `pip install "mhctools[mixtcrpred]"` + `mhctools fetch mixtcrpred --accept-license` |
 
-NetTCR and Tulip take explicit pairs through `predict_pairs()` or every
-peptide-by-TCR combination through `predict(peptides, tcrs)`. They have no
-`--mhc-predictor` name on the command line, because the input does not fit that
-interface; MixTCRpred has its own `mhctools mixtcrpred` subcommand.
+Because TCR models take receptor sequences rather than alleles alone, they do
+not use `mhctools --predictor`; MixTCRpred provides its own
+`mhctools mixtcrpred` subcommand.
 
 ## NetTCR
 
-[NetTCR](#nettcr) predicts whether a paired αβ T-cell receptor recognises a (class-I)
-peptide. Unlike the MHC-ligand predictors, its input is a peptide plus a `TCR`
-(the six CDR loops), not an allele, and it emits the `pMHC_TCR_binding` kind.
+NetTCR 2.2 (academic/non-commercial) scores whether a paired αβ TCR (all six
+CDR loops) recognizes a class I peptide. mhctools evaluates the ~8 MB TFLite
+pan ensemble **in-process in pure NumPy** on Python 3.11-3.14 with no
+TensorFlow or LiteRT dependency.
 
-NetTCR ships its pretrained weights in its git repository as small TFLite
-models. This wrapper runs the pan cross-validation ensemble in-process through
-mhctools's built-in pure-NumPy TFLite evaluator — it needs neither NetTCR's
-conda environment nor TensorFlow or LiteRT, and runs natively on Python
-3.11–3.14 ([#651](https://github.com/openvax/mhctools/issues/651)).
+```sh
+mhctools fetch nettcr --accept-license
+```
 
 ```python
 from mhctools import NetTCR, TCR
 
-NetTCR.fetch(accept_license=True)  # downloads only the ~8 MB pan ensemble
-predictor = NetTCR()   # resolves NETTCR_DIR / ~/NetTCR-2.2
+predictor = NetTCR()  # resolves NETTCR_DIR, ~/NetTCR-2.2, or fetched snapshot
 tcr = TCR(
     cdr1a="NSASQS", cdr2a="VYSSG", cdr3a="VVEGDKVI",
-    cdr1b="MGHRA", cdr2b="YSYEKL", cdr3b="ASSHSGYEQF", name="clone1")
+    cdr1b="MGHRA", cdr2b="YSYEKL", cdr3b="ASSHSGYEQF",
+    name="clone1",
+)
 
 # Score explicit (peptide, TCR) pairs...
 results = predictor.predict_pairs([("LLWNGPMAV", tcr)])
-results[0].tcr_binding.score        # ensemble-mean recognition probability
+results[0].tcr_binding.score
 
 # ...or every peptide x TCR combination.
-results = predictor.predict(["LLWNGPMAV", "GILGFVFTL"], [tcr])
+grid = predictor.predict(["LLWNGPMAV", "GILGFVFTL"], [tcr])
 ```
 
 ## Tulip
 
-```python
-from mhctools import Tulip, TCR
+[TULIP-TCR](https://github.com/barthelemymp/TULIP-TCR) (GPL-3.0) predicts
+class I `(peptide, TCR, MHC)` recognition from paired CDR3 loops and an MHC
+allele. Because upstream is GPL-3.0 and pins `transformers==4.32.1`, mhctools
+vendors none of it and runs upstream `predict.py` out of process in an isolated
+Python 3.11 environment (`TULIP_PYTHON` and optional `TULIP_HOME`;
+`scripts/setup_tulip_env.sh` creates this venv from a source checkout).
 
-tcr = TCR(cdr3a="CAGASGNTGKLIF", cdr3b="CASSIRASYEQYF", name="clone1")
-Tulip.fetch()                             # pinned code, tokenizers, and weights
-predictor = Tulip()                       # also needs a TULIP-capable Python
-results = predictor.predict(["GILGFVFTL"], [tcr], mhc="HLA-A*02:01")
-results[0].preds[0].score                 # higher = more likely binding
+```sh
+mhctools fetch tulip
 ```
 
-[TULIP-TCR](https://github.com/barthelemymp/TULIP-TCR) is GPLv3 and pinned
-to `transformers==4.32.1`; mhctools is Apache-2.0 and depends on neither torch
-nor transformers. The [Tulip](#tulip) wrapper therefore vendors none of TULIP. It runs
-an upstream checkout out-of-process, in an isolated interpreter, via TULIP's own
-`predict.py`. `mhctools fetch tulip` obtains the tested code, tokenizers, and
-weights; `scripts/setup_tulip_env.sh` can build the separate runtime.
+```python
+from mhctools import TCR, Tulip
 
-You may instead provide your own checkout and interpreter:
-
-- `TULIP_HOME`: a clone of TULIP-TCR (provides `predict.py`, `src/`,
-  tokenizers, and the released `model_weights/`);
-- `TULIP_PYTHON`: an isolated Python 3.11 interpreter with `torch` and
-  `transformers==4.32.1`. Python 3.11 specifically, so `tokenizers` installs
-  from a prebuilt wheel and needs no Rust toolchain.
+tcr = TCR(cdr3a="CAGASGNTGKLIF", cdr3b="CASSIRASYEQYF", name="clone1")
+predictor = Tulip()
+results = predictor.predict(["GILGFVFTL"], [tcr], mhc="HLA-A*02:01")
+results[0].tcr_binding.score
+```
 
 ## MixTCRpred
 
-Each child process has a one-hour time limit. Set `subprocess_timeout` in
-Python or `--subprocess-timeout` on the CLI to change the limit in seconds.
-The value must be positive and finite.
+MixTCRpred (academic/non-commercial code; CC-BY-4.0 Zenodo checkpoints) scores
+paired TCRs (CDR3α/β plus optional V/J genes) against one **fixed** pMHC
+target per checkpoint. Its catalog contains 146 models (43 marked
+high-confidence) spanning human and mouse class I and II targets.
 
-[MixTCRpred](#mixtcrpred) has a different, deliberately explicit shape: each checkpoint is
-trained for one fixed peptide/MHC target. Its catalog currently contains 146
-models (43 marked high-confidence by upstream), spanning human/mouse class I
-and II targets.
-
-The input `TCR` stores paired CDR3s and optional `trav`, `traj`, `trbv`, and
-`trbj` assignments. Released models use CDR3alpha/beta plus CDR1/2 derived from
-the V genes; J assignments are accepted and QC-reported but are not network
-inputs.
-
-Each checkpoint is about 31.8 MB. The immutable Zenodo record contains 146
-checkpoints totaling 4.64 GB (4.33 GiB); the 43 high-confidence checkpoints
-total 1.37 GB (1.27 GiB). To avoid turning every mhctools installation into a
-multi-gigabyte download, the pinned upstream artifact includes its two bundled
-reference checkpoints, and additional models are fetched individually with
-bounded retries, atomic installation, and checksum verification.
+Only two reference checkpoints ship with the initial fetch; download individual
+target checkpoints (~32 MB each) as needed:
 
 ```sh
 pip install "mhctools[mixtcrpred]"
 mhctools fetch mixtcrpred --accept-license
 mhctools ls mixtcrpred --models --high-confidence
 mhctools fetch mixtcrpred --model A0201_GILGFVFTL
+
 mhctools mixtcrpred --model A0201_GILGFVFTL \
-  --input paired-tcrs.csv --out scored-tcrs.csv
+    --input paired-tcrs.csv --out scored-tcrs.csv
 ```
 
 ```python
 from mhctools import MixTCRpred, TCR
 
-models = MixTCRpred.catalog()
 target = MixTCRpred.resolve_model("GILGFVFTL", "HLA-A*02:01")
 predictor = MixTCRpred(target.name)
 tcr = TCR(
@@ -114,30 +94,19 @@ tcr = TCR(
     trav="TRAV27", traj="TRAJ42", trbv="TRBV19", trbj="TRBJ2-6",
 )
 prediction = predictor.predict_tcrs([tcr])[0]
-prediction.score
-prediction.percentile_rank
+prediction.score, prediction.percentile_rank
 ```
 
-`annotate_dataframe()` and the CSV command retain the original table and add
-the raw score, percentile rank, fixed target metadata, corrected V/J names,
-V-derived CDR1/2 loops, and upstream-equivalent QC warning.
+Key notes:
 
-Four catalog checkpoints in the pinned upstream revision target a non-specific
-MHC haplotype, allele group, or serotype rather than a single canonical allele
-(`H-2q_GPEGAQGPRGEPGTP`, `B08_QIKVRVDMV`, `DQA01_LLEFYLAMPFATP`, and
-`DQ2_PQPELPYPQPE`). mhctools never relabels them by choosing representative
-alleles and excludes them from `MixTCRpred.catalog()` and
-`MixTCRpred.resolve_model()`. Inspect them through
-`MixTCRpred.non_specific_catalog()` or
-`mhctools ls mixtcrpred --models --non-specific`; running or fetching them
-requires explicit opt-in (`allow_non_specific_target=True` /
-`--allow-non-specific`), reports `mhc_dependence="mhc_group"`, and leaves
-`Prediction.allele` empty.
-
-MixTCRpred code is academic/non-commercial and fetched directly from its
-original repository only after explicit acceptance. Optional checkpoints come
-from the authors' immutable CC-BY-4.0 Zenodo record and are checksum-verified
-before use.
-
-As with any PyTorch checkpoint, explicit overrides and user-managed model files
-must come from a trusted source, because loading can execute serialized code.
+- **Subprocess timeout**: child processes default to a 1-hour timeout
+  (`subprocess_timeout=` in Python or `--subprocess-timeout` on the CLI).
+- **Table annotation**: `annotate_dataframe()` and `mhctools mixtcrpred` keep
+  original columns and append score, percentile rank, fixed target metadata,
+  normalized V/J names, V-derived CDR1/2 loops, and QC warnings.
+- **Non-specific MHC targets**: four catalog checkpoints target a haplotype or
+  serotype rather than a single allele; inspect them via
+  `MixTCRpred.non_specific_catalog()` and opt in explicitly with
+  `allow_non_specific_target=True` (`--allow-non-specific`).
+- **Checkpoint safety**: PyTorch checkpoints can execute serialized code on
+  load; only use verified Zenodo downloads or trusted local files.
