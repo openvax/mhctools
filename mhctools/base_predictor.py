@@ -101,7 +101,8 @@ def _peptide_contexts(
         peptide_lengths,
         flank_length=0,
         n_flank_length=None,
-        c_flank_length=None):
+        c_flank_length=None,
+        skip_residues=frozenset()):
     if n_flank_length is None:
         n_flank_length = flank_length
     if c_flank_length is None:
@@ -113,6 +114,8 @@ def _peptide_contexts(
         for peptide_length in peptide_lengths:
             for i in range(len(sequence) - peptide_length + 1):
                 peptide = sequence[i:i + peptide_length]
+                if skip_residues and not skip_residues.isdisjoint(peptide):
+                    continue
                 if n_flank_length or c_flank_length:
                     n_flank = sequence[max(0, i - n_flank_length):i]
                     c_flank = sequence[
@@ -136,6 +139,7 @@ class BasePredictor:
     Base class for all MHC binding predictors.
     """
     uses_flanking_sequences = False
+    skip_window_residues = frozenset()
     flank_length = 15
     n_flank_length = None
     c_flank_length = None
@@ -399,7 +403,8 @@ class BasePredictor:
             sequence_dict,
             peptide_lengths,
             n_flank_length=n_flank_length,
-            c_flank_length=c_flank_length)
+            c_flank_length=c_flank_length,
+            skip_residues=self.skip_window_residues)
 
         reference_peptides = sequence_list(reference_peptides)
         if self.uses_flanking_sequences:
@@ -625,7 +630,8 @@ class BasePredictor:
 
         peptide_lengths = self._check_peptide_lengths(peptide_lengths)
 
-        contexts = _peptide_contexts(sequence_dict, peptide_lengths)
+        contexts = _peptide_contexts(
+            sequence_dict, peptide_lengths, skip_residues=self.skip_window_residues)
         peptide_set = {context.peptide for context in contexts}
         peptide_to_contexts = defaultdict(list)
         for context in contexts:

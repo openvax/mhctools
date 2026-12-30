@@ -710,7 +710,8 @@ class BaseCommandlinePredictor(BasePredictor):
                 kwargs["allele_normalizer"] = self._normalize_native_output
         return parser(**kwargs)
 
-    def _restore_requested_identities(self, predictions, alleles, allele_cli_names):
+    def requested_allele_identities(self, alleles, allele_cli_names):
+        """Map each native output identity to its requested allele names."""
         requests = defaultdict(list)
         for allele in alleles:
             native = self._cli_allele_name(allele, allele_cli_names)
@@ -720,6 +721,10 @@ class BaseCommandlinePredictor(BasePredictor):
                 model_identity = self._normalize_native_output(native)
             if allele not in requests[model_identity]:
                 requests[model_identity].append(allele)
+        return requests
+
+    def _restore_requested_identities(self, predictions, alleles, allele_cli_names):
+        requests = self.requested_allele_identities(alleles, allele_cli_names)
         restored = []
         for prediction in predictions:
             for allele in requests.get(prediction.allele, [prediction.allele]):

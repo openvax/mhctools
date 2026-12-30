@@ -78,7 +78,9 @@ We used the Darwin arm64 builds and UniProt sequence version 1 (509 residues).
 For each window the flanked run uses up to three native residues on either
 side, with missing terminal positions padded by the [context adapter](binding.md#protein-context-for-class-i-and-class-ii).
 Omit both flank arguments for the plain run. Passing two empty strings
-requests padded context.
+requests padded context. From 4.53.0, you can also keep the same inputs and
+set `use_flanks=False` on the plain model or use
+[`-no-flank` on a shared CSV](binding.md#compare-netmhcpan-and-netmhciipan-releases).
 
 ```python
 from pathlib import Path

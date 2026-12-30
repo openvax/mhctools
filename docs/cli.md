@@ -161,9 +161,15 @@ to each predictor.
 
 The input CSV must have unique column names and the same number of fields
 in every record. Quote cells containing commas or line breaks. An empty field
-still needs its delimiter. The command checks the table before running any
-predictor or writing either output. A quoted empty field in a single-column
-CSV keeps its row. Physical blank lines are skipped.
+still needs its delimiter. A quoted empty field in a single-column CSV
+keeps its row. Physical blank lines are skipped.
+
+By default the CLI validates the entire CSV before scoring. For large
+tables, `--chunk-size 10000` validates and annotates up to 10,000 rows at
+a time. Each batch uses its own allele union and predictor instances.
+If a later batch fails, the CLI discards the staged outputs. For compact
+per-allele columns and reusable models, use the
+[NetMHC streaming API](predictors/binding.md#stream-netmhc-scores).
 
 Use separate paths for `--input`, `--out` and `--predictor-info`. The
 `--overwrite` flag applies only to existing columns. The CLI finishes
@@ -185,7 +191,15 @@ predictors work without alleles. For NetMHCpan and NetMHCIIpan, pass the
 actual column name, for example `--alleles-column allele`. One cell may
 contain multiple alleles. Use one per row for a matched comparison.
 For the effect of including `n_flank` and `c_flank`, see the
-[PRAME comparison](predictors/prame.md).
+[PRAME comparison](predictors/prame.md). To score the same table with
+and without those columns, append `-no-flank` or `_no_flank` to the second
+spec. This works for NetMHCpan 4.2 and NetMHCIIpan 4.3.
+
+```sh
+mhctools predict-table --input class1.csv --alleles-column allele \
+    --predictor netmhcpan42f-ba netmhcpan42f-ba-no-flank \
+    --chunk-size 10000 --out comparison.csv
+```
 
 ```sh
 # Auto-infer natural output fields (mhcflurry emits affinity, presentation,

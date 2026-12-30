@@ -731,6 +731,50 @@ def validate_netmhcpan_mode(header_fields, mode):
         raise ValueError(f"NetMHCpan output lacks requested {mode} columns")
 
 
+def parse_pan_columns(
+        stdout, allele_normalizer, *, peptides, allele_indices, scores, seen, mhc_class):
+    """Fill one file's slice of the modern pan score matrix in input order.
+
+    Each native row contains both kinds when -BA is enabled. Keep printed
+    scores and ranks at full precision, including uncalibrated missing ranks.
+    """
+    check_stdout_error(stdout, "NetMHCpan" if mhc_class == "I" else "NetMHCIIpan")
+    header = _find_header_fields(stdout) or []
+    names = ["Score_EL", "%Rank_EL"]
+    if scores.shape[-1] == 5:
+        names.extend(["Score_BA", "%Rank_BA", "Aff(nM)" if mhc_class == "I" else "Affinity(nM)"])
+    if header[:3] != ["Pos", "MHC", "Peptide"] or not set(names).issubset(header):
+        raise ValueError(f"Missing expected NetMHC columns in {header!r}")
+    columns = [header.index(name) for name in names]
+    last = max(columns)
+    aliases = {}
+    for fields in split_stdout_lines(stdout):
+        index = int(fields[0]) - 1
+        if (len(fields) <= last or not 0 <= index < len(peptides)
+                or fields[2] != peptides[index]):
+            raise ValueError(f"Unexpected NetMHC row at position {index + 1}: {fields[:3]}")
+        name = fields[1]
+        if name not in aliases:
+            aliases[name] = allele_indices.get(allele_normalizer(name))
+            if not aliases[name]:
+                raise ValueError(f"Unexpected NetMHC allele {name!r}")
+        values = [float(fields[columns[0]]), _safe_rank(fields, columns[1])]
+        if len(columns) == 5:
+            values.extend([float(fields[columns[2]]), _safe_rank(fields, columns[3]),
+                           float(fields[columns[4]])])
+            if not math.isfinite(values[2]) or not math.isfinite(values[4]) or values[4] <= 0:
+                raise ValueError(f"Invalid NetMHC binding measurement at position {index + 1}")
+        if not math.isfinite(values[0]):
+            raise ValueError(f"Invalid NetMHC presentation score at position {index + 1}")
+        for j in aliases[name]:
+            if seen[index, j]:
+                raise ValueError(f"Duplicate NetMHC position {index + 1} for {name}")
+            scores[index, j] = values
+            seen[index, j] = True
+    read_version = netmhcpan_version_from_banner if mhc_class == "I" else netmhciipan_version_from_banner
+    return read_version(stdout)
+
+
 def _parse_netmhcpan_rows(
         stdout,
         predictor_name="netMHCpan",
