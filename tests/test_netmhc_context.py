@@ -3,6 +3,7 @@
 import subprocess
 import sys
 
+import pandas as pd
 import pytest
 
 from mhctools import NetMHCpan41, NetMHCpan42, NetMHCIIpan43, Panel, netmhc_context, predictor_metadata
@@ -12,6 +13,8 @@ from .common import require_executable
 INSULIN = "ALLALWGPDPAAAFVNQHLCG"
 CLASS_I = "ALWGPDPAAAF"
 CLASS_II = "ALWGPDPAAAFVNQH"
+# Human glutathione peroxidase 1, UniProt P07203 residues 33-65, Sec49.
+GPX1 = "GSLRGKVLLIENVASLUGTTVRDYTQMNELQRR"
 
 
 def test_context_encodes_both_cleavage_boundaries_in_source_order():
@@ -20,6 +23,11 @@ def test_context_encodes_both_cleavage_boundaries_in_source_order():
     assert netmhc_context(CLASS_I, "", "") == "XXXALWAAFXXX"
     with pytest.raises(ValueError, match="n_flank"):
         netmhc_context(CLASS_I, "L L", "VNQ")
+    assert netmhc_context(CLASS_I, "?U*ALL", "VNQ*?") == "ALLALWAAFVNQ"
+    assert netmhc_context(CLASS_I, "A*L", "V*A") == "XXLALWAAFVXX"
+    assert netmhc_context(CLASS_I, "BUZ", "JOA") == "XXXALWAAFXXA"
+    with pytest.raises(ValueError, match="peptide"):
+        netmhc_context(GPX1[12:21], "ALL", "VNQ")
 
 
 def context_program(tmp_path, version, fault=None):
@@ -34,6 +42,7 @@ first = version.startswith('4.2')
 print('#', 'NetMHCpan' if first else 'NetMHCIIpan', 'version', version)
 if '-listMHC' in args or '-list' in args:
     print('HLA-A02:01' if first else 'DRB1_0101')
+    print('HLA-B07:02' if first else 'DRB1_0401')
     sys.exit()
 allele = args[args.index('-a') + 1]
 rows = Path(args[args.index('-f') + 1]).read_text().splitlines()
@@ -46,7 +55,7 @@ for pos, row in reversed(list(enumerate(rows, 1))):
     if context:
         assert '-p' not in args and args.count('-inptype') == 1
         inptype = args[args.index('-inptype') + 1]
-        if version == '4.3e':
+        if not first and version < '4.3j':
             assert inptype == '1'
             peptide, target, sequence = row.split()
             assert float(target) == -1
@@ -62,13 +71,15 @@ for pos, row in reversed(list(enumerate(rows, 1))):
         score = 0.45
     if fault == 'missing' and pos == 2:
         continue
-    print(1 if fault == 'duplicate' else pos, allele, peptide, peptide[:9], 'Sequence', score, '1.0')
+    for name in reversed(allele.split(',')):
+        rank = 'NA' if name in ('HLA-B07:02', 'DRB1_0401') else '1.0'
+        print(1 if fault == 'duplicate' else pos, name, peptide, peptide[:9], 'Sequence', score, rank)
 """)
     executable.chmod(0o700)
     return str(executable)
 
 
-@pytest.mark.parametrize("version", ["4.2c", "4.2e", "4.3e", "4.3j", "4.3k"])
+@pytest.mark.parametrize("version", ["4.2c", "4.2e", "4.2f", "4.3b", "4.3e", "4.3h", "4.3j", "4.3k"])
 def test_context_input_formats_duplicate_rows_and_plain_calls(tmp_path, version):
     if version.startswith("4.2"):
         cls, allele, peptide, name = NetMHCpan42, "HLA-A*02:01", CLASS_I, "netmhcpan"
@@ -76,6 +87,7 @@ def test_context_input_formats_duplicate_rows_and_plain_calls(tmp_path, version)
         cls, allele, peptide, name = NetMHCIIpan43, "HLA-DRB1*01:01", CLASS_II, "netmhciipan"
     predictor = cls(alleles=[allele], program_name=context_program(tmp_path, version),
                     mode="elution_score")
+    assert predictor.predictor_version == version
     predictor.max_peptides_per_file = 2
     flanks = ["ALL", "L", "LLALL", "", "L"]
     rows = predictor.predict([peptide] * len(flanks), n_flanks=iter(flanks))
@@ -93,6 +105,74 @@ def test_context_input_formats_duplicate_rows_and_plain_calls(tmp_path, version)
     assert refs[peptide].presentation.model_name == name
     assert refs[peptide].presentation.score == 0.45
     assert [r.presentation.score for r in predictor.predict([peptide, peptide])] == [0.45, 0.45]
+
+
+@pytest.mark.parametrize("cls,version,allele,length", [
+    (NetMHCpan42, "4.2f", "HLA-A*02:01", 9),
+    (NetMHCIIpan43, "4.3k", "DRB1_0101", 15),
+])
+@pytest.mark.parametrize("use_flanks", [True, False])
+def test_selenoprotein_keeps_original_coordinates(tmp_path, cls, version, allele, length, use_flanks):
+    model = cls(alleles=[allele], program_name=context_program(tmp_path, version),
+                mode="elution_score", use_flanks=use_flanks)
+    rows = model.predict_proteins({"GPX1": GPX1 + "*"}, [length])["GPX1"]
+    offsets = list(range(17 - length)) + list(range(17, len(GPX1) - length + 1))
+    assert [(r.offset, r.peptide) for r in rows] == [(i, GPX1[i:i + length]) for i in offsets]
+    assert model.protein_flank_lengths() == ((3, 3) if use_flanks else (0, 0))
+    if use_flanks:
+        assert rows[offsets.index(17)].presentation.n_flank == "SLU"
+        assert rows[-1].presentation.c_flank == "*"
+    else:
+        assert all(r.presentation.score == 0.45 for r in rows)
+        assert model.predict(CLASS_II, n_flanks=["ALL"])[0].presentation.score == 0.45
+
+
+@pytest.mark.parametrize("version", ["4.2f", "4.3b", "4.3k"])
+def test_columnar_batches_preserve_duplicates_and_context(tmp_path, version):
+    cls, allele = (NetMHCpan42, "HLA-A02:01") if version == "4.2f" else (NetMHCIIpan43, "DRB1_0101")
+    model = cls(alleles=[allele], program_name=context_program(tmp_path, version), mode="elution_score")
+    model.max_peptides_per_file = 2
+    flanks = ["ALL", "L", "LLALL", "", "L", "ALL"]
+    consumed = []
+
+    def peptides():
+        for i in range(len(flanks)):
+            consumed.append(i)
+            yield CLASS_II
+
+    stream = model.iter_predict_dataframe(peptides(), n_flanks=iter(flanks), chunk_size=4)
+    first = next(stream)
+    assert consumed == list(range(4))
+    last, = stream
+    assert len(last) == 2
+    result = pd.concat([first, last])
+    assert result.input_index.tolist() == list(range(6))
+    assert result.n_flank.tolist() == flanks
+    assert result.presentation.tolist() == [0.12, 0.23, 0.12, 0.34, 0.23, 0.12]
+    assert result.presentation_percentile_rank.tolist() == [1.0] * 6
+    assert set(result.software_version) == set(result.predictor_version) == {version}
+    assert "affinity" not in result
+    assert list(model.iter_predict_dataframe([])) == []
+    for size in (True, 1.5, 0, -1):
+        with pytest.raises(ValueError, match="chunk_size"):
+            next(model.iter_predict_dataframe(CLASS_II, chunk_size=size))
+    for values in ([], ["ALL", "L"]):
+        with pytest.raises(ValueError, match="one entry per peptide"):
+            list(model.iter_predict_dataframe(CLASS_II, n_flanks=values, chunk_size=1))
+
+
+@pytest.mark.parametrize("cls,version,alleles", [
+    (NetMHCpan42, "4.2f", ["HLA-A*02:01", "HLA-B*07:02"]),
+    (NetMHCIIpan43, "4.3k", ["HLA-DRB1*01:01", "HLA-DRB1*04:01"]),
+])
+def test_columnar_native_allele_order_and_missing_ranks(tmp_path, cls, version, alleles):
+    model = cls(alleles=alleles, program_name=context_program(tmp_path, version),
+                mode="elution_score", num_workers=1)
+    frame, = model.iter_predict_dataframe([CLASS_II] * 2, n_flanks=["L", "ALL"])
+    assert frame.input_index.tolist() == [0, 0, 1, 1]
+    assert frame.allele.tolist() == alleles * 2
+    assert frame.presentation.tolist() == [0.23, 0.23, 0.12, 0.12]
+    assert frame.presentation_percentile_rank.isna().tolist() == [False, True] * 2
 
 
 @pytest.mark.parametrize("version,radius", [("4.2a", 0), ("4.2b", 0), ("4.2c", 3), ("4.3k", 3)])
@@ -137,6 +217,8 @@ def test_rejects_incomplete_or_misaligned_context_output(tmp_path, fault, reason
     predictor = NetMHCpan42(alleles=["HLA-A*02:01"], program_name=program, mode="elution_score")
     with pytest.raises(ValueError, match=reason):
         predictor.predict([CLASS_I, CLASS_I], n_flanks=["ALL", "L"])
+    with pytest.raises(ValueError, match=reason):
+        next(predictor.iter_predict_dataframe([CLASS_I, CLASS_I], n_flanks=["ALL", "L"]))
 
 
 @pytest.mark.requires_external_tool
@@ -154,6 +236,14 @@ def test_context_matches_native_fasta(tmp_path, cls, program, allele, length, le
         text=True)
     expected = predictor.parse_to_preds_fn(output)
     windows = predictor.predict_proteins({"insulin": INSULIN}, [length])["insulin"]
+    frame = pd.concat(predictor.iter_predict_dataframe(
+        (r.peptide for r in windows), n_flanks=(r.presentation.n_flank for r in windows),
+        c_flanks=(r.presentation.c_flank for r in windows), chunk_size=5))
+    assert frame.peptide.tolist() == [r.peptide for r in windows]
+    assert frame.presentation.tolist() == [r.presentation.score for r in windows]
+    assert frame.presentation_percentile_rank.tolist() == [r.presentation.percentile_rank for r in windows]
+    assert frame.affinity.tolist() == [r.affinity.value for r in windows]
+    assert frame.affinity_percentile_rank.tolist() == [r.affinity.percentile_rank for r in windows]
     assert len(windows) == len(INSULIN) - length + 1
     assert len(expected) == 2 * len(windows)
     for native in expected:

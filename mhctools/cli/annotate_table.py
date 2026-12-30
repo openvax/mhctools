@@ -26,12 +26,8 @@ from .outputs import staged_outputs, validate_output_paths
 from .help import HelpArgumentParser as ArgumentParser
 
 from ..annotation_fields import output_field_tokens
-from ..logging import get_logger
 from .args import _cls_accepts, _complete_predictor_names, _parse_num_workers, resolve_predictor
 from .errors import CLI_ERROR_TYPES, predictor_error_message
-
-
-logger = get_logger(__name__)
 
 
 def make_arg_parser():
@@ -50,6 +46,10 @@ def make_arg_parser():
         "--out",
         required=True,
         help="Output CSV path (compression inferred from extension).")
+    parser.add_argument(
+        "--chunk-size",
+        type=int,
+        help="Process at most this many CSV rows at once. By default score the entire table together.")
     parser.add_argument(
         "--peptide-column",
         default="peptide",
@@ -76,7 +76,8 @@ def make_arg_parser():
             "(expanding multi-output predictors like mhcflurry or netmhcpan42 "
             "into all of their default columns in a single run). FIELD is one "
             "of: %s. Compare exact releases with 'netmhcpan42c-el netmhcpan42f-el' "
-            "or 'netmhciipan43h netmhciipan43k'. "
+            "or 'netmhciipan43h netmhciipan43k'. Append -no-flank to ignore "
+            "n_flank and c_flank, e.g. 'netmhcpan42f-ba netmhcpan42f-ba-no-flank'. "
             "Other examples include 'calis weirdo', 'mhcflurry', or "
             "'netmhcpan42-ba:netmhcpan4.2.ba:affinity'."
             % ", ".join(output_field_tokens())))
@@ -144,7 +145,7 @@ def _format_prediction_columns(dataframe, specs):
     return output
 
 
-def read_prediction_table(path):
+def prediction_batches(path, chunk_size):
     """Read text cells without allowing pandas to infer an index from extra fields."""
     import pandas as pd
 
@@ -163,6 +164,7 @@ def read_prediction_table(path):
             if len(set(header)) != len(header):
                 raise ValueError(f"{path}: duplicate CSV column names")
             rows = []
+            yielded = False
             for row in reader:
                 if not row:
                     continue
@@ -170,16 +172,59 @@ def read_prediction_table(path):
                     raise ValueError(
                         f"Expected {len(header)} fields in line {reader.line_num}, saw {len(row)}")
                 rows.append(row)
+                if len(rows) == chunk_size:
+                    yield pd.DataFrame(rows, columns=header, dtype=str)
+                    rows = []
+                    yielded = True
+            if rows or not yielded:
+                yield pd.DataFrame(rows, columns=header, dtype=str)
         except csv.Error as error:
             raise ValueError(f"{path}: invalid CSV at line {reader.line_num}: {error}") from error
-    return pd.DataFrame(rows, columns=header, dtype=str)
+
+
+def annotate_prediction_batch(df, args, specs):
+    """Preserve input cells verbatim while interpreting missing predictor inputs."""
+    from .._validation import is_missing_csv_marker
+    from ..annotate import annotate_table
+
+    inputs = df.copy(deep=False)
+    consumed_columns = {
+        args.peptide_column,
+        args.alleles_column,
+        "n_flank",
+        "c_flank",
+        "reference_peptide",
+        "variant_position",
+        "abundance",
+        "peptide_tpm",
+        "tpm",
+        "alt_tpm",
+        "tcr",
+    }
+    prediction_inputs = {col for col in consumed_columns if col and col in df.columns}
+    for column in prediction_inputs:
+        inputs[column] = df[column].map(
+            lambda value: None if is_missing_csv_marker(value) else value
+        )
+    annotated = annotate_table(
+        inputs,
+        specs,
+        peptide_column=args.peptide_column,
+        allele_column=args.alleles_column,
+        overwrite=args.overwrite)
+    outputs = {spec.output_column for spec in specs}
+    if args.alleles_column:
+        outputs.update(spec.resolved_best_allele_column() for spec in specs if spec.add_best_allele)
+    for column in prediction_inputs - outputs:
+        annotated[column] = df[column]
+    return _format_prediction_columns(annotated, specs)
 
 
 def main(args_list=None):
     parser = make_arg_parser()
     args = parser.parse_args(args_list)
 
-    from ..annotate import annotate_table, parse_annotation_specs
+    from ..annotate import parse_annotation_specs
 
     raw_tokens = [
         piece.strip()
@@ -194,12 +239,8 @@ def main(args_list=None):
             {"--input": args.input},
             {"--out": args.out, "--predictor-info": args.predictor_info})
 
-        # Keep all input cells verbatim. Interpret missing markers only for
-        # prediction, without replacing labels in the exported CSV.
-        df = read_prediction_table(args.input)
-        logger.info("Read %d rows, %d columns from %s",
-                    len(df), len(df.columns), args.input)
-
+        if args.chunk_size is not None and args.chunk_size <= 0:
+            raise ValueError("--chunk-size must be a positive integer")
         specs = []
         raw_specs = []
         predictor_names = []
@@ -232,46 +273,21 @@ def main(args_list=None):
                 f"{', '.join(resolved)}"
             )
 
-        inputs = df.copy(deep=False)
-        from .._validation import is_missing_csv_marker
+        from pandas.io.common import get_handle  # ty: ignore[import-not-found]
 
-        consumed_columns = {
-            args.peptide_column,
-            args.alleles_column,
-            "n_flank",
-            "c_flank",
-            "reference_peptide",
-            "variant_position",
-            "abundance",
-            "peptide_tpm",
-            "tpm",
-            "alt_tpm",
-            "tcr",
-        }
-        prediction_inputs = {col for col in consumed_columns if col and col in df.columns}
-        for column in prediction_inputs:
-            inputs[column] = df[column].map(
-                lambda value: None if is_missing_csv_marker(value) else value
-            )
-        annotated = annotate_table(
-            inputs,
-            specs,
-            peptide_column=args.peptide_column,
-            allele_column=args.alleles_column,
-            overwrite=args.overwrite)
-
-        outputs = {spec.output_column for spec in specs}
-        if args.alleles_column:
-            outputs.update(spec.resolved_best_allele_column() for spec in specs if spec.add_best_allele)
-        for column in prediction_inputs - outputs:
-            annotated[column] = df[column]
-        serialized = _format_prediction_columns(annotated, specs)
+        total = 0
+        width = 0
         with staged_outputs(args.out, args.predictor_info) as staged:
-            serialized.to_csv(staged[args.out], index=False)
+            with get_handle(staged[args.out], "w", compression="infer") as output:
+                for df in prediction_batches(args.input, args.chunk_size):
+                    serialized = annotate_prediction_batch(df, args, specs)
+                    serialized.to_csv(output.handle, index=False, header=total == 0)
+                    total += len(serialized)
+                    width = len(serialized.columns)
             if args.predictor_info:
                 _write_predictor_info(staged[args.predictor_info], raw_specs, specs)
         print("Wrote: %s (%d rows, %d columns)"
-              % (args.out, len(annotated), len(annotated.columns)))
+              % (args.out, total, width))
 
         if args.predictor_info:
             print("Wrote predictor info: %s" % args.predictor_info)

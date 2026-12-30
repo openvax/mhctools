@@ -56,6 +56,15 @@ and [sample helper](https://github.com/openvax/mhctools/blob/master/mhctools/sam
 
 ::: mhctools.sample_results_dataframe
 
+### NetMHC score batches
+
+`NetMHCpan42` and `NetMHCIIpan43` support
+[streaming per-allele scores](predictors/binding.md#stream-netmhc-scores).
+Pass `use_flanks=False` at construction to keep peptide-only scoring even
+when the same inputs supply flanks to other predictors.
+
+::: mhctools.netmhc_pan_base.NetMHCPanBase.iter_predict_dataframe
+
 ## Protein-scan flank windows
 
 `BasePredictor.protein_flank_lengths()` returns the maximum upstream and
@@ -71,7 +80,9 @@ subclasses should override this public method instead of the former private
 Base predictors return windows in source order, then requested length order,
 then increasing offset. Give repeated proteins distinct source names in a
 mapping. Explicit scan lengths must be positive and nonempty. Only `None`
-selects defaults. An excluded window keeps its empty `PeptideResult` in the
+selects defaults. NetMHCpan and NetMHCIIpan skip windows that span a stop,
+selenocysteine or another unsupported residue, preserving source offsets
+for the remaining peptides. For predictors using exclusion filters, an excluded window keeps its empty `PeptideResult` in the
 list. A flattened DataFrame contains one row per prediction and therefore
 has no rows for that window. Standalone references are returned separately,
 even when the proteins have no windows.

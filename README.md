@@ -90,6 +90,11 @@ mhctools predict-table --input peptides.csv --alleles-column allele \
     --predictor netmhcpan42c-el netmhcpan42f-el --out comparison.csv
 ```
 
+On a table with `n_flank` and `c_flank`, use `--predictor netmhcpan42f-ba
+netmhcpan42f-ba-no-flank` to compare both conditions. Use `--chunk-size 10000`
+to process the CSV in batches. In Python, [stream per-allele scores](https://openvax.github.io/mhctools/predictors/binding/#stream-netmhc-scores)
+with `iter_predict_dataframe()` on NetMHCpan 4.2 and NetMHCIIpan 4.3.
+
 See [how to select a patch in Python or on the command line](https://openvax.github.io/mhctools/predictors/binding/#compare-netmhcpan-and-netmhciipan-releases)
 and [the PRAME comparison with and without flanking residues](https://openvax.github.io/mhctools/predictors/prame/).
 

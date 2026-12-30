@@ -167,8 +167,8 @@ def default_fields_for_predictor(name):
     tuple of str
         One or more field tokens from :data:`OUTPUT_FIELDS`.
     """
-    from .metadata import pan_release
-    key, _ = pan_release(str(name).strip().lower())
+    from .metadata import pan_spec
+    key, _, _ = pan_spec(str(name).strip().lower())
     if key not in PREDICTOR_DEFAULT_FIELDS:
         raise ValueError(
             "No default output field registered for predictor %r. "

@@ -50,9 +50,24 @@ mhctools predict-table --input class2.csv --alleles-column allele \
 The spelling sets the default output prefix. For example, `netmhcpan42e-el`
 adds `netmhcpan42e_el_presentation` and `netmhcpan42e_el_presentation_best_allele`.
 Choose a column explicitly with `netmhcpan42e-el:score_e`. Omit the mode
-to keep the wrapper's default fields. For peptide-only predictions, omit
-both `n_flank` and `c_flank`. See [the PRAME comparison](prame.md) for
-binding and presentation percentile ranks under both conditions.
+to keep the wrapper's default fields.
+
+If your CSV already has `n_flank` or `c_flank`, append `-no-flank` (or
+`_no_flank`) after the optional mode to ignore those columns for one
+predictor. The same spec works in `annotate_table()`. This command compares
+both conditions in [the PRAME study](prame.md) on one table.
+
+```sh
+mhctools predict-table --input class1.csv --alleles-column allele \
+    --predictor netmhcpan42c-ba netmhcpan42c-ba-no-flank \
+                netmhcpan42f-ba netmhcpan42f-ba-no-flank \
+    --chunk-size 10000 --out binding.csv
+```
+
+For example, `netmhcpan42f_ba_affinity` and
+`netmhcpan42f_ba_no_flank_affinity` are separate IC50 estimates in nM.
+With no flank columns both specs use peptide-only input. For class II
+presentation use `netmhciipan43k-el netmhciipan43k-el-no-flank`.
 
 In Python, select the minor version with the class and pass the exact
 executable as `program_name` to select a patch.
@@ -74,6 +89,10 @@ MHCTools looks for the requested command on `PATH`, in
 the patch. A missing or mismatched patch raises an error. A name without
 a letter, such as `netMHCpan-4.2`, follows the installed 4.2 default.
 Check a bundle launcher directly with `netMHCpan-4.2c --version`.
+For a direct path such as `/opt/netmhcpan42f/netMHCpan`, the 4.2 and 4.3
+wrappers read the patch from the allele listing at construction. Check
+`class1.predictor_version` before a long run. The prediction banner must
+agree with the selected patch.
 
 ## NetMHCpan
 
@@ -116,7 +135,18 @@ how large batches are split across `netMHCpan` processes.
 NetMHCpan 4.2c and later 4.2 builds and [NetMHCIIpan 4.3](#netmhciipan)
 use the context model when you supply flanks or scan a source protein.
 Plain `predict(peptides)`, `predict_pairs()` and standalone reference
-peptides use the peptide-only model.
+peptides use the peptide-only model. To select that model even when your
+input includes flanks, set `use_flanks=False` on the 4.2 or 4.3 class,
+including its `_EL` or `_BA` variant. This also disables context in
+protein scans and sets both reported flank radii to zero.
+
+```python
+from mhctools import NetMHCpan42_BA
+
+plain = NetMHCpan42_BA(
+    alleles=["HLA-A*02:01"], program_name="netMHCpan-4.2f", use_flanks=False
+)
+```
 
 For table preparation, `predictor_metadata("netmhcpan42f")` and
 `predictor_metadata("netmhciipan43k-el")` report `flank_radius_n=3` and
@@ -138,6 +168,12 @@ peptide. An empty string marks a protein boundary. Missing positions,
 including an omitted side, are filled with `X`. Omit **both** flank
 arguments if you only know the peptide sequence.
 
+Longer flanks are accepted. Only the nearest three residues on each side
+are validated and encoded. A stop (`*`) ends the sequence in that direction.
+Within a flank, selenocysteine (`U`) and `B`, `Z`, `J`, `O` become `X`.
+Protein scans skip windows containing these residues, `X` or `*` **inside**
+the peptide. Adjacent canonical peptides retain their original offsets.
+
 `predict_proteins()` and CLI protein scans extract these windows automatically.
 `mhctools predict-table` reads the `n_flank` and `c_flank` columns.
 Use `predict_dataframe()` for the full provenance. Context predictions
@@ -150,6 +186,47 @@ DTU corrected context training data in
 [NetMHCpan 4.2e](https://services.healthtech.dtu.dk/services/NetMHCpan-4.2/)
 and [NetMHCIIpan 4.3k](https://services.healthtech.dtu.dk/services/NetMHCIIpan-4.3/).
 Earlier builds log a warning. Record the exact version when comparing runs.
+
+### Stream NetMHC scores
+
+For large inputs, use `iter_predict_dataframe()` on NetMHCpan 4.2 or
+NetMHCIIpan 4.3. Supply iterables in the same order. Each batch consumes
+up to `chunk_size` input occurrences (default 10,000) and returns one
+row per occurrence and requested allele. The example writes one Parquet
+file per batch using an installed Parquet engine such as PyArrow.
+
+```python
+from mhctools import NetMHCpan42
+
+model = NetMHCpan42(
+    alleles=["HLA-A*02:01", "HLA-B*07:02"],
+    program_name="netMHCpan-4.2f", num_workers=8,
+)
+for i, batch in enumerate(model.iter_predict_dataframe(
+    peptides, n_flanks=n_flanks, c_flanks=c_flanks, chunk_size=10_000
+)):
+    batch.to_parquet(f"scores-{i:05d}.parquet", index=False, compression="zstd")
+```
+
+`input_index` starts at zero and continues across batches, including
+duplicate peptides. Rows for each index follow the requested allele order.
+The frame records the peptide, allele, model name, executable name, patch,
+and any flanks used. `presentation` and `presentation_percentile_rank`
+are the EL score and rank. Binding mode adds `affinity` (IC50 in nM),
+`affinity_percentile_rank` and `native_ba_score` (DTU's printed `Score_BA`).
+The last may differ slightly from the score recomputed from rounded IC50
+by `Prediction`. Lower percentile ranks indicate stronger predictions.
+Missing ranks are NaN. A configured rank calibrator can fill missing EL ranks.
+
+Use `mode="binding_affinity"` for both measurements in one invocation
+(the class I default). Pass only the alleles needed for each sample and
+reuse the predictor. Write or reduce each batch before taking the next one.
+For the strongest binding rank per input, drop missing ranks and select
+`batch.loc[valid.groupby("input_index").affinity_percentile_rank.idxmin()]`
+where `valid = batch.dropna(subset=["affinity_percentile_rank"])`.
+An input without a rank has no winner. See the
+[throughput measurements](../technical-report.md#streaming-netmhc-predictions)
+for worker counts and memory use.
 
 ## NetMHC
 

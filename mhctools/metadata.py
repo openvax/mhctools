@@ -960,6 +960,18 @@ def pan_release(name: str) -> tuple[str, str | None]:
     return family + suffix + mode, f"{tool}-{major}.{minor}{build}"
 
 
+def pan_spec(name: str) -> tuple[str, str | None, bool]:
+    """Resolve the wrapper, pinned launcher and context policy for a CLI token."""
+    base = re.sub(r"(-no-flank|_no_flank)$", "", name, flags=re.I)
+    token = re.sub(r"_(ba|el)$", r"-\1", base.lower()) if base != name else base
+    key, launcher = pan_release(token)
+    if base != name:
+        if key.lower().partition("-")[0] not in ("netmhcpan42", "netmhciipan43"):
+            return name, None, True
+        return key.lower(), launcher, False
+    return key, launcher, True
+
+
 def list_predictor_metadata() -> dict[str, PredictorMetadata]:
     """Return a copy of all registered :class:`PredictorMetadata` entries."""
     return dict(_METADATA_BY_NAME)
@@ -988,7 +1000,7 @@ def predictor_metadata(predictor_or_name: Any) -> PredictorMetadata:
 
     if isinstance(predictor_or_name, str):
         name = predictor_or_name.strip()
-        key, launcher = pan_release(name)
+        key, launcher, use_flanks = pan_spec(name)
         canonical = _METADATA_ALIASES.get(key) or _METADATA_ALIASES.get(key.lower())
         if canonical is None:
             raise KeyError(
@@ -996,7 +1008,7 @@ def predictor_metadata(predictor_or_name: Any) -> PredictorMetadata:
                 f"{', '.join(sorted(_METADATA_BY_NAME))}"
             )
         meta = _METADATA_BY_NAME[canonical]
-        if launcher and launcher.split("-")[1] in NETMHCPAN42_PEPTIDE_ONLY:
+        if not use_flanks or (launcher and launcher.split("-")[1] in NETMHCPAN42_PEPTIDE_ONLY):
             return replace(meta, name=name.lower(), flank_radius_n=0, flank_radius_c=0)
         return replace(meta, name=name.lower()) if launcher else meta
 
