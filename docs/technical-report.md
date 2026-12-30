@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.54.0 · 2026-12-30**
+**MHCTools 4.54.1 · 2026-12-30**
 
 ## Composition and occurrence identity
 
@@ -633,7 +633,7 @@ used 4.2c, 4.2e, 4.3e and 4.3k.
 
 Version 4.54.0 adds [offline planning](api.md#plan-a-predictor-run-offline)
 for the 95 registered predictor names. The planner parses allele identities
-with [mhcgnomes](https://github.com/openvax/mhcgnomes), then checks the
+with [mhcgnomes](https://github.com/pirl-unc/mhcgnomes), then checks the
 adapter's native representation against locally available vocabulary or
 sequence data. It preserves an explicit class II pair. For example, the
 presence of a DQ beta chain alone cannot establish support for a particular
@@ -664,9 +664,9 @@ Versions 4.52.11 and 4.52.12 extend [NetMHCpan](predictors/binding.md#netmhcpan)
 and [NetMHCIIpan](predictors/binding.md#netmhciipan) to alleles outside the
 bundled DTU catalogs (such as canine `DLA-64*001:01`, `DLA-DRB1*001:01`, feline
 `FLA-E*003:01`, and macaque `Mafa-*` alleles) using
-[mhcseqs](https://github.com/openvax/mhcseqs), an OpenVax catalog of curated MHC
+[mhcseqs](https://github.com/pirl-unc/mhcseqs), a catalog of curated MHC
 groove and pseudosequence records normalized with
-[mhcgnomes](https://github.com/openvax/mhcgnomes). Resolution enforces class
+[mhcgnomes](https://github.com/pirl-unc/mhcgnomes). Resolution enforces class
 matching, complete groove coverage, and non-pseudogene status before accepting
 an uncataloged allele. When a matching 34-residue threshold file already exists
 in the DTU installation (for example, `Mafa-A1*001:01` sharing the

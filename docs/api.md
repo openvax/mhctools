@@ -297,7 +297,7 @@ Check on a host with the same catalogs as the workers. BigMHC and CapHLA use
 their local vocabulary files. MixMHCpred includes its pan-allele sequence
 database. MixMHC2pred checks the pair against the installed allele map.
 NetMHCpan and NetMHCIIpan use the selected release's list and, where
-supported, the installed [mhcseqs](https://github.com/openvax/mhcseqs)
+supported, the installed [mhcseqs](https://github.com/pirl-unc/mhcseqs)
 catalog for sequence fallback. Workers need the same optional catalog for
 that fallback. A sequence match does not guarantee a native percentile rank.
 
