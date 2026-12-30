@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from mhctools import NetMHCpan41, NetMHCpan42, NetMHCIIpan43, Panel, netmhc_context
+from mhctools import NetMHCpan41, NetMHCpan42, NetMHCIIpan43, Panel, netmhc_context, predictor_metadata
 from .common import require_executable
 
 # Human insulin precursor, UniProt P01308, residues 12-32.
@@ -93,6 +93,15 @@ def test_context_input_formats_duplicate_rows_and_plain_calls(tmp_path, version)
     assert refs[peptide].presentation.model_name == name
     assert refs[peptide].presentation.score == 0.45
     assert [r.presentation.score for r in predictor.predict([peptide, peptide])] == [0.45, 0.45]
+
+
+@pytest.mark.parametrize("version,radius", [("4.2a", 0), ("4.2b", 0), ("4.2c", 3), ("4.3k", 3)])
+def test_pan_metadata_matches_installed_build(tmp_path, version, radius):
+    cls, allele = (NetMHCIIpan43, "DRB1_0101") if version == "4.3k" else (NetMHCpan42, "HLA-A02:01")
+    model = cls(alleles=[allele], program_name=context_program(tmp_path, version))
+    meta = predictor_metadata(model)
+    assert (meta.flank_radius_n, meta.flank_radius_c) == model.protein_flank_lengths() == (radius, radius)
+    assert meta.uses_flanking_sequences == model.uses_flanking_sequences
 
 
 def test_unsupported_context_fails_before_prediction(tmp_path):

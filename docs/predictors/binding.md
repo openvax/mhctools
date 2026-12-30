@@ -118,6 +118,12 @@ use the context model when you supply flanks or scan a source protein.
 Plain `predict(peptides)`, `predict_pairs()` and standalone reference
 peptides use the peptide-only model.
 
+For table preparation, `predictor_metadata("netmhcpan42f")` and
+`predictor_metadata("netmhciipan43k-el")` report `flank_radius_n=3` and
+`flank_radius_c=3`. The bare 4.2 and 4.3 wrapper names report the same
+capability. If the installed patch is unknown, pass a live predictor to
+`predictor_metadata()`. NetMHCpan 4.2a and 4.2b report zero on both sides.
+
 ```python
 from mhctools import NetMHCpan42
 

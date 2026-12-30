@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.52.37 · 2026-12-30**
+**MHCTools 4.52.38 · 2026-12-30**
 
 ## Composition and occurrence identity
 
@@ -523,6 +523,11 @@ With flanks, the builds shared nine of the ten highest-ranked binding
 predictions. The comparison measures agreement between models on one protein.
 
 ## NetMHCpan and NetMHCIIpan protein context
+
+As of MHCTools 4.52.38, `predictor_metadata()` reports three residues on
+each side for NetMHCpan 4.2c and later 4.2 builds and NetMHCIIpan 4.3.
+Bare 4.2 names describe the context-capable class. Pass a live instance
+or an exact release to identify 4.2a and 4.2b, which report zero on both sides.
 
 MHCTools 4.52.34 uses [source-protein context](predictors/binding.md#protein-context-for-class-i-and-class-ii)
 for NetMHCpan 4.2c and later 4.2 builds and NetMHCIIpan 4.3 when flanks

@@ -21,7 +21,7 @@ from ._validation import sequence_list
 from .base_commandline_predictor import BaseCommandlinePredictor
 from .binding_prediction import BindingPrediction
 from .binding_prediction_collection import BindingPredictionCollection
-from .metadata import pan_release
+from .metadata import NETMHCPAN42_PEPTIDE_ONLY, PAN_FLANK_LENGTH, pan_release
 from .parsing import netmhcpan_version_from_banner, netmhciipan_version_from_banner
 from .pred import Kind, PeptideResult, aligned_peptide_results
 from .proforma import CANONICAL_AMINO_ACIDS
@@ -56,7 +56,7 @@ def netmhc_context(peptide: str, n_flank: str, c_flank: str) -> str:
 class NetMHCPanBase(BaseCommandlinePredictor):
     """Shared DTU peptide input and context handling for the two pan families."""
 
-    flank_length = 3
+    flank_length = PAN_FLANK_LENGTH
     mode: str
 
     def __init__(self, *, extra_flags=(), **kwargs):
@@ -70,6 +70,11 @@ class NetMHCPanBase(BaseCommandlinePredictor):
             self.predictor_version = launcher.split("-")[1]
             if self.predictor_version != type(self).predictor_version:
                 self.prediction_method_name = launcher
+        # An unlettered 4.2 command can still resolve to a pre-context build.
+        if self.mhc_class == "I" and self.uses_flanking_sequences:
+            version = netmhcpan_version_from_banner(self.supported_alleles_header) or self.predictor_version
+            if version in NETMHCPAN42_PEPTIDE_ONLY:
+                self.uses_flanking_sequences = False
         # Let the bundle choose writable scratch space on the execution host.
         if self.bundle_launcher:
             self.tempdir_flag = None
