@@ -1,6 +1,11 @@
 # PRAME binding ranks with NetMHCpan 4.2c and 4.2f
 
-**MHCTools 4.52.37 · 2026-12-30 · HLA-A*02:01**
+**Single-protein sanity check · MHCTools 4.52.37 · 2026-12-30 · HLA-A*02:01**
+
+!!! note "Experiment note"
+    This page records a one-off build and flanking-context comparison on human
+    PRAME. For general NetMHCpan usage, see the
+    [MHC binding and presentation guide](binding.md#netmhcpan).
 
 **Adding the source flanks changed the top peptide. Changing builds kept
 the same winner within each condition.** Without flanks, both versions

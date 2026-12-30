@@ -109,47 +109,21 @@ predictors ([NetMHCIIpan](predictors/binding.md#netmhciipan), [MixMHC2pred](pred
 that report `mhc_dependence` of `none` ignore alleles entirely; see
 [MHC dependence and class](kinds.md#mhc-dependence-and-class).
 
+## Non-specific targets in MixTCRpred
+
+Four MixTCRpred catalog checkpoints target a haplotype, allele group, or
+serotype (`H-2q_GPEGAQGPRGEPGTP`, `B08_QIKVRVDMV`, `DQA01_LLEFYLAMPFATP`,
+`DQ2_PQPELPYPQPE`) rather than a single allele. They stay excluded from
+`MixTCRpred.catalog()` unless you opt in explicitly with
+`allow_non_specific_target=True` (CLI `--allow-non-specific`), which reports
+`mhc_dependence="mhc_group"` and leaves `Prediction.allele` empty.
+
 ## Migrating from 4.8 and earlier
 
-Prediction allele columns, joins and cache keys now use the identities in the
-table above. Class-II pairs use `/`, mouse alleles use mhcgnomes names, and
-beta-only requests stay unpaired. The obsolete tuple-returning
-`parse_classi_or_classii_allele_name` API is removed; use `parse_allele` and the
-public native formatters. `normalize_allele_name` accepts the old
-`infer_class2_pair=False` and `omit_dra1=False` keywords during the 4.9 cycle;
-true values raise a migration error. Supply explicit pairs or use a native
-formatter when preparing a tool command.
-
-Rebuild supported-allele maps and invalidate old prediction caches before
-switching a pipeline to 4.9. The in-process native lookup cache has a new key
-including the identity policy, parser version, and catalog contents. mhctools
-has no persistent MHC prediction cache to rewrite. Its model-weight caches and
-allele-independent cleavage cache formats are unaffected.
-
-External caches should include `allele_identity_provenance()` plus predictor
-version, settings, and effective model inputs in their namespace. Command-line
-and MHCflurry adapters expose `allele_provenance()` for the exact
-request-to-model mapping. This includes historical alias policy at the native
-boundary. Keep the provenance alongside serialized tables; do not combine
-legacy and canonical-policy rows in one cache namespace.
-
-For existing tables, re-run from trustworthy original inputs when the old
-normalizer lost resolution or selected a serotype member. Normalizing an old
-output cannot recover discarded fields, the original ambiguity, or whether an
-alpha chain was supplied or inferred. If original inputs are unavailable, retain
-the recorded pair as a pair with unknown original-input provenance; do not guess
-that it represents a beta-only request. Apply the same identity policy to every
-side of a downstream join. Topiary's expression eligibility rules remain
-separate from this lossless naming contract.
-
-
-The MixTCRpred catalog also contains four targets specified only as a haplotype,
-allele group, or serotype (`H-2q_GPEGAQGPRGEPGTP`, `B08_QIKVRVDMV`,
-`DQA01_LLEFYLAMPFATP`, and `DQ2_PQPELPYPQPE`). These are never relabeled with
-representative alleles and remain excluded from the single-allele catalog with a
-diagnostic while valid models stay available. Inspect them separately through
-`MixTCRpred.non_specific_catalog()` or `mhctools ls mixtcrpred --models --non-specific`,
-and opt in explicitly with `allow_non_specific_target=True` (or
-`--allow-non-specific`) when needed; non-specific runs report
-`mhc_dependence="mhc_group"` and leave `Prediction.allele` empty
-([#649](https://github.com/openvax/mhctools/issues/649)).
+Since 4.9, canonical allele names are lossless: class II pairs use `/`, mouse
+alleles use mhcgnomes names (`H2-K*b`), beta-only requests stay unpaired, and
+serotypes/G/P groups raise `AlleleIdentityError`. Rebuild downstream supported-
+allele maps and invalidate pre-4.9 prediction caches before upgrading; include
+`allele_identity_provenance()` in external cache keys so legacy and canonical
+rows are never mixed. `parse_classi_or_classii_allele_name` was removed in
+favor of `parse_allele` and the public native formatters above.

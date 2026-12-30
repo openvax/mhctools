@@ -79,116 +79,117 @@ There is no `core` field in this generic cleavage output. The vaccine-report
 manifest above identifies the intended core as residues 4–12; the report
 uses those coordinates to classify candidate cuts inside versus beside it.
 
-```json
-{
-  "schema_version": 4,
-  "models": {
-    "mme-hydrophobic": {
-      "name": "mme-hydrophobic",
-      "version": "1",
-      "enzyme": "MME",
-      "uniprot": "P08473",
-      "species": "Homo sapiens",
-      "compartments": [
-        "extracellular"
-      ],
-      "evidence": "motif_rule",
-      "references": [
-        "https://pubmed.ncbi.nlm.nih.gov/6349683/",
-        "https://pubmed.ncbi.nlm.nih.gov/2417254/",
-        "https://www.uniprot.org/uniprotkb/P08473/entry"
-      ],
-      "assay": "Purified human kidney neprilysin cleavage of enkephalin, kinins and angiotensins",
-      "limitations": "Incomplete preference flag; whole sequence affects site selection. Other residues can be cleaved. The 2-30-residue input scope is conservative, not an absolute enzyme size cutoff. Membrane exposure and circulating activity are unmodeled. Partial specificity rule; no kinetic or matrix calibration.",
-      "motif_strictness": "preferred",
-      "strictness_basis": "The source reports a preference for hydrophobic residues after the scissile bond, and other residues are also cleaved, so a non-match is weak evidence.",
-      "rule": "Selected hydrophobic P1-prime preference: Phe/Ile/Leu/Tyr"
-    }
-  },
-  "results": [
+??? note "Full `cleavage.json` output"
+    ```json
     {
-      "peptide": {
-        "sequence": "AAAKIILNFTTLAAA",
-        "n_term": "free",
-        "c_term": "free"
+      "schema_version": 4,
+      "models": {
+        "mme-hydrophobic": {
+          "name": "mme-hydrophobic",
+          "version": "1",
+          "enzyme": "MME",
+          "uniprot": "P08473",
+          "species": "Homo sapiens",
+          "compartments": [
+            "extracellular"
+          ],
+          "evidence": "motif_rule",
+          "references": [
+            "https://pubmed.ncbi.nlm.nih.gov/6349683/",
+            "https://pubmed.ncbi.nlm.nih.gov/2417254/",
+            "https://www.uniprot.org/uniprotkb/P08473/entry"
+          ],
+          "assay": "Purified human kidney neprilysin cleavage of enkephalin, kinins and angiotensins",
+          "limitations": "Incomplete preference flag; whole sequence affects site selection. Other residues can be cleaved. The 2-30-residue input scope is conservative, not an absolute enzyme size cutoff. Membrane exposure and circulating activity are unmodeled. Partial specificity rule; no kinetic or matrix calibration.",
+          "motif_strictness": "preferred",
+          "strictness_basis": "The source reports a preference for hydrophobic residues after the scissile bond, and other residues are also cleaved, so a non-match is weak evidence.",
+          "rule": "Selected hydrophobic P1-prime preference: Phe/Ile/Leu/Tyr"
+        }
       },
-      "model": "mme-hydrophobic",
-      "sites": [
+      "results": [
         {
-          "bond": 1,
-          "match": 0,
-          "source_bond": 1
-        },
-        {
-          "bond": 2,
-          "match": 0,
-          "source_bond": 2
-        },
-        {
-          "bond": 3,
-          "match": 0,
-          "source_bond": 3
-        },
-        {
-          "bond": 4,
-          "match": 1,
-          "source_bond": 4
-        },
-        {
-          "bond": 5,
-          "match": 1,
-          "source_bond": 5
-        },
-        {
-          "bond": 6,
-          "match": 1,
-          "source_bond": 6
-        },
-        {
-          "bond": 7,
-          "match": 0,
-          "source_bond": 7
-        },
-        {
-          "bond": 8,
-          "match": 1,
-          "source_bond": 8
-        },
-        {
-          "bond": 9,
-          "match": 0,
-          "source_bond": 9
-        },
-        {
-          "bond": 10,
-          "match": 0,
-          "source_bond": 10
-        },
-        {
-          "bond": 11,
-          "match": 1,
-          "source_bond": 11
-        },
-        {
-          "bond": 12,
-          "match": 0,
-          "source_bond": 12
-        },
-        {
-          "bond": 13,
-          "match": 0,
-          "source_bond": 13
-        },
-        {
-          "bond": 14,
-          "match": 0,
-          "source_bond": 14
+          "peptide": {
+            "sequence": "AAAKIILNFTTLAAA",
+            "n_term": "free",
+            "c_term": "free"
+          },
+          "model": "mme-hydrophobic",
+          "sites": [
+            {
+              "bond": 1,
+              "match": 0,
+              "source_bond": 1
+            },
+            {
+              "bond": 2,
+              "match": 0,
+              "source_bond": 2
+            },
+            {
+              "bond": 3,
+              "match": 0,
+              "source_bond": 3
+            },
+            {
+              "bond": 4,
+              "match": 1,
+              "source_bond": 4
+            },
+            {
+              "bond": 5,
+              "match": 1,
+              "source_bond": 5
+            },
+            {
+              "bond": 6,
+              "match": 1,
+              "source_bond": 6
+            },
+            {
+              "bond": 7,
+              "match": 0,
+              "source_bond": 7
+            },
+            {
+              "bond": 8,
+              "match": 1,
+              "source_bond": 8
+            },
+            {
+              "bond": 9,
+              "match": 0,
+              "source_bond": 9
+            },
+            {
+              "bond": 10,
+              "match": 0,
+              "source_bond": 10
+            },
+            {
+              "bond": 11,
+              "match": 1,
+              "source_bond": 11
+            },
+            {
+              "bond": 12,
+              "match": 0,
+              "source_bond": 12
+            },
+            {
+              "bond": 13,
+              "match": 0,
+              "source_bond": 13
+            },
+            {
+              "bond": 14,
+              "match": 0,
+              "source_bond": 14
+            }
+          ]
         }
       ]
     }
-  ]
-}
-```
+    ```
 
 ## Choose an extracellular context
 

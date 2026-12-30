@@ -16,7 +16,9 @@ theme:
     accent: blue
   features:
     - navigation.tabs
+    - navigation.path
     - navigation.top
+    - toc.follow
     - search.suggest
     - content.code.copy
 
@@ -47,6 +49,7 @@ plugins:
 markdown_extensions:
   - admonition
   - tables
+  - pymdownx.details
   - pymdownx.superfences:
       custom_fences:
         - name: mermaid
@@ -62,44 +65,41 @@ extra_css:
 nav:
   - Home: index.md
   - Getting started:
-      - First prediction: getting-started.md
+      - Quickstart: getting-started.md
       - Choosing a predictor: choosing.md
-      - Getting models: artifacts.md
-      - Optional backends: backends.md
+      - Installing models: artifacts.md
       - Troubleshooting: troubleshooting.md
-  - User guide:
-      - Supported predictors: predictors/index.md
-      - Prediction tasks:
+  - Guides:
+      - Predictors:
+          - Overview: predictors/index.md
           - MHC binding and presentation: predictors/binding.md
-          - PRAME with NetMHCpan 4.2c and 4.2f: predictors/prame.md
+          - Antigen processing: predictors/processing.md
           - Immunogenicity: predictors/immunogenicity.md
           - Foreignness: predictors/foreignness.md
           - TCR specificity: predictors/tcr.md
           - Peptide half-life: predictors/peptide-pk.md
-          - Cell penetration classification: predictors/uptake.md
-      - Antigen processing:
-          - Overview and predictors: predictors/processing.md
-          - Choosing processing models: cleavage/choosing.md
-          - Peptidase activity: cleavage/index.md
-          - Enzyme-centered predictions: cleavage/enzyme-predictor.md
-          - Reading the evidence: cleavage/evidence.md
-          - Bond cleavage calibration: cleavage/calibration.md
-          - Batch assessments: cleavage/batch.md
-          - Model reference:
-              - Peptidase models: cleavage/models.md
-              - CleaveNet MMP substrates: cleavage/cleavenet.md
-              - ITCell cathepsin profiles: cleavage/itcell.md
-              - MEROPS protease PWMs: cleavage/merops.md
-              - Primary-assay protease PWMs: cleavage/protease-pwms.md
-              - PhageScout sequence profiles: cleavage/phagescout.md
-      - Working with predictions:
+          - Cell penetration: predictors/uptake.md
+      - Core workflows:
           - Results and DataFrames: results.md
           - Recipes: recipes.md
-          - Allele names: alleles.md
           - Command line: cli.md
-          - Benchmarks: benchmarks.md
-          - Technical report: technical-report.md
+          - Allele names: alleles.md
+  - Advanced:
+      - Peptidase cleavage:
+          - Overview: cleavage/index.md
+          - Choosing processing models: cleavage/choosing.md
+          - Enzyme-centered predictions: cleavage/enzyme-predictor.md
+          - Batch assessments: cleavage/batch.md
+          - Reading the evidence: cleavage/evidence.md
+          - Bond cleavage calibration: cleavage/calibration.md
+          - Peptidase models: cleavage/models.md
+          - CleaveNet MMP substrates: cleavage/cleavenet.md
+          - ITCell cathepsin profiles: cleavage/itcell.md
+          - MEROPS protease PWMs: cleavage/merops.md
+          - Primary-assay protease PWMs: cleavage/protease-pwms.md
+          - PhageScout sequence profiles: cleavage/phagescout.md
       - Vaccine and exposure modeling:
+          - Vaccine reports: vaccine-reports.md
           - Target-preserving degradation: target-degradation.md
           - Serum peptidase contributions: serum-contributions.md
           - Vaccine target summary: vaccine-target-summary.md
@@ -107,7 +107,24 @@ nav:
           - Comparing vaccine exposure: vaccine-comparison.md
           - Core delivery and blood exposure: vaccine-core-exposure.md
           - Candidate window exposure: vaccine-windows.md
-          - Vaccine reports: vaccine-reports.md
+      - Optional backends:
+          - Isolated and heavy backends: backends.md
+          - Backend conformance: optional-backends.md
+      - Experiments and benchmarks:
+          - Assay-aware benchmarks: benchmarks.md
+          - Technical report: technical-report.md
+          - PRAME flanks (NetMHCpan 4.2c vs 4.2f): predictors/prame.md
+          - Known gaps: known-gaps.md
+      - Research and literature:
+          - Overview: research/index.md
+          - mRNA vaccine antigen presentation: evidence/mrna-antigen-presentation.md
+          - Dose-normalized lymph-node delivery: research/vaccine-node-delivery.md
+          - Epitope position and peptide flanks: research/epitope-position.md
+          - Antigen processing and T-cell responses: research/processing-t-cell-responses.md
+          - Human serum peptidase calibration: serum-calibration.md
+          - Vaccine core calibration and identifiability: research/vaccine-calibration.md
+          - Cleavage coverage and validation: cleavage/validation.md
+          - Protease candidates: cleavage/candidates.md
   - Reference:
       - API reference: api.md
       - Predictor matrix: predictor-matrix.md
@@ -116,23 +133,9 @@ nav:
       - Environment variables: env-vars.md
       - Licensing: licensing.md
       - Known limits: limitations.md
-      - Backend conformance: optional-backends.md
       - Migration guide: migration.md
-      - Known gaps: known-gaps.md
-  - Research:
-      - Overview: research/index.md
-      - Literature reviews:
-          - mRNA vaccine antigen presentation: evidence/mrna-antigen-presentation.md
-          - Dose-normalized lymph-node delivery: research/vaccine-node-delivery.md
-          - Epitope position and peptide flanks: research/epitope-position.md
-          - Antigen processing and T-cell responses: research/processing-t-cell-responses.md
-          - Human serum peptidase calibration: serum-calibration.md
-      - Evidence and model audits:
-          - Vaccine core calibration and identifiability: research/vaccine-calibration.md
-          - Cleavage coverage and validation: cleavage/validation.md
-          - Protease candidates: cleavage/candidates.md
   - Development:
       - Testing: testing.md
-      - Parallel runtime investigation: dev/parallel-runtimes.md
       - Documentation style: dev/documentation-style.md
+      - Parallel runtime investigation: dev/parallel-runtimes.md
       - Maintaining the SMM subset: dev/smm-subset.md

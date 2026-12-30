@@ -31,3 +31,14 @@ from mhctools import (
     fit_bond_cleavage_calibration,
 )
 ```
+
+## Using calibrated bond probabilities in peptide panels
+
+To aggregate calibrated `[0, 1]` bond probabilities inside a `Panel` or
+peptide-level workflow (using `"cterm_max_internal"` for
+`p(C) * (1 - max(internal))` or `"nterm_cterm_product_max_internal"` for
+`p(N) * p(C) * (1 - max(internal))`), pass a fitted `BondCleavageCalibration`
+to `.as_peptide_predictor(calibration=..., scoring=...)`. Uncalibrated native
+cleavage models support native-scale aggregations (`"cterm"`, `"nterm"`,
+`"max_internal"`, `"cterm_minus_max_internal"`,
+`"nterm_cterm_minus_max_internal"`).

@@ -153,31 +153,33 @@ that `kind_support()` reports for each kind, which can differ by mode.
 | `NetMHCpan4_BA`, `NetMHCpan3`, `NetMHCpan28`, `NetMHC3`, `NetMHC4`, `NetMHCcons` | `pMHC_affinity` | `single_allele` | `I` |
 | `NetMHCIIpan43`, `NetMHCIIpan4`, `NetMHCIIpan4_EL` | `pMHC_presentation` | `single_allele` | `II` |
 | `NetMHCIIpan43_BA`, `NetMHCIIpan4_BA`, `NetMHCIIpan3` | `pMHC_affinity` | `single_allele` | `II` |
-| `NetMHCstabpan`, `SPEARMINT`, `SPEARMINT_Stage2` | `pMHC_stability` | `single_allele` | `I` |
+| `NetMHCstabpan`, `SPEARMINT`, `SPEARMINT_Stage2`, `TLStab` | `pMHC_stability` | `single_allele` | `I` |
 | `SMM`, `SMMPMBEC`, `RandomBindingPredictor` | `pMHC_affinity` | `single_allele` | `I` |
 | `MHCflurry`, `MHCflurry_Affinity` | `pMHC_affinity` | `single_allele` | `I` |
 | `MHCflurry` haplotype mode | `pMHC_presentation` | `haplotype` | `I` |
 | `MHCflurry` per-allele panel mode | `pMHC_presentation` | `single_allele` | `I` |
-| `MHCflurry` | `antigen_processing` | `none` | `none` |
-| `BigMHC_EL` | `pMHC_presentation` | `single_allele` | `I` |
+| `MHCflurry`, `MHCflurry_Processing` | `antigen_processing` | `none` | `none` / `I` |
+| `BigMHC_EL`, `HLApollo`, `MHCPrime` | `pMHC_presentation` | `single_allele` | `I` |
 | `BigMHC_IM` | `immunogenicity` | `single_allele` | `I` |
 | `CapHLA` | `pMHC_affinity`, `pMHC_presentation` | `single_allele` | `both` |
 | `MixMHCpred` | `pMHC_presentation` | `single_allele` | `I` |
-| `MixMHC2pred` | `pMHC_presentation` | `single_allele` | `II` |
+| `MixMHC2pred`, `GraphPMHC`, `AEGIS`, `HLAIIPred` | `pMHC_presentation` | `single_allele` | `II` |
+| `DeepMHCIIpro` | `pMHC_presentation`, `pMHC_affinity` (`_Epi`: `immunogenicity`) | `single_allele` | `II` |
+| `PREpiBind` | `pMHC_affinity` (`mode="ms"`: `pMHC_presentation`) | `single_allele` | `II` |
 | `Pepsickle`, `NetChop` | `proteasome_cleavage` | `none` | `none` |
 | `NetCleave_I` | `proteasome_cleavage` | `none` | `I` |
 | `NetCleave_II` | `endolysosomal_cleavage` | `none` | `II` |
-| `DeepTAP` | `substrate_cleavage` | Whole-substrate susceptibility in a named enzyme/assay context | none |
-| `tap_transport` | `none` | `none` |
+| `CleaveNet` | `substrate_cleavage` | `none` | `none` |
+| `DeepTAP`, `TAPSMM`, `HumanTAPSMM`, `MouseTAPSMM` | `tap_transport` | `none` | `none` |
 | `ERAMER` | `erap_trimming` | `none` | `I` |
 | `NetTCR` | `pMHC_TCR_binding` | `none` | `I` |
 | `Tulip` | `pMHC_TCR_binding` | `single_allele` | `I` |
 | `MixTCRpred` | `pMHC_TCR_binding` | `single_allele` (or `mhc_group` on explicit non-specific opt-in) | model-specific |
-| `PRIME`, `DeepImmuno` | `immunogenicity` | `single_allele` | `I` |
+| `PRIME`, `DeepImmuno`, `TESLAClassifier`, `NeoantigenFitness` | `immunogenicity` | `single_allele` | `I` |
 | `TLimmuno2` | `immunogenicity` | `single_allele` | `II` |
-| `Calis` | `immunogenicity` | `none` | `I` |
-| `WEIRDO` | `foreignness` | `none` | `none` |
-| `PeptiVerse`, `PlifePred2` | `peptide_half_life` | `none` | `none` |
+| `Calis`, `NeoAgGBM`, `Repitope` | `immunogenicity` | `none` | `I` |
+| `WEIRDO`, `IEDBForeignness`, `SelfDissimilarity` | `foreignness` | `none` | `none` / `I` |
+| `CavacoHalfLife`, `PeptiVerse`, `PlifePred2` | `peptide_half_life` | `none` | `none` |
 | `PeptiVerseCPP` | `cpp_classification` | `none` | `none` |
 
 ## Whole-substrate scores

@@ -11,41 +11,32 @@ Each row links to the full explanation in context.
 
 | Predictor | What to watch out for | Details |
 |---|---|---|
-| CD8 immunogenicity ([PRIME](predictors/immunogenicity.md#prime), [BigMHC](predictors/binding.md#bigmhc) IM, [DeepImmuno](predictors/immunogenicity.md#deepimmuno)) | Field-wide: ~AUC 0.5–0.65 on unseen tumor neoepitopes | [notes](predictors/immunogenicity.md#deepimmuno) |
-| DeepImmuno | Scores 9- and 10-mers only, over a fixed set of about 62 alleles; other alleles are snapped to the nearest one it knows | [notes](predictors/immunogenicity.md#deepimmuno) |
-| PRIME | Higher self-reported numbers are partly explained by documented train/test overlap; training positives are mostly viral | [notes](predictors/immunogenicity.md#read-this-before-trusting-a-score) |
-| [Pepsickle](predictors/processing.md#pepsickle) | The default peptide score is missing with fewer than three C-flank residues. Use complete proteins for known termini. | [notes](predictors/processing.md#scoring-peptides) |
-| [NetChop](predictors/processing.md#netchop) | Without `c_flanks`, a zero C-terminal score can reflect missing context. | [notes](predictors/processing.md#netchop) |
-| [TLimmuno2](predictors/immunogenicity.md#tlimmuno2) | ~1 minute per distinct allele; class-II immunogenicity is noisier than class-I | [notes](predictors/immunogenicity.md#tlimmuno2) |
-| [PlifePred2](predictors/peptide-pk.md#plifepred2) | Endpoint semantics are not established; units, transform, species and matrix are all inferred | [notes](predictors/peptide-pk.md#plifepred2) |
-| [Cavaco](predictors/peptide-pk.md#cavaco) | Published equation with explicit app-descriptor choice; mixed assay matrix; source-panel reproduction does not establish long-vaccine accuracy | [notes](predictors/peptide-pk.md#cavaco) |
-| [PeptiVerse](predictors/peptide-pk.md#peptiverse) | Fit on 130 examples, cross-validation only, no external test set; unsafe pickle serialization | [notes](predictors/peptide-pk.md#peptiverse) |
-| [PeptiVerse CPP](predictors/uptake.md#peptiverse-cpp) | Native CPP class score, not delivery fraction; training lengths 3-61, long-vaccine accuracy unestablished; exact sklearn 1.7.2 required | [notes](predictors/uptake.md#peptiverse-cpp) |
-| [NetCleave](predictors/processing.md#netcleave) (class II) | Class-II C-terminal cleavage is a much weaker signal than class I (AUC ~0.66 vs ~0.91) | [notes](predictors/processing.md#netcleave) |
-| [DeepTAP](predictors/processing.md#deeptap) | Self-reported evaluation; no independent TAP benchmark exists for any tool | [notes](predictors/processing.md#deeptap) |
-| [ERAMER](predictors/processing.md#eramer) | Self-reported evaluation; ERAP1 trimming is intrinsically noisy | [notes](predictors/processing.md#eramer) |
-| [CapHLA](predictors/binding.md#caphla) | Performance numbers are author-reported | [notes](predictors/binding.md#caphla) |
-| [MixTCRpred](predictors/tcr.md#mixtcrpred) | Loading a PyTorch checkpoint can execute serialized code; use trusted sources | [notes](predictors/tcr.md#mixtcrpred) |
-| [DPP4qPISA](cleavage/models.md#human-dpp4-qpisa) | Substrate-depletion estimates, not serum half-lives or probabilities | [peptidase activity guide](cleavage/index.md) |
+| CD8 immunogenicity (PRIME, BigMHC IM, DeepImmuno) | Field-wide ~0.5-0.65 AUROC on unseen tumor neoepitopes | [caveats](predictors/immunogenicity.md#read-this-before-trusting-a-score) |
+| DeepImmuno | 9- and 10-mers only; ~62 fixed alleles (other alleles snap to nearest) | [DeepImmuno](predictors/immunogenicity.md#deepimmuno) |
+| PRIME | Higher self-reported numbers partly reflect train/test overlap; mostly viral positives | [caveats](predictors/immunogenicity.md#read-this-before-trusting-a-score) |
+| Pepsickle | Default peptide score is missing with fewer than 3 C-flank residues; use `predict_proteins()` for complete sequences | [Pepsickle](predictors/processing.md#scoring-peptides) |
+| NetChop | Without `c_flanks`, a zero C-terminal score can reflect missing context | [NetChop](predictors/processing.md#netchop) |
+| TLimmuno2 | ~1 minute per distinct allele; class II immunogenicity is noisier than class I | [TLimmuno2](predictors/immunogenicity.md#tlimmuno2) |
+| PlifePred2 | Target units, transform, species, and assay matrix are unestablished (`value=None` by default) | [PlifePred2](predictors/peptide-pk.md#plifepred2) |
+| Cavaco | Published linear equation on mixed assays; long-vaccine accuracy unestablished | [Cavaco](predictors/peptide-pk.md#cavaco) |
+| PeptiVerse | Fit on 130 examples with cross-validation only; no external test set; pickle checkpoints | [PeptiVerse](predictors/peptide-pk.md#peptiverse) |
+| PeptiVerse CPP | Class score, not uptake fraction; training lengths 3-61; requires `scikit-learn==1.7.2` | [PeptiVerse CPP](predictors/uptake.md#peptiverse-cpp) |
+| NetCleave (class II) | Much weaker signal than class I (author-reported AUC ~0.66 vs ~0.91) | [NetCleave](predictors/processing.md#netcleave) |
+| DeepTAP, ERAMER, CapHLA | Author-reported performance; no neutral independent benchmark | [Processing](predictors/processing.md), [CapHLA](predictors/binding.md#caphla) |
+| MixTCRpred | PyTorch checkpoints can execute serialized code on load; use verified sources | [MixTCRpred](predictors/tcr.md#mixtcrpred) |
+| DPP4qPISA | Purified-enzyme substrate depletion, not serum half-life or probability | [Peptidase cleavage](cleavage/index.md) |
 
 ## Three recurring themes
 
-**Self-reported evaluation.** [DeepTAP](predictors/processing.md#deeptap), [ERAMER](predictors/processing.md#eramer), and [CapHLA](predictors/binding.md#caphla) are each
-evaluated by their own authors, with no neutral benchmark to check them
-against. For TAP and ERAP1 trimming this reflects the state of the field, not a
-gap these particular tools left. Read those scores as pathway priors that help
-prioritize, not as validated oracles.
-
-**Generalization to novel neoepitopes.** CD8 immunogenicity predictors rank
-well inside the regime they were trained on and fall toward chance outside it.
-The [DeepImmuno notes](predictors/immunogenicity.md#deepimmuno) give the independent benchmark
-numbers and the one neutral head-to-head comparison.
-
-**Unestablished semantics.** [PlifePred2](predictors/peptide-pk.md#plifepred2) ships no
-publication, training data, or target definition. mhctools reports its native
-output and declines to claim a duration unless you explicitly opt in. This is
-the clearest case of a general rule: where a transform to a physical unit is
-unresolved, the wrapper leaves `value` empty rather than guessing.
+- **Self-reported evaluation**: DeepTAP, ERAMER, and CapHLA are evaluated
+  only by their own authors. Treat their scores as pathway priors rather than
+  validated oracles.
+- **Generalization to novel neoepitopes**: CD8 immunogenicity models rank well
+  on viral/benchmark sets and drop toward chance on unseen tumor neoepitopes;
+  see [immunogenicity caveats](predictors/immunogenicity.md#read-this-before-trusting-a-score).
+- **Unestablished semantics**: when a model's physical unit or assay matrix is
+  unverified (as in PlifePred2), mhctools leaves `value` empty rather than
+  guessing.
 
 ## Conventions that are easy to over-read
 

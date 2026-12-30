@@ -8,10 +8,10 @@ Use the rest of the documentation according to the question at hand:
 
 | Section | Use it for |
 | --- | --- |
-| [Getting started](../getting-started.md) | Install mhctools, run a first prediction and read its result. |
-| [User guide](../predictors/index.md) | Choose a predictor or workflow, supply inputs and interpret its output. |
-| [Reference](../api.md) | Look up exact APIs, result fields, units, capabilities and limits. |
-| Research | Inspect primary sources, measurement context, validation and what remains unidentifiable. |
+| [Getting started](../getting-started.md) | Install mhctools, run a first prediction, and read the output. |
+| [Guides](../predictors/index.md) | Run predictors, scan proteins, annotate tables, and use the CLI. |
+| [Reference](../api.md) | Look up APIs, result fields, units, predictor metadata, and limits. |
+| Advanced & research | Run specialized cleavage/vaccine models, review benchmarks, and inspect primary literature audits. |
 
 ## Literature reviews already available
 

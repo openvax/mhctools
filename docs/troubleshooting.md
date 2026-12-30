@@ -63,16 +63,16 @@ Use `NetChop(execution="native")` on x86 Linux.
 
 ## Torch or TensorFlow errors from a sidecar predictor
 
-[DeepTAP](predictors/processing.md#deeptap), [DeepImmuno](predictors/immunogenicity.md#deepimmuno), [TLimmuno2](predictors/immunogenicity.md#tlimmuno2), [MixTCRpred](predictors/tcr.md#mixtcrpred), [Tulip](predictors/tcr.md#tulip), [PeptiVerse](predictors/peptide-pk.md#peptiverse) and [PlifePred2](predictors/peptide-pk.md#plifepred2)
-run in a separate interpreter chosen by a `*_PYTHON` variable; see
-[environment variables](env-vars.md). Common causes:
+Sidecar predictors (such as TLimmuno2, NetCleave, MixTCRpred, Tulip,
+PeptiVerse, PlifePred2, and DeepMHCIIpro) run in a separate interpreter set via
+`*_PYTHON`; see [environment variables](env-vars.md#choosing-an-interpreter).
+Common causes:
 
-- the interpreter lacks the dependency (the error names the missing module);
-- `tensorflow` and `tf-keras` versions differ, which imports `tensorflow` fine
-  and then raises `AttributeError` on `tensorflow.keras`; install a matching
-  pair;
-- the package was installed with `pip install --user`, which sidecars cannot
-  see.
+- Missing dependency in that interpreter (the error names the missing module).
+- Mismatched `tensorflow` and `tf-keras` versions (`import tensorflow`
+  succeeds, then `tensorflow.keras` raises `AttributeError`); install a
+  matching pair.
+- Packages installed with `pip install --user`, which isolated sidecars ignore.
 
 ## Crash from duplicate OpenMP runtimes on macOS (Pepsickle)
 

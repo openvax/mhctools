@@ -19,3 +19,24 @@ def test_slug_matches_github_anchors():
     assert slug("score, value, and percentile_rank") == "score-value-and-percentile_rank"
     assert slug("Annotate a table (`predict-table`)") == "annotate-a-table-predict-table"
     assert slug("SMM and SMM-PMBEC") == "smm-and-smm-pmbec"
+
+
+def test_collapsible_example_keeps_links_and_headings_in_prose_only(tmp_path, monkeypatch):
+    monkeypatch.setattr(check_docs_links, "ROOT", tmp_path)
+    monkeypatch.setattr(check_docs_links, "DOCS", tmp_path / "docs")
+    guide = tmp_path / "README.md"
+    guide.write_text("""# Example
+
+??? note "Full output"
+    ```json
+    [
+      "[not a link](inside.md)",
+      "# Not a heading"
+    ]
+    ```
+
+[A link on
+two lines](after.md)
+""")
+    assert check_docs_links.anchors(guide) == {"example"}
+    assert check_docs_links.check() == ["README.md: missing file: after.md"]
