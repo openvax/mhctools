@@ -438,7 +438,7 @@ def mhc_alleles_from_args(args):
                     alleles.append(normalize_allele_name_or_raw(line))
     if len(alleles) == 0:
         raise ValueError(
-            "MHC alleles required (use --mhc-alleles or --mhc-alleles-file)")
+            "MHC alleles required (use --alleles or --alleles-file)")
     return alleles
 
 def _flatten_predictor_names(args):
@@ -491,7 +491,7 @@ def _build_predictor(cls, name, alleles, peptide_lengths, args):
 
 
 def predictors_from_args(args):
-    """Build predictor instances from --mhc-predictor.
+    """Build predictor instances from --predictor.
 
     Returns a list of instantiated predictor objects.
     """
@@ -553,7 +553,7 @@ def predictors_from_args(args):
 
 
 def mhc_binding_predictor_from_args(args):
-    """Build a single predictor from --mhc-predictor (legacy entry point)."""
+    """Build a single predictor from --predictor (legacy entry point)."""
     names = _flatten_predictor_names(args)
     if len(names) != 1:
         raise ValueError(

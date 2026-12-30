@@ -527,7 +527,7 @@ def main(args_list=None):
             --sequence SILQQQAQAQQAQAASSSC \
             --extract-subsequences \
             --predictor netmhc \
-            --mhc-alleles HLA-A0201 H2-Db \
+            --alleles HLA-A0201 H2-Db \
             --output-csv epitope.csv
 
     The ``predict-table`` subcommand annotates an existing CSV of peptides
@@ -564,7 +564,7 @@ def main(args_list=None):
             validate_output_paths(
                 {"--input-fasta-file": args.input_fasta_file,
                  "--input-peptides-file": args.input_peptides_file,
-                 "--mhc-alleles-file": args.mhc_alleles_file},
+                 "--alleles-file": args.mhc_alleles_file},
                 {"--output-csv": args.output_csv})
         binding_predictions = run_predictor(args)
         n_before = len(binding_predictions)
