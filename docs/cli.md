@@ -174,6 +174,8 @@ pair of renames.
 
 Each predictor adds its natural score column(s) and selects the best allele for
 each row when an allele column is supplied.
+To [compare installed releases](predictors/binding.md#compare-netmhcpan-and-netmhciipan-releases),
+use versioned names such as `--predictor netMHCpan-4.2c netMHCpan-4.2f`.
 
 ```sh
 # Auto-infer natural output fields (mhcflurry emits affinity, presentation,

@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.52.34 · 2026-12-29**
+**MHCTools 4.52.36 · 2026-12-30**
 
 ## Composition and occurrence identity
 
@@ -500,6 +500,17 @@ screened them against all 17 pinned PREpiBind tables (63,146 unique peptides,
 `classify_ic50_threshold()` encode these exact censoring-bound, peptide/protein
 9-mer, and study/donor provenance checks so future post-export human class II
 IC50 cohorts can be audited reproducibly before any model scoring.
+
+## NetMHC release comparisons
+
+[Versioned launcher names](predictors/binding.md#compare-netmhcpan-and-netmhciipan-releases)
+select the existing wrapper for the corresponding release. The full command
+and measurement mode identify each table run. A patch letter must agree
+with the prediction banner. Regression tests also check the native 3.x
+NetMHCIIpan headers against the same SMAD4 window. Version 3.0 omits
+`Core_Rel`, 3.1 adds it, and 3.2 starts numbering windows at one.
+Both result formats use the named affinity and rank columns and report
+zero-based offsets.
 
 ## NetMHCpan and NetMHCIIpan protein context
 

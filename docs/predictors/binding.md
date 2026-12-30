@@ -17,13 +17,49 @@ installation you provide rather than fetching one: put the executable on
 `PATH` or pass `program_name="/path/to/netMHCpan"`. See
 [licensing](../licensing.md).
 
+## Compare NetMHCpan and NetMHCIIpan releases
+
+Use the versioned executable names as predictors. Give each input row one
+peptide and one allele so every release scores the same pair. For example,
+with `peptide` and `allele` columns in separate class I and class II CSVs,
+compare eluted-ligand scores side by side.
+
+```sh
+mhctools predict-table --input class1.csv --alleles-column allele \
+    --predictor netMHCpan-4.2c-el netMHCpan-4.2f-el --out class1-scores.csv
+mhctools predict-table --input class2.csv --alleles-column allele \
+    --predictor netMHCIIpan-4.3h-el netMHCIIpan-4.3k-el --out class2-scores.csv
+```
+
+The first command adds `netmhcpan_4_2c_el_presentation` and
+`netmhcpan_4_2f_el_presentation` plus their allele columns. Use `-ba` for
+binding affinity. Omit the mode to keep the wrapper's default fields.
+For a peptide-only comparison, omit flank columns.
+
+```python
+from mhctools import annotate_table
+
+scores = annotate_table(
+    table, ["netMHCpan-4.2c-ba", "netMHCpan-4.2f-ba"], allele_column="allele"
+)
+```
+
+The same names work with the main `--predictor` option. For individual Python
+predictors, pass the executable name directly, for example
+`NetMHCIIpan(alleles=alleles, program_name="netMHCIIpan-4.3k")`.
+MHCTools looks for the requested command on `PATH`, in
+`$NETMHC_BUNDLE_HOME/bin`, then in managed DTU installations. A letter pins
+the patch. A missing or mismatched patch raises an error. A name without
+a letter, such as `netMHCpan-4.2`, follows the installed 4.2 default.
+The optional `-static` build suffix comes before the mode.
+
 ## NetMHCpan
 
 `NetMHCpan(...)` runs `netMHCpan --version` and returns the class for whatever
 is installed. Use a version-specific class when you want the version fixed in
 your code rather than discovered: `NetMHCpan42`, `NetMHCpan41`, `NetMHCpan4`,
-`NetMHCpan3`, `NetMHCpan28`. The `_BA` and `_EL` variants restrict a class to
-binding affinity or eluted-ligand presentation.
+`NetMHCpan3`, `NetMHCpan28`. The `_BA` and `_EL` variants select binding
+affinity or eluted-ligand presentation for the single-measurement API.
 
 [NetMHCpan](#netmhcpan) 4.1 and 4.2 emit both `pMHC_affinity` and `pMHC_presentation` for
 every peptide-allele pair from a single run. An explicit mode requires

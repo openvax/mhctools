@@ -1044,42 +1044,15 @@ def parse_netmhciipan_stdout(
         prediction_method_name="netmhciipan",
         sequence_key_mapping=None,
         allele_normalizer=normalize_allele_name_or_raw):
-    """
-    # Threshold for Strong binding peptides (IC50)	50.000 nM
-    # Threshold for Weak binding peptides (IC50)	500.000 nM
-
-    # Threshold for Strong binding peptides (%Rank)	0.5%
-    # Threshold for Weak binding peptides (%Rank)	2%
-
-    # Allele: DRB1_0301
-    --------------------------------------------------------------------------------------------------------------------------------------------
-       Seq          Allele              Peptide    Identity  Pos      Core  Core_Rel 1-log50k(aff)  Affinity(nM)  %Rank Exp_Bind  BindingLevel
-    --------------------------------------------------------------------------------------------------------------------------------------------
-         0         DRB1_0301      AGFKGEQGPKGEPG    Sequence    2    FKGEQGPKG 0.810         0.080      21036.68  50.00   9.999
-         1         DRB1_0301     GELIGTLNAAKVPAD    Sequence    2    LIGTLNAAK 0.650         0.340       1268.50  32.00   9.999
-         2         DRB1_0301    PEVIPMFSALSEGATP    Sequence    5    MFSALSEGA 0.385         0.180       7161.16  50.00   9.999
-         3         DRB1_0301       PKYVKQNTLKLAT    Sequence    2    YVKQNTLKL 0.575         0.442        418.70   6.00   9.999   <=WB
-         4         DRB1_0301     VGSDWRFLRGYHQYA    Sequence    0    VGSDWRFLR 0.575         0.466        322.07  10.00   9.999   <=WB
-         5         DRB1_0301         XFVKQNAAALX    Sequence    2    VKQNAAALX 0.500         0.262       2939.20  15.00   9.999
-         6         DRB1_0301     AAYSDQATPLLLSPR    Sequence    1    AYSDQATPL 0.395         0.291       2152.21  50.00   9.999
-         7         DRB1_0301     PVSKMRMATPLLMQA    Sequence    4    MRMATPLLM 0.890         0.770         12.00   0.01   9.999   <=SB
-         8         DRB1_0301        AYMRADAAAGGA    Sequence    2    MRADAAAGG 0.835         0.303       1887.87  15.00   9.999
-         9         DRB1_0301       PKYVKQNTLKLAT    Sequence    2    YVKQNTLKL 0.575         0.442        418.70   6.00   9.999   <=WB
-        10         DRB1_0301     ENPVVHFFKNIVTPR    Sequence    6    FFKNIVTPR 0.425         0.357       1049.04  32.00   9.999
-    """
-    check_stdout_error(stdout, "NetMHCIIpan")
-    return parse_stdout(
+    """Read NetMHCIIpan 3.x affinity rows using the release's own column names."""
+    rows = _parse_netmhciipan_rows(
         stdout=stdout,
-        prediction_method_name=prediction_method_name,
+        predictor_name=prediction_method_name,
         sequence_key_mapping=sequence_key_mapping,
         allele_normalizer=allele_normalizer,
-        key_index=3,
-        offset_index=0,
-        peptide_index=2,
-        allele_index=1,
-        ic50_index=8,
-        rank_index=9,
-        score_index=7)
+        mode="binding_affinity")
+    return _netmhciipan_rows_to_binding_predictions(rows, "binding_affinity")
+
 
 def validate_netmhciipan_mode(header_fields, mode):
     """Reject unknown NetMHCIIpan modes and missing measurement columns."""
@@ -1121,11 +1094,14 @@ def _parse_netmhciipan_rows(
     if not predictor_version:
         predictor_version = software_version
 
-    # NetMHCIIpan 3.x uses 0-based `Seq` (while `Pos` is the core offset);
-    # NetMHCIIpan 4.x uses 1-based `Pos` as the peptide offset.
-    if "Seq" in field_index:
-        offset_index = field_index["Seq"]
+    # 3.x uses Pos for the core. The peptide position is zero-based
+    # pos in 3.0, zero-based Seq in 3.1 and one-based Seq in 3.2.
+    if "pos" in field_index:
+        offset_index = field_index["pos"]
         offset_is_one_based = False
+    elif "Seq" in field_index:
+        offset_index = field_index["Seq"]
+        offset_is_one_based = (software_version or predictor_version).startswith("3.2")
     elif "Pos" in field_index:
         offset_index = field_index["Pos"]
         offset_is_one_based = True
