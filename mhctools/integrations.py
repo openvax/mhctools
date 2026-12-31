@@ -366,6 +366,10 @@ CHECKPOINT_CONTROLS = {
 
 def probe_checkpoint(status, timeout, data_dir):
     """Check a real CPU control through the same offline batch path as prediction."""
+    # A weights-only installation has no verified inference source. Preserve
+    # its actionable fetch instructions before validating the control allele.
+    if not status.software_version:
+        return _ProbeResult(False, False, status.detail)
     from .checkpoint_models import HLAIIPred, MHCPrime, PREpiBind, run_checkpoint
     peptide, allele, expected = CHECKPOINT_CONTROLS[status.name]
     cls = {"mhcprime": MHCPrime, "hlaiipred": HLAIIPred, "prepibind": PREpiBind}[status.name]
