@@ -288,7 +288,12 @@ results = predictor.predict(["GELIGTLNAAKVPAD"])
 results[0].presentation.score
 ```
 
-Default scan length is 15 residues.
+`predict_proteins()` scans 15-residue windows by default and supplies up to
+three residues on either side. For individual peptides, pass `n_flanks` and
+`c_flanks` to use [native context](https://github.com/GfellerLab/MixMHC2pred#required-arguments).
+The wrapper keeps the three nearest residues on each side and pads short
+flanks with `-` at protein ends. Use `""` at a boundary and `X` for an
+unknown residue. Omit both arguments for `--no_context`.
 
 ## DeepMHCIIpro
 
@@ -363,7 +368,13 @@ eluted-ligand presentation for human HLA-DR/DP/DQ and NOD mouse `H2-IAg7`.
 mhctools runs it directly on CPU, MPS, or CUDA with no Lightning or Hydra
 dependency.
 
+For alleles outside the built-in panel, install the
+[mhcseqs](https://github.com/pirl-unc/mhcseqs) sequence catalog on the worker.
+`runtime_requirements("aegis")` includes both the package and the catalog step.
+
 ```sh
+pip install mhcseqs
+mhcseqs data install catalog
 mhctools fetch aegis
 ```
 
@@ -388,6 +399,11 @@ names (a DR beta chain alone uses `DRA*01:01`; DP and DQ require both chains).
 pip install 'mhctools[hlaiipred]'
 mhctools fetch hlaiipred --runtime
 ```
+
+Construction and explicit pair requests check both chains against the installed
+HLAIIPred tables before inference. To keep supported alleles in a mixed panel,
+call `supported, rejected = filter_supported_alleles("hlaiipred", alleles)`
+and review the rejection reasons before constructing the predictor.
 
 ```python
 from mhctools import HLAIIPred

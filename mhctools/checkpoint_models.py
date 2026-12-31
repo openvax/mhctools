@@ -14,6 +14,7 @@ from mhcgnomes import ParseError
 
 from ._validation import normalize_pair_inputs, split_allele_inputs, validate_timeout
 from .allele_formats import checkpoint_allele_key, parse_allele
+from .allele_support import hlaiipred_checker
 from .artifacts import artifact_status, fetch, inference_source
 from .hardware import (
     GIB,
@@ -26,6 +27,7 @@ from .model_bundles import BUNDLES, SOURCES
 from .optional_backend import _OFFLINE_BOOTSTRAP, sidecar_environment
 from .pred import Kind, MeasurementContext, PeptideResult, Prediction, peptide_results_dataframe
 from .process_helpers import resolve_sidecar_python
+from .unsupported_allele import UnsupportedAllele
 from .unsupported_residue import UnsupportedResidueError
 from .warm_worker import WarmSidecarWorker, WarmWorkerPool
 from .wrapper_base import NewModelPredictorMixin, scan_protein_windows
@@ -260,7 +262,8 @@ class CheckpointPredictor(NewModelPredictorMixin):
         alleles = split_allele_inputs(alleles)
         if not alleles:
             raise ValueError(f"{self.name} requires at least one allele")
-        self.alleles = list(dict.fromkeys(self.allele(allele)[0] for allele in alleles))
+        identities = self.resolve_alleles(alleles)
+        self.alleles = list(dict.fromkeys(canonical for canonical, _ in identities.values()))
         resolved_precision = resolve_precision(precision)
         plan = plan_execution(
             self.capabilities(),
@@ -291,6 +294,10 @@ class CheckpointPredictor(NewModelPredictorMixin):
         except ParseError as error:
             raise ValueError(f"Unsupported {cls.name} allele {name!r}. {error}") from error
 
+    def resolve_alleles(self, alleles):
+        """Map each distinct request to its canonical identity and native key."""
+        return {name: self.allele(name) for name in dict.fromkeys(alleles)}
+
     def __str__(self):
         return f"{type(self).__name__}(alleles={self.alleles}, model={self.checkpoint or self.name})"
 
@@ -308,7 +315,7 @@ class CheckpointPredictor(NewModelPredictorMixin):
         """Score explicit (peptide, allele) pairs or two aligned sequences, preserving duplicates."""
         peptide_list, allele_list = normalize_pair_inputs(peptides, alleles)
         requests = []
-        identities = {}
+        identities = self.resolve_alleles(allele_list)
         for peptide, allele in zip(peptide_list, allele_list, strict=True):
             if len(peptide) not in self.lengths:
                 raise ValueError(f"{self.name} requires {self.lengths.start}–{self.lengths.stop - 1} "
@@ -316,8 +323,6 @@ class CheckpointPredictor(NewModelPredictorMixin):
             bad = set(peptide) - set("ACDEFGHIKLMNPQRSTVWY")
             if bad:
                 raise UnsupportedResidueError(peptides=peptide, residues=bad, predictor_name=self.name)
-            if allele not in identities:
-                identities[allele] = self.allele(allele)
             canonical, native = identities[allele]
             requests.append((peptide, canonical, native))
         if not requests:
@@ -445,6 +450,17 @@ class HLAIIPred(CheckpointPredictor):
     lengths = range(8, 31)
     default_peptide_lengths = (15,)
     semantics = "HLAIIPred mean sigmoid presentation score"
+
+    def resolve_alleles(self, alleles):
+        """Validate both chains before planning devices or splitting a batch."""
+        identities = super().resolve_alleles(alleles)
+        check = hlaiipred_checker(self.data_dir)
+        missing = [name for name, (_, native) in identities.items() if not check(native)]
+        if missing:
+            raise UnsupportedAllele(
+                f"HLAIIPred has no pseudosequence for {', '.join(missing)}. "
+                "Use filter_supported_alleles('hlaiipred', alleles) to partition the panel.")
+        return identities
 
     @classmethod
     def capabilities(cls) -> PredictorCapabilities:

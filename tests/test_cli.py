@@ -450,11 +450,13 @@ def test_mixed_scan_uses_one_id_per_occurrence(tmp_path, source):
 def test_modern_cli_dispatch_with_captured_outputs(monkeypatch, scan, model, alleles, peptide, scores):
     from pathlib import Path
     from .test_prime import _PRIME_OUTPUT
-    from .test_mixmhc2pred2 import _MM2_OUTPUT
+    from .test_mixmhc2pred2 import _MM2_CONTEXT, _MM2_OUTPUT
 
     def run(command, **kwargs):
-        Path(command[command.index("-o") + 1]).write_text(
-            _PRIME_OUTPUT if model == "prime" else _MM2_OUTPUT)
+        if model == "mixmhc2pred":
+            assert ("--no_context" in command) == (not scan)
+        output = _PRIME_OUTPUT if model == "prime" else (_MM2_CONTEXT if scan else _MM2_OUTPUT)
+        Path(command[command.index("-o") + 1]).write_text(output)
 
     monkeypatch.setattr(f"mhctools.{model}.run_command", run)
     if model == "prime":
@@ -464,6 +466,8 @@ def test_modern_cli_dispatch_with_captured_outputs(monkeypatch, scan, model, all
     if scan:
         args.extend(["--extract-subsequences", "--mhc-peptide-lengths", str(len(peptide))])
     rows = run_predictor(parse_args(args))
+    if model == "mixmhc2pred" and scan:
+        scores = [0.909, 0.796]
     assert [p.score for p in rows] == scores
     assert all(p.prediction_method_name == model and p.peptide == peptide for p in rows)
     assert {p.source_sequence_name for p in rows} == ({"seq_0"} if scan else {""})

@@ -67,6 +67,28 @@ class _RequireAllTests:
 
 
 @pytest.fixture
+def hlaiipred_catalog(tmp_path, monkeypatch):
+    """Install a DR/DQ subset of the released FASTAs without model weights."""
+    from datacache.bundle_store import BundleStore
+    from mhctools.artifacts import managed_path
+
+    monkeypatch.setenv("MHCTOOLS_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("HLAIIPRED_HOME", raising=False)
+    root = managed_path("hlaiipred", tmp_path)
+    root.parent.mkdir(parents=True)
+    store = BundleStore(root, "bundle")
+    store.create()
+    tables = tmp_path / "release" / "mhcII"
+    tables.mkdir(parents=True)
+    (tables / "DRA_DPA_DQA_pseudosequence.fasta").write_text(
+        ">DRA*01:01:01:01\nQEFFIASGAAVDAIM\n>DQA1*05:01\nYNYHQFRFATVLHSL\n")
+    (tables / "DRB_DPB_DQB_pseudosequence.fasta").write_text(
+        ">DRB1*01:01\nWLFLECYDLQRATYHVGFT\n>DQB1*02:01\nYFGLSSFAIRKARVHLETT\n")
+    store.publish(tables.parent)
+    return tmp_path
+
+
+@pytest.fixture
 def artifact_http_server():
     """Serve scripted (status, bytes, declared size) replies for artifact tests."""
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

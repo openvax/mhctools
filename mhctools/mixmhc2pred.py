@@ -31,6 +31,7 @@ Upstream: https://github.com/GfellerLab/MixMHC2pred
 Cite: Racle et al., *Nat. Biotechnol.* 2019; Racle et al., bioRxiv 2022.
 """
 
+from dataclasses import replace
 from os.path import exists, join
 from pathlib import Path
 import re
@@ -48,6 +49,8 @@ from .optional_backend import ModelIdentity
 from .parsing import allele_score_rows
 from .pred import Kind, PeptideResult
 from .process_helpers import run_command
+from .proforma import CANONICAL_AMINO_ACIDS
+from .unsupported_residue import UnsupportedResidueError
 
 _MIXMHC2PRED_VERSION_RE = re.compile(
     r"MixMHC2pred\s*\(?v?([0-9]+(?:\.[0-9]+)+)", re.IGNORECASE)
@@ -96,6 +99,34 @@ def to_mixmhc2pred_allele(allele):
         + "".join(chain.annotations) for chain in chains)
 
 
+def format_mixmhc2pred_context(peptide: str, n_flank: str, c_flank: str) -> str:
+    """Encode both peptide boundaries in MixMHC2pred's 12-residue format.
+
+    Parameters
+    ----------
+    peptide : str
+        Peptide in source-protein orientation.
+    n_flank, c_flank : str
+        Upstream and downstream residues in N-to-C order. Use an empty string
+        at a protein terminus and X for each unknown residue.
+
+    Returns
+    -------
+    str
+        Three residues on each side of each boundary, with '-' beyond the protein.
+    """
+    if len(peptide) < 6:
+        raise ValueError("MixMHC2pred context requires at least six peptide residues")
+    n = n_flank.strip().upper()[-3:]
+    c = c_flank.strip().upper()[:3]
+    for field, flank in (("n_flank", n), ("c_flank", c)):
+        bad = set(flank) - CANONICAL_AMINO_ACIDS - {"X", "-"}
+        if bad:
+            raise UnsupportedResidueError(
+                peptides=peptide, residues=bad, field=field, predictor_name="MixMHC2pred")
+    return n.rjust(3, "-") + peptide[:3] + peptide[-3:] + c.ljust(3, "-")
+
+
 class MixMHC2pred(BasePredictor):
     """Wrapper for the MixMHC2pred class-II presentation predictor.
 
@@ -115,6 +146,8 @@ class MixMHC2pred(BasePredictor):
 
     mhc_class = "II"
     mhc_dependence = "single_allele"
+    uses_flanking_sequences = True
+    flank_length = 3
 
     @classmethod
     def class_kind_support(cls):
@@ -152,11 +185,21 @@ class MixMHC2pred(BasePredictor):
             program_name or resolve_manual_executable("mixmhc2pred") or "MixMHC2pred")
         self.timeout = validate_timeout(timeout, allow_none=True)
 
+    def predict_with_flanks(self, peptides, n_flanks, c_flanks):
+        """Pass the flanks from protein scans to the native context model."""
+        return self.predict(peptides, n_flanks=n_flanks, c_flanks=c_flanks)
+
     def predict(self, peptides, n_flanks=None, c_flanks=None):
         """Predict class-II presentation for a list of peptides.
 
-        Flanks are accepted for a uniform API but ignored (this wrapper runs
-        MixMHC2pred in ``--no_context`` mode).
+        Parameters
+        ----------
+        peptides : str or iterable of str
+            Peptides in source-protein orientation.
+        n_flanks, c_flanks : str or iterable of str, optional
+            One upstream and downstream flank per peptide. Short or empty
+            strings denote protein ends. Supply X for unknown residues.
+            Omit both arguments for peptide-only scoring.
 
         Returns
         -------
@@ -164,7 +207,7 @@ class MixMHC2pred(BasePredictor):
             One entry per input peptide; each holds one
             ``Kind.pMHC_presentation`` prediction per allele.
         """
-        peptide_list, _, _ = _check_flank_inputs(peptides, n_flanks, c_flanks)
+        peptide_list, nf, cf = _check_flank_inputs(peptides, n_flanks, c_flanks)
         self._check_peptide_inputs(peptide_list)
         if not peptide_list:
             return []
@@ -172,20 +215,27 @@ class MixMHC2pred(BasePredictor):
         alleles = list(self.alleles)
         cli_names = [to_mixmhc2pred_allele(a) for a in alleles]
         unique_cli_names = list(dict.fromkeys(cli_names))
-        unique_peptides = list(dict.fromkeys(peptide_list))
+        use_context = nf is not None or cf is not None
+        requests = []
+        for peptide, n, c in zip(
+                peptide_list, nf or [""] * len(peptide_list), cf or [""] * len(peptide_list), strict=True):
+            key = (peptide, format_mixmhc2pred_context(peptide, n, c)) if use_context else peptide
+            requests.append((key, n, c))
+        unique_inputs = dict.fromkeys(key for key, _, _ in requests)
 
         with TemporaryDirectory(prefix="mhctools", suffix="mixmhc2pred") as temp_dir:
             input_file_path = join(temp_dir, "mixmhc2pred_input.txt")
             output_file_path = join(temp_dir, "mixmhc2pred_output.txt")
             with open(input_file_path, "w") as f:
-                f.write("\n".join(unique_peptides) + "\n")
+                for key in unique_inputs:
+                    f.write((key if isinstance(key, str) else "\t".join(key)) + "\n")
 
             args = [
                 self.program_name,
                 "-i", input_file_path,
                 "-o", output_file_path,
                 "-a", *unique_cli_names,
-                "--no_context",
+                *([] if use_context else ["--no_context"]),
                 "--extra_out",
             ]
 
@@ -217,16 +267,9 @@ class MixMHC2pred(BasePredictor):
                         "MixMHC2pred failed with exit code %d%s"
                         % (err.returncode, detail)
                     ) from err
-            has_output_data = False
             if exists(output_file_path):
-                raw_output = Path(output_file_path).read_text(
-                    encoding="utf-8", errors="replace")
-                has_output_data = any(
-                    line.strip() and not line.lstrip().startswith("#")
-                    for line in raw_output.splitlines())
-            if has_output_data:
                 try:
-                    preds_by_peptide = parse_mixmhc2pred_results(
+                    by_input = parse_mixmhc2pred_results(
                         output_file_path, alleles, cli_names)
                 except pd.errors.EmptyDataError as err:
                     stdout = _read_stdout()
@@ -239,19 +282,22 @@ class MixMHC2pred(BasePredictor):
                     "MixMHC2pred produced no output for alleles %s; stdout: %s"
                     % (unique_cli_names, stdout))
 
-        missing = [
-            peptide for peptide in dict.fromkeys(peptide_list)
-            if peptide not in preds_by_peptide
-        ]
+        missing = [key for key in unique_inputs if key not in by_input]
         if missing:
+            label = "peptide/context pair" if use_context else "peptide"
             raise ValueError(
-                "MixMHC2pred output missing %d requested peptide(s): %s"
-                % (len(missing), ", ".join(repr(p) for p in missing[:5])))
+                "MixMHC2pred output missing %d requested %s(s): %s"
+                % (len(missing), label, ", ".join(repr(p) for p in missing[:5])))
 
-        return [
-            PeptideResult(preds=tuple(preds_by_peptide[peptide]))
-            for peptide in peptide_list
-        ]
+        results = []
+        for key, n, c in requests:
+            preds = by_input[key]
+            # Only copy predictions when the caller supplied more than the
+            # native three residues, explicit padding or unnormalized flanks.
+            if use_context and (preds[0].n_flank, preds[0].c_flank) != (n, c):
+                preds = [replace(p, n_flank=n, c_flank=c) for p in preds]
+            results.append(PeptideResult(preds=tuple(preds)))
+        return results
 
     def _default_pred_kind(self):
         return Kind.pMHC_presentation
@@ -266,7 +312,7 @@ class MixMHC2pred(BasePredictor):
 
 
 def parse_mixmhc2pred_results(filename, alleles, cli_names):
-    """Parse a MixMHC2pred (``--extra_out``) output into ``{peptide: [preds]}``.
+    """Parse MixMHC2pred (``--extra_out``) predictions by their native inputs.
 
     MixMHC2pred's output has a ``#``-comment header, then columns including,
     per allele ``M`` (its MixMHC2pred name), ``%Rank_M`` and ``Score_M``. We
@@ -283,7 +329,9 @@ def parse_mixmhc2pred_results(filename, alleles, cli_names):
 
     Returns
     -------
-    dict mapping peptide -> list of Prediction (one per allele)
+    dict
+        Predictions per allele, keyed by peptide for peptide-only output and
+        by (peptide, context) for context output.
     """
     alleles = list(alleles)
     cli_names = list(cli_names)
@@ -294,9 +342,12 @@ def parse_mixmhc2pred_results(filename, alleles, cli_names):
                          % list(df.columns))
     if len(alleles) != len(cli_names):
         raise ValueError("MixMHC2pred requires one column name per requested allele")
+    has_context = "Context" in df and df["Context"].notna().any()
+    if has_context and df["Context"].isna().any():
+        raise ValueError("MixMHC2pred returned a mixture of context and peptide-only rows")
     identity = ModelIdentity(
         software_version=version,
-        model_name="mixmhc2pred",
+        model_name="mixmhc2pred_context" if has_context else "mixmhc2pred",
     )
     return allele_score_rows(
         df, zip(alleles, cli_names, strict=True), Kind.pMHC_presentation, "mixmhc2pred",

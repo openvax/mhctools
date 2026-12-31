@@ -1,6 +1,6 @@
 # Technical report
 
-**MHCTools 4.55.0 · 2026-12-30**
+**MHCTools 4.55.2 · 2026-12-31**
 
 ## Composition and occurrence identity
 
@@ -629,7 +629,23 @@ and affinity estimates with native FASTA scans of human preproinsulin
 (UniProt P01308, residues 12–32), including both termini. Local validation
 used 4.2c, 4.2e, 4.3e and 4.3k.
 
+Version 4.55.2 uses the [MixMHC2pred context format](https://github.com/GfellerLab/MixMHC2pred#required-arguments)
+for protein windows and explicit flanks. Each boundary contributes three
+residues inside the peptide and three outside it. A dash marks positions
+beyond the protein, and X marks unknown residues. The adapter matches each
+score to the peptide and context echoed by the executable. In a direct
+2.0.2 comparison for HLA-DRB1*15:01, `GELIGTLNAAKVPAD` scored 0.909 with
+context `---GELPAD---` and 0.874 with `AAAGELPADCCC`. Omitting both flank
+arguments still selects peptide-only scoring.
+
 ## Offline predictor planning
+
+HLAIIPred checks the [released alpha and beta tables](https://github.com/pfizer-opensource/HLAIIPred/tree/abe39f4fb0738faa7fd7bf0c8ae33c836aba2139/mhcII)
+both when constructing the predictor and before splitting explicit pairs
+across devices. Its supported alleles are limited to those tables. AEGIS and
+NetMHCIIpan 4.x can resolve additional alleles from
+[mhcseqs](https://github.com/pirl-unc/mhcseqs). Their worker plans include
+the package and the separate catalog installation.
 
 Version 4.55.0 separates CLI name discovery from installation checks.
 `predictor_catalog()` lists the names accepted by `--predictor` and groups

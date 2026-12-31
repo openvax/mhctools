@@ -63,6 +63,15 @@ def test_runtime_plans_separate_native_and_external_interpreters():
     assert runtime_requirements("hlapollo").manual_assets
 
 
+def test_class_ii_workers_provision_sequence_fallback():
+    for name in ("AEGIS", "netmhciipan", "netmhciipan4-ba", "netmhciipan43k-el", "netmhciipan-iedb"):
+        runtime = runtime_requirements(name)
+        assert "mhcseqs" in runtime.pip_packages
+        assert "mhcseqs data install catalog" in runtime.model_download_commands
+    assert "mhctools fetch aegis" in runtime_requirements("aegis").model_download_commands
+    assert "mhcseqs" not in runtime_requirements("netmhciipan3").pip_packages
+
+
 def test_filter_keeps_order_duplicates_reasons_and_aliases():
     inputs = ["A0201", "HLA-E*01:03", "HLA-A*02:01", DR, "bad", "A0201", "HLA-A*02", "HLA-G*01:01"]
     accepted, rejected = filter_supported_alleles("HLApollo", iter(inputs))

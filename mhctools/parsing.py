@@ -188,7 +188,7 @@ def allele_score_rows(
     Returns
     -------
     dict
-        One list of predictions per distinct peptide.
+        One list of predictions per peptide or (peptide, context) input.
     """
     indices = {name: i for i, name in enumerate(table.columns)}
     fields = []
@@ -200,11 +200,20 @@ def allele_score_rows(
         fields.append((allele, indices[score], indices[rank]))
 
     identity = model_identity.identity_fields() if model_identity is not None else {}
+    context_index = indices.get("Context")
     results = {}
     for number, row in enumerate(table.itertuples(index=False, name=None), 1):
         peptide = row[indices["Peptide"]]
         if not isinstance(peptide, str) or not peptide:
             raise ValueError(f"{predictor_name} missing peptide in row {number}")
+        context = row[context_index] if context_index is not None else None
+        key = peptide
+        n_flank = c_flank = ""
+        if isinstance(context, str) and context:
+            if len(context) != 12 or context[3:9] != peptide[:3] + peptide[-3:]:
+                raise ValueError(f"{predictor_name} invalid context {context!r} for {peptide} in row {number}")
+            key = (peptide, context)
+            n_flank, c_flank = context[:3].lstrip("-"), context[-3:].rstrip("-")
         preds = []
         for allele, score_index, rank_index in fields:
             rank = parse_optional_score(row[rank_index])
@@ -214,15 +223,15 @@ def allele_score_rows(
                     f"{number} for {peptide} and {allele}")
             score = parse_optional_score(row[score_index])
             pred = Prediction(
-                kind=kind, score=score, peptide=peptide,
+                kind=kind, score=score, peptide=peptide, n_flank=n_flank, c_flank=c_flank,
                 allele=allele, percentile_rank=rank, predictor_name=predictor_name,
                 predictor_version=predictor_version, **identity)
-            if peptide in results and results[peptide][len(preds)] != pred:
+            if key in results and results[key][len(preds)] != pred:
                 raise ValueError(
                     f"{predictor_name} conflicting duplicate in row {number} "
                     f"for {peptide} and {allele}")
             preds.append(pred)
-        results[peptide] = preds
+        results[key] = preds
     return results
 
 
