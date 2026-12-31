@@ -369,8 +369,8 @@ def probe_checkpoint(status, timeout, data_dir):
     from .checkpoint_models import HLAIIPred, MHCPrime, PREpiBind, run_checkpoint
     peptide, allele, expected = CHECKPOINT_CONTROLS[status.name]
     cls = {"mhcprime": MHCPrime, "hlaiipred": HLAIIPred, "prepibind": PREpiBind}[status.name]
-    predictor = cls(allele)
     try:
+        predictor = cls(allele, data_dir=data_dir)
         native = predictor.allele(allele)[1]
         [(score, _)] = run_checkpoint(
             status, [(peptide, native)], predictor.checkpoint, timeout=timeout, data_dir=data_dir)

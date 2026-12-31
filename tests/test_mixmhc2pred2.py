@@ -20,12 +20,14 @@ or ``MixMHC2pred`` / ``MixMHC2pred_unix`` on ``PATH``).
 """
 
 import os
+from io import StringIO
+from pathlib import Path
 import shutil
 from tempfile import NamedTemporaryFile
 
 import pytest
 
-from mhctools import MixMHC2pred
+from mhctools import MixMHC2pred, UnsupportedResidueError, format_mixmhc2pred_context
 from mhctools.mixmhc2pred import parse_mixmhc2pred_results, to_mixmhc2pred_allele
 from mhctools.pred import Kind
 
@@ -49,6 +51,19 @@ _MM2_OUTPUT = (
     "11.3\t4\t1\t0.0791\t43.8\t0.00912\t0.218\t6.45\t2.26\n"
     "GELIGTLNAAKVPAD\t\tDRB1_15_01\t2.52\tIGTLNAAKV\t4\t1\t2.52\t4\t1\t"
     "18.2\t7\t1\t0.408\t3.07\t3.25\t0.166\t10.6\t0.895\n"
+)
+
+
+# MixMHC2pred 2.0.2 with context, retaining only the requested columns.
+_MM2_CONTEXT = (
+    "# Output from MixMHC2pred (v2.0.2)\n"
+    "# Context type: full\n"
+    "Peptide\tContext\t%Rank_DRB1_15_01\t%Rank_DQA1_01_02__DQB1_06_02\t"
+    "Score_DRB1_15_01\tScore_DQA1_01_02__DQB1_06_02\n"
+    "GELIGTLNAAKVPAD\t---GELPAD---\t1.14\t3.73\t0.909\t0.796\n"
+    "GELIGTLNAAKVPAD\tXXAGELPADQ--\t3.08\t18.4\t0.808\t0.463\n"
+    "GELIGTLNAAKVPAD\tAAAGELPADCCC\t1.74\t11.3\t0.874\t0.58\n"
+    "PKYVKQNTLKLAT\tAAAPKYLATCCC\t75.4\t31\t0.146\t0.386\n"
 )
 
 
@@ -165,17 +180,83 @@ def test_predict_dataframe_accepts_flanks(monkeypatch):
     predictor = MixMHC2pred(alleles=["DRB1_15_01", "HLA-DQA1*01:02-DQB1*06:02"])
 
     def run(command, **kwargs):
-        with open(command[command.index("-o") + 1], "w") as output:
-            output.write(_MM2_OUTPUT)
+        assert "--no_context" not in command
+        assert Path(command[command.index("-i") + 1]).read_text() == "PKYVKQNTLKLAT\tAAAPKYLATCCC\n"
+        Path(command[command.index("-o") + 1]).write_text(_MM2_CONTEXT)
 
     monkeypatch.setattr("mhctools.mixmhc2pred.run_command", run)
     frame = predictor.predict_dataframe(
         ["PKYVKQNTLKLAT"], sample_name="sample", n_flanks=["AAA"], c_flanks=["CCC"])
     assert frame["peptide"].tolist() == ["PKYVKQNTLKLAT", "PKYVKQNTLKLAT"]
     assert {to_mixmhc2pred_allele(row.allele): row.score for row in frame.itertuples()} == {
-        "DRB1_15_01": 0.0791, "DQA1_01_02__DQB1_06_02": 0.218,
+        "DRB1_15_01": 0.146, "DQA1_01_02__DQB1_06_02": 0.386,
     }
     assert frame["sample_name"].tolist() == ["sample", "sample"]
+
+
+def test_mixmhc2pred_keeps_contexts_distinct_and_restores_original_flanks(monkeypatch):
+    peptide = "GELIGTLNAAKVPAD"
+    predictor = MixMHC2pred(["DRB1_15_01"])
+
+    def run(command, **kwargs):
+        assert "--no_context" not in command
+        assert Path(command[command.index("-i") + 1]).read_text().splitlines() == [
+            peptide + "\tAAAGELPADCCC", peptide + "\t---GELPAD---", peptide + "\tXXAGELPADQ--"]
+        # The captured rows are in a different order from the request.
+        Path(command[command.index("-o") + 1]).write_text(_MM2_CONTEXT)
+
+    monkeypatch.setattr("mhctools.mixmhc2pred.run_command", run)
+    n = ["VAAA", "", "XXA", "AAA"]
+    c = ["CCCK", "", "Q", "CCC"]
+    results = predictor.predict([peptide] * 4, n_flanks=iter(n), c_flanks=iter(c))
+    preds = [r.preds[0] for r in results]
+    assert [p.score for p in preds] == [0.874, 0.909, 0.808, 0.874]
+    assert [p.percentile_rank for p in preds] == [1.74, 1.14, 3.08, 1.74]
+    assert [p.n_flank for p in preds] == n
+    assert [p.c_flank for p in preds] == c
+    assert {p.model_name for p in preds} == {"mixmhc2pred_context"}
+
+
+def test_mixmhc2pred_requires_echoed_context(monkeypatch):
+    predictor = MixMHC2pred(["DRB1_15_01"])
+
+    def run(command, **kwargs):
+        Path(command[command.index("-o") + 1]).write_text(_MM2_OUTPUT)
+
+    monkeypatch.setattr("mhctools.mixmhc2pred.run_command", run)
+    with pytest.raises(ValueError, match="missing.*peptide/context.*--AGELPAD---"):
+        predictor.predict("GELIGTLNAAKVPAD", n_flanks=["A"], c_flanks=[""])
+
+
+def test_mixmhc2pred_context_residues():
+    assert format_mixmhc2pred_context("GELIGTLNAAKVPAD", "a", "x") == "--AGELPADX--"
+    with pytest.raises(UnsupportedResidueError, match="c_flank"):
+        MixMHC2pred(["DRB1_15_01"]).predict("GELIGTLNAAKVPAD", c_flanks=["A?"])
+
+
+@pytest.mark.parametrize("context,reason", [
+    ("", "mixture"), ("AAAGELAAA---", "invalid context"), ("---GELPAD---", "conflicting duplicate"),
+])
+def test_mixmhc2pred_context_output_rejects_invalid_or_conflicting_rows(context, reason):
+    output = _MM2_CONTEXT.replace("XXAGELPADQ--", context)
+    with pytest.raises(ValueError, match=reason):
+        parse_mixmhc2pred_results(StringIO(output), ["HLA-DRB1*15:01"], ["DRB1_15_01"])
+
+
+@pytest.mark.requires_external_tool
+@requires_mixmhc2pred
+def test_mixmhc2pred_native_protein_context():
+    predictor = MixMHC2pred(["DRB1_15_01"], program_name=MIXMHC2PRED)
+    peptide = "GELIGTLNAAKVPAD"
+    assert predictor.protein_flank_lengths() == (3, 3)
+    windows = predictor.predict_proteins({"ends": peptide, "internal": "AAA" + peptide + "CCC"})
+    ends = windows["ends"][0].preds[0]
+    internal = windows["internal"][3].preds[0]
+    assert (ends.peptide, internal.peptide) == (peptide, peptide)
+    assert (internal.n_flank, internal.c_flank) == ("AAA", "CCC")
+    assert ends.score != internal.score
+    if ends.predictor_version == "2.0.2":
+        assert (ends.score, internal.score) == (0.909, 0.874)
 
 
 @pytest.mark.parametrize("flank", ["n_flanks", "c_flanks"])
@@ -211,8 +292,6 @@ def test_parse_mixmhc2pred_accepts_one_shot_iterators():
 
 
 def test_mixmhc2pred_duplicate_rows_and_invalid_ranks():
-    from io import StringIO
-
     alleles = ["HLA-DRB1*15:01", "HLA-DQA1*01:02-DQB1*06:02"]
     names = [to_mixmhc2pred_allele(a) for a in alleles]
     last = _MM2_OUTPUT.splitlines()[-1]
@@ -225,8 +304,6 @@ def test_mixmhc2pred_duplicate_rows_and_invalid_ranks():
 
 
 def test_mixmhc2pred_na_cells_emit_missing_placeholders():
-    from io import StringIO
-
     alleles = ["HLA-DRB1*15:01", "HLA-DQA1*01:02-DQB1*06:02"]
     names = [to_mixmhc2pred_allele(a) for a in alleles]
     lines = _MM2_OUTPUT.splitlines()
@@ -249,7 +326,6 @@ def test_mixmhc2pred_na_cells_emit_missing_placeholders():
 @pytest.mark.parametrize("failure", ["launch", "missing", "malformed"])
 def test_mixmhc2pred_failure_cleans_stdout(tmp_path, monkeypatch, failure):
     import tempfile
-    from pathlib import Path
 
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     predictor = MixMHC2pred(alleles=["DRB1*15:01"], program_name=str(tmp_path / "missing"))

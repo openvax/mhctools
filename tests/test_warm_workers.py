@@ -285,7 +285,7 @@ def test_deepmhciipro_warm_worker_reuses_subprocess_across_batches(tmp_path):
     assert len(_DEEPMHCIIPRO_WORKER_POOL) == 0
 
 
-def test_sidecar_predictors_shard_across_multiple_gpus(monkeypatch, tmp_path):
+def test_sidecar_predictors_shard_across_multiple_gpus(monkeypatch, tmp_path, hlaiipred_catalog):
     dual_gpu_hw = HardwareProfile(
         cuda_devices=(
             GpuDevice(0, "L4", 24 * GIB, 22 * GIB),

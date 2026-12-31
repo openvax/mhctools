@@ -84,6 +84,9 @@ def build_runtime_registry() -> dict[str, RuntimeRequirements]:
              "itcell phagescout calis neoag-gbm cavaco weirdo", "builtin")
     for name in ("iedb-foreignness", "self-dissimilarity"):
         register(name, "builtin", model_download_commands=(f"mhctools fetch {name}",))
+    # mhcseqs.load_catalog() is offline. A fresh worker needs both the package
+    # and its prebuilt sequence data before it can resolve additional alleles.
+    catalog = "mhcseqs data install catalog"
     for name, program in DTU_PROGRAMS.items():
         names = name
         if name in ("netmhcpan4", "netmhcpan41", "netmhcpan42", "netmhciipan4", "netmhciipan43"):
@@ -94,7 +97,10 @@ def build_runtime_registry() -> dict[str, RuntimeRequirements]:
             names += " netmhciipan-iedb"
         if name == "netmhccons":
             names += " netmhccons-iedb"
-        register(names, "dtu_binary", system_packages=("tcsh", "gawk"), manual_assets=(program,))
+        class_ii_pan = name in ("netmhciipan", "netmhciipan4", "netmhciipan43")
+        register(names, "dtu_binary", system_packages=("tcsh", "gawk"), manual_assets=(program,),
+                 pip_packages=("mhctools", "mhcseqs") if class_ii_pan else ("mhctools",),
+                 model_download_commands=(catalog,) if class_ii_pan else ())
     register("netchop", "dtu_binary", system_packages=("tcsh", "gawk"), manual_assets=("netChop",))
 
     flurry = "mhcflurry-downloads fetch models_class1_presentation"
@@ -120,7 +126,7 @@ def build_runtime_registry() -> dict[str, RuntimeRequirements]:
     # Native ports run in the host. In particular Graph-pMHC does not import DGL,
     # and DeepTAP, AEGIS and SPEARMINT have no dependency on upstream training code.
     for names in ("bigmhc bigmhc-el bigmhc-im", "caphla caphla-el caphla-ba",
-                  "deeptap", "graph-pmhc", "tlstab", "aegis", "spearmint", "spearmint-stage2",
+                  "deeptap", "graph-pmhc", "tlstab", "spearmint", "spearmint-stage2",
                   "deepmhciipro deepmhciipro-el deepmhciipro-ba deepmhciipro-epi"):
         name = names.split()[0]
         consent = " --accept-license" if name in ("bigmhc", "graph-pmhc", "tlstab") else ""
@@ -128,6 +134,8 @@ def build_runtime_registry() -> dict[str, RuntimeRequirements]:
         register(names, "torch", pip_packages=("mhctools", "torch>=2"),
                  system_packages=("git",) if git else (),
                  model_download_commands=(f"mhctools fetch {name}{consent}",))
+    register("aegis", "torch", pip_packages=("mhctools", "torch>=2", "mhcseqs"),
+             model_download_commands=("mhctools fetch aegis", catalog))
     for names in ("mhcprime", "hlaiipred", "prepibind prepibind-ms prepibind-ic50-500 prepibind-ic50-1000"):
         name = names.split()[0]
         register(names, "torch", pip_packages=(f"mhctools[{name}]",),

@@ -150,6 +150,7 @@ if TYPE_CHECKING:
     )
     from .mixmhc2pred import (
         MixMHC2pred as MixMHC2pred,
+        format_mixmhc2pred_context as format_mixmhc2pred_context,
     )
     from .prime import (
         PRIME as PRIME,
@@ -685,6 +686,7 @@ _LAZY_IMPORTS = {
     "MixMHCpredArtifacts": (".mixmhcpred", "MixMHCpredArtifacts"),
     "MixMHCpredResult": (".mixmhcpred", "MixMHCpredResult"),
     "MixMHC2pred": (".mixmhc2pred", "MixMHC2pred"),
+    "format_mixmhc2pred_context": (".mixmhc2pred", "format_mixmhc2pred_context"),
     "PRIME": (".prime", "PRIME"),
     "DeepTAP": (".deeptap", "DeepTAP"),
     "TAPSMM": (".tap_smm", "TAPSMM"),
@@ -971,7 +973,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_IMPORTS))
 
 
-__version__ = "4.55.1"
+__version__ = "4.55.2"
 
 # Importable from ``mhctools`` but left out of ``from mhctools import *``.
 # These vaccine-report and cleavage-track names were never in ``__all__``;

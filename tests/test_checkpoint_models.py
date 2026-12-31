@@ -3,7 +3,10 @@
 import pandas as pd
 import pytest
 
-from mhctools import HLAIIPred, MHCPrime, PREpiBind, Panel, UnsupportedResidueError, annotate_table
+from mhctools import (
+    HLAIIPred, MHCPrime, PREpiBind, Panel, UnsupportedAllele, UnsupportedResidueError,
+    annotate_table, filter_supported_alleles,
+)
 from mhctools.cli.script import parse_args, run_predictor
 from mhctools.pred import Kind
 
@@ -28,7 +31,27 @@ def calls(monkeypatch, tmp_path):
     return calls
 
 
-def test_unique_native_pairs_preserve_requested_identity_and_row_order(calls):
+def test_hlaiipred_validates_both_chains_before_dispatch(hlaiipred_catalog, calls, monkeypatch):
+    missing = ["HLA-DRA*01:01/HLA-DRB1*01:07", "DRB1*16:16", "HLA-DRB4*01:04",
+               "HLA-DQA1*01:02/DQB1*02:01"]
+    good, bad = filter_supported_alleles("hlaiipred", [DR, *missing, DQ])
+    assert good == [DR, DQ]
+    assert [a for a, _ in bad] == missing
+    with pytest.raises(UnsupportedAllele) as error:
+        HLAIIPred([DR, *missing])
+    assert all(a in str(error.value) for a in missing)
+
+    # Explicit pairs can introduce alleles outside the constructor panel.
+    monkeypatch.setenv("MHCTOOLS_DATA_DIR", str(hlaiipred_catalog / "empty"))
+    with pytest.raises(FileNotFoundError, match="fetch hlaiipred --runtime"):
+        HLAIIPred(DR)
+    predictor = HLAIIPred(DR, data_dir=hlaiipred_catalog)
+    with pytest.raises(UnsupportedAllele, match="16:16"):
+        predictor.predict_pairs_dataframe([CLIP, CLIP], [DR, missing[1]])
+    assert not calls
+
+
+def test_unique_native_pairs_preserve_requested_identity_and_row_order(calls, hlaiipred_catalog):
     predictor = HLAIIPred([DR, DQ])
     explicit = "HLA-DRA*01:01/DRB1*01:01"
     rows = predictor.predict_pairs([CLIP.lower(), CLIP, CLIP, CLIP], [DR, DQ, explicit, DR])
@@ -42,13 +65,14 @@ def test_unique_native_pairs_preserve_requested_identity_and_row_order(calls):
         predictor.predict_pairs([CLIP, CLIP], [DR])
 
 
-@pytest.mark.parametrize("model,peptide,kind", [
-    (MHCPrime(A2), "AAGIGILTV", Kind.pMHC_presentation),
-    (HLAIIPred([DR, DQ]), CLIP, Kind.pMHC_presentation),
-    (PREpiBind([DR, DQ]), CLIP, Kind.pMHC_affinity),
-    (PREpiBind(DR, mode="ms"), CLIP, Kind.pMHC_presentation),
+@pytest.mark.parametrize("factory,peptide,kind", [
+    (lambda: MHCPrime(A2), "AAGIGILTV", Kind.pMHC_presentation),
+    (lambda: HLAIIPred([DR, DQ]), CLIP, Kind.pMHC_presentation),
+    (lambda: PREpiBind([DR, DQ]), CLIP, Kind.pMHC_affinity),
+    (lambda: PREpiBind(DR, mode="ms"), CLIP, Kind.pMHC_presentation),
 ])
-def test_panel_preserves_native_output_and_alleles(model, peptide, kind, calls):
+def test_panel_preserves_native_output_and_alleles(factory, peptide, kind, calls, hlaiipred_catalog):
+    model = factory()
     inputs = [peptide, peptide]
     expected = model.predict(inputs)
     actual = Panel([model]).predict(inputs)

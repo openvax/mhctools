@@ -40,7 +40,7 @@ def test_human_ms_rejects_duplicate_missing_and_unmatched_controls(tmp_path):
             benchmark.comparison_rows("human-ii-ms", path)
 
 
-def test_same_allele_and_record_set_for_both_predictors(monkeypatch, tmp_path, capsys):
+def test_same_allele_and_record_set_for_both_predictors(monkeypatch, tmp_path, capsys, hlaiipred_catalog):
     write_table(tmp_path / "cohorts.csv.gz", COLUMNS, ROWS)
     monkeypatch.setattr(benchmark, "checkpoint_benchmark_path", lambda root: tmp_path)
     def installed(name, data_dir):

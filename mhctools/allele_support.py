@@ -58,14 +58,14 @@ def read_catalog(path, kind, mtime_ns, size):
         return frozenset(line.split()[0] for line in stream if line.strip() and not line.startswith("#"))
 
 
-def bundle_directory(name):
+def bundle_directory(name, data_dir=None):
     """Locate a data file without verifying or reading the neural checkpoints."""
     from datacache.bundle_store import BundleStore
 
     override = os.environ.get(name.upper().replace("-", "_") + "_HOME")
-    if override:
+    if override and data_dir is None:
         return Path(override).expanduser()
-    return BundleStore(managed_path(name), "bundle").current_bundle()
+    return BundleStore(managed_path(name, data_dir), "bundle").current_bundle()
 
 
 def snapshot_directory(name):
@@ -171,6 +171,23 @@ def flurry_checker(name):
         p.to_string() in keys or p.restrict_allele_fields(2).to_string() in keys)
 
 
+def hlaiipred_checker(data_dir=None):
+    """Check native HLAIIPred keys against the same two FASTAs as prepare_input."""
+    home = bundle_directory("hlaiipred", data_dir)
+    if home is None:
+        raise FileNotFoundError("Run mhctools fetch hlaiipred --runtime to install the allele tables")
+    alpha = catalog_keys(home / "mhcII/DRA_DPA_DQA_pseudosequence.fasta", "fasta")
+    beta = catalog_keys(home / "mhcII/DRB_DPB_DQB_pseudosequence.fasta", "fasta")
+
+    def check(native):
+        a, b = native.split("-")
+        if a == "DRA*01:01":
+            a = "DRA*01:01:01:01"
+        return a in alpha and b in beta
+
+    return check
+
+
 def checkpoint_checker(name):
     """Read the published key spaces of the three research checkpoint adapters."""
     if name == "prepibind":
@@ -178,22 +195,14 @@ def checkpoint_checker(name):
         source = inference_source(name)
         chains = catalog_keys(source / "data/mhc_mapping/HLA2_IMGT_MSA_idx_edit.csv", "csv")
         return lambda p: all(k in chains for k in checkpoint_allele_key(p, name).split("_"))
+    if name == "hlaiipred":
+        check = hlaiipred_checker()
+        return lambda p: check(checkpoint_allele_key(p, name))
     home = bundle_directory(name)
     if home is None:
         raise FileNotFoundError(f"Run mhctools fetch {name} --runtime to install the allele table")
-    if name == "mhcprime":
-        keys = catalog_keys(home / "data/mhc_pseudo_seqs.py", "mhcprime")
-        return lambda p: checkpoint_allele_key(p, name) in keys
-    alpha = catalog_keys(home / "mhcII/DRA_DPA_DQA_pseudosequence.fasta", "fasta")
-    beta = catalog_keys(home / "mhcII/DRB_DPB_DQB_pseudosequence.fasta", "fasta")
-
-    def check(parsed):
-        a, b = checkpoint_allele_key(parsed, name).split("-")
-        if a == "DRA*01:01":
-            a = "DRA*01:01:01:01"
-        return a in alpha and b in beta
-
-    return check
+    keys = catalog_keys(home / "data/mhc_pseudo_seqs.py", "mhcprime")
+    return lambda p: checkpoint_allele_key(p, name) in keys
 
 
 def mixmhc_checker(name):

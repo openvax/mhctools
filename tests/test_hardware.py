@@ -334,7 +334,7 @@ def test_capabilities_validation_errors():
     assert MIB == 1024 * 1024
 
 
-def test_pytorch_predictors_auto_plan_execution(monkeypatch, tmp_path):
+def test_pytorch_predictors_auto_plan_execution(monkeypatch, tmp_path, hlaiipred_catalog):
     from mhctools import (
         AEGIS,
         BigMHC,
@@ -451,7 +451,7 @@ def test_pytorch_predictors_auto_plan_execution(monkeypatch, tmp_path):
     assert Pepsickle.capabilities().supported_backends == ("cuda", "mps", "cpu")
 
 
-def test_checkpoint_models_forward_device_and_batch_size(monkeypatch, tmp_path):
+def test_checkpoint_models_forward_device_and_batch_size(monkeypatch, tmp_path, hlaiipred_catalog):
     from mhctools import HLAIIPred, MHCPrime, PREpiBind
 
     monkeypatch.setenv("MHCTOOLS_DATA_DIR", str(tmp_path))
