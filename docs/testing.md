@@ -198,6 +198,14 @@ the tests that require a live container. The strict gate fails on those skips.
 
 ### Release ownership
 
+`deploy.sh` prints the selected commit and temporary worktree. Lint, tests,
+build and upload run there, and the tag points to the tested commit. The
+worktree uses the caller's Python interpreter and installed test backends.
+Local edits, branch switches and existing `dist/` files in the original
+checkout stay separate. Changes to tracked files in the release worktree
+stop publication. When requesting a version bump, keep the original checkout
+clean and on the same commit until the script fast-forwards the branch.
+
 `deploy.sh` uses the temporary `release-lock` branch on `origin` to allow one
 deploy at a time across clones, worktrees and machines. Its unique owner commit
 records the release version, author and timestamp. The lock covers verification,
