@@ -146,7 +146,8 @@ def test_prime_rejects_unverifiable_mixmhcpred_version():
             predictor.predict(["GILGFVFTL"])
 
 
-def test_prime_timeout_terminates_and_cleans_up(tmp_path):
+def test_prime_timeout_terminates_and_cleans_up(tmp_path, monkeypatch):
+    monkeypatch.delenv("MIXMHCPRED_PYTHON", raising=False)
     temp_dir = tmp_path / "prime-run"
     temp_dir.mkdir()
     predictor = PRIME(alleles=["HLA-A*02:01"], timeout=0.1)
@@ -169,6 +170,7 @@ def test_prime_timeout_must_be_positive():
 
 
 def test_prime_raises_when_output_omits_requested_peptide(monkeypatch):
+    monkeypatch.delenv("MIXMHCPRED_PYTHON", raising=False)
     predictor = PRIME(alleles=["HLA-A*02:01", "HLA-B*07:02"])
 
     def fake_run(args, **kwargs):
@@ -233,6 +235,7 @@ def test_prime_dataframe_end_to_end():
 
 
 def test_predict_dataframe_accepts_flanks(monkeypatch):
+    monkeypatch.delenv("MIXMHCPRED_PYTHON", raising=False)
     predictor = PRIME(alleles=["HLA-A*02:01", "HLA-B*07:02"])
     monkeypatch.setattr(predictor, "_validate_mixmhcpred", lambda: ("MixMHCpred", "3.0"))
 
