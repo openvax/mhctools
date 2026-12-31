@@ -3,9 +3,17 @@
 Every PR bumps the [semantic version](https://semver.org/) in
 `mhctools/__init__.py` — at minimum a patch bump, even for docs.
 
-Once the PR is merged, a core developer runs `./deploy.sh` from a clean
-`master`. It re-runs lint and tests, builds, uploads to PyPI, tags, and pushes.
-Passing a version (`./deploy.sh 3.44.56`) makes the bump and commits it for you.
+Once the PR is merged, a core developer runs `./deploy.sh` from a clean,
+up-to-date `master`. The script pins that commit in a temporary Git worktree
+for lint, tests, build, upload and tagging. Switching branches in the original
+checkout leaves the release source unchanged. The script removes its worktree
+and build products on exit. Run `python -m build` separately to keep local
+distributions in `dist/`.
+
+Passing a different version (`./deploy.sh 3.44.56`) prepares a version commit in
+the temporary worktree. After tests pass, the script fast-forwards the original
+branch to that commit and pushes it. This step stops if the original branch,
+commit or tracked files have changed.
 
 `deploy.sh` refuses to run off `main`/`master`, refuses a dirty tree, stops on
 an existing tag or an already-published version, and gates on lint and tests.

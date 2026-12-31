@@ -63,13 +63,19 @@ if stage == "test" and (state / "block-test").exists():
         if time.monotonic() > deadline:
             sys.exit("test gate was not released")
         time.sleep(0.01)
+    import mhctools
+    (state / "tested").write_bytes(Path(mhctools.__file__).read_bytes())
+if (state / ("edit-" + stage)).exists():
+    Path("lint.sh").write_text("# unexpected change\n")
 if (state / ("fail-" + stage)).exists():
     sys.exit("failed " + stage)
 if stage == "check" and (state / "published").exists():
     sys.exit("release already exists on PyPI")
 if stage == "build":
     Path("dist").mkdir()
-    Path("dist/test.whl").touch()
+    Path("dist/test.whl").write_bytes(Path("mhctools/__init__.py").read_bytes())
+if stage == "upload":
+    (state / "uploaded").write_bytes(Path(args[-1]).read_bytes())
 '''
 
 
@@ -212,12 +218,12 @@ def wait_for_stage(
 
 
 @contextmanager
-def paused_deploy(repo, state, env):
+def paused_deploy(repo, state, env, *args):
     (state / "block-test").touch()
     output_path = state / "output"
     with output_path.open("w") as output:
         process = subprocess.Popen(
-            ["./deploy.sh"], cwd=repo, env=env, stdout=output,
+            ["./deploy.sh", *args], cwd=repo, env=env, stdout=output,
             stderr=subprocess.STDOUT, start_new_session=True)
         try:
             wait_for_stage(
@@ -241,6 +247,71 @@ def paused_deploy(repo, state, env):
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=5)
                 raise
+
+
+def test_checkout_switch_cannot_change_tested_built_or_tagged_source(checkout):
+    repo, state, env = checkout("shared checkout")
+    env["PYTHONPATH"] = str(repo)
+    env["PYTHON"] = os.path.relpath(env["PYTHON"], repo)
+    commit = git(repo, "rev-parse", "HEAD")
+    source = repo / "mhctools/__init__.py"
+    original = source.read_bytes()
+    with paused_deploy(repo, state, env) as process:
+        git(repo, "checkout", "-b", "development")
+        # Same version, different sources. A version check alone cannot catch it.
+        source.write_bytes(original + b"# development branch\n")
+        git(repo, "commit", "-am", "Unrelated work")
+        edited = source.read_bytes() + b"# unfinished edit\n"
+        source.write_bytes(edited)
+        (repo / "dist").mkdir()
+        artifact = repo / "dist/local.whl"
+        artifact.write_bytes(b"local build")
+    assert process.returncode == 0, (state / "output").read_text()
+    assert (state / "tested").read_bytes() == original
+    assert (state / "uploaded").read_bytes() == original
+    assert remote_ref(repo, "refs/tags/v0.0.1^{}") == commit
+    assert git(repo, "branch", "--show-current") == "development"
+    assert source.read_bytes() == edited
+    assert artifact.read_bytes() == b"local build"
+    assert remote_ref(repo, LOCK) is None
+    assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+
+
+@pytest.mark.parametrize("stage", ["test", "build"])
+def test_release_rejects_edits_inside_its_own_worktree(checkout, stage):
+    repo, state, env = checkout("release")
+    (state / ("edit-" + stage)).touch()
+    result = deploy(repo, env)
+    assert result.returncode != 0
+    assert "checkout changed" in result.stderr
+    assert "upload" not in events(state)
+    assert git(repo, "status", "--porcelain") == ""
+    assert remote_ref(repo, LOCK) is None
+    assert remote_ref(repo, "refs/tags/v0.0.1") is None
+
+
+@pytest.mark.parametrize("change", ["branch", "commit", "unstaged", "staged"])
+def test_version_bump_never_updates_a_changed_checkout(checkout, change):
+    repo, state, env = checkout("release")
+    commit = git(repo, "rev-parse", "HEAD")
+    with paused_deploy(repo, state, env, "0.0.2") as process:
+        if change == "branch":
+            git(repo, "checkout", "-b", "development")
+        elif change == "commit":
+            git(repo, "commit", "--allow-empty", "-m", "Concurrent commit")
+        else:
+            (repo / "lint.sh").write_text("# local change\n")
+            if change == "staged":
+                git(repo, "add", "lint.sh")
+        head = git(repo, "rev-parse", "HEAD")
+        status = git(repo, "status", "--porcelain", "--branch")
+    assert process.returncode != 0
+    assert "checkout changed" in (state / "output").read_text()
+    assert git(repo, "rev-parse", "HEAD") == head
+    assert git(repo, "status", "--porcelain", "--branch") == status
+    assert remote_ref(repo, "refs/heads/main") == commit
+    assert "build" not in events(state)
+    assert remote_ref(repo, LOCK) is None
 
 
 def test_competing_clones_have_one_owner_and_one_upload(checkout):
@@ -271,6 +342,7 @@ def test_failure_releases_ownership(checkout, stage):
     assert result.returncode != 0 and "failed " + stage in result.stderr
     assert remote_ref(repo, LOCK) is None
     assert remote_ref(repo, "refs/tags/v0.0.1") is None
+    assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
 
 
 @pytest.mark.parametrize("change", ["pypi", "tag", "lookup-failure"])
@@ -309,6 +381,7 @@ def test_interrupt_releases_ownership(checkout):
     assert process.returncode != 0
     assert remote_ref(repo, LOCK) is None
     assert "upload" not in events(state)
+    assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
 
 
 @pytest.mark.parametrize("condition", ["branch", "dirty", "staged"])
