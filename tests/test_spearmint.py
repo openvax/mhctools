@@ -144,7 +144,10 @@ def _write_fake_spearmint_dir(
     return root
 
 
-def test_load_safetensors_state_dict_dtypes_and_bounds(tmp_path):
+def test_load_safetensors_state_dict_dtypes_and_bounds(tmp_path, monkeypatch):
+    import importlib
+    import types
+
     sf_path = tmp_path / "weights.safetensors"
     tensors = {
         "f32": torch.tensor([[1.5, -2.25], [0.0, 3.75]], dtype=torch.float32),
@@ -154,31 +157,64 @@ def test_load_safetensors_state_dict_dtypes_and_bounds(tmp_path):
         "empty": torch.empty((0, 4), dtype=torch.float32),
     }
     _write_safetensors(sf_path, tensors)
-    loaded = load_safetensors_state_dict(sf_path)
-    assert set(loaded) == set(tensors)
-    for key, expected in tensors.items():
-        assert loaded[key].dtype == expected.dtype
-        assert loaded[key].shape == expected.shape
-        assert torch.equal(loaded[key], expected)
 
-    # Corrupt / truncated safetensors fail loudly
     trunc = tmp_path / "trunc.safetensors"
     trunc.write_bytes(b"\x01\x00")
-    with pytest.raises(ValueError, match="Truncated"):
-        load_safetensors_state_dict(trunc)
 
     bad_hdr = tmp_path / "bad_hdr.safetensors"
     bad_hdr.write_bytes(struct.pack("<Q", 9999) + b"{}")
-    with pytest.raises(ValueError, match="Invalid safetensors header length"):
-        load_safetensors_state_dict(bad_hdr)
 
     bad_off = tmp_path / "bad_off.safetensors"
     hdr = json.dumps(
         {"w": {"dtype": "F32", "shape": [2], "data_offsets": [0, 64]}}
     ).encode("utf-8")
     bad_off.write_bytes(struct.pack("<Q", len(hdr)) + hdr + b"\x00" * 8)
-    with pytest.raises(ValueError, match="Out-of-bounds"):
-        load_safetensors_state_dict(bad_off)
+
+    def _assert_contract():
+        loaded = load_safetensors_state_dict(sf_path)
+        assert set(loaded) == set(tensors)
+        for key, expected in tensors.items():
+            assert loaded[key].dtype == expected.dtype
+            assert loaded[key].shape == expected.shape
+            assert torch.equal(loaded[key], expected)
+        with pytest.raises(ValueError, match="Truncated"):
+            load_safetensors_state_dict(trunc)
+        with pytest.raises(ValueError, match="Invalid safetensors header length"):
+            load_safetensors_state_dict(bad_hdr)
+        with pytest.raises(ValueError, match="Out-of-bounds"):
+            load_safetensors_state_dict(bad_off)
+
+    # Default backend (uses optional safetensors when installed, else pure Python).
+    _assert_contract()
+
+    # Pure-Python fallback produces the exact same tensors and ValueError contract.
+    real_import = importlib.import_module
+
+    def _without_safetensors(name, package=None):
+        if name == "safetensors.torch":
+            raise ImportError("simulated missing safetensors")
+        return real_import(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", _without_safetensors)
+    _assert_contract()
+
+    # Backend-specific SafetensorError from safetensors.torch.load_file is also normalized.
+    class _FakeSafetensorError(Exception):
+        pass
+
+    def _failing_load_file(path, device="cpu"):
+        raise _FakeSafetensorError("overlapping tensor regions")
+
+    def _with_failing_safetensors(name, package=None):
+        if name == "safetensors.torch":
+            return types.SimpleNamespace(load_file=_failing_load_file)
+        if name == "safetensors":
+            return types.SimpleNamespace(SafetensorError=_FakeSafetensorError)
+        return real_import(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", _with_failing_safetensors)
+    with pytest.raises(ValueError, match="Corrupt safetensors file.*overlapping"):
+        load_safetensors_state_dict(sf_path)
 
 
 def test_normalize_spearmint_allele_and_sequence_resolution(tmp_path, monkeypatch):
