@@ -272,3 +272,34 @@ def test_tlstab_live_parity_against_upstream_reference():
     res = pred.predict_pairs([(p, a) for p, a, _ in pairs])
     for (_, _, expected), row in zip(pairs, res, strict=True):
         assert row.stability.value == pytest.approx(expected, abs=1e-3)
+
+
+def test_tlstab_passes_torch_module_to_inference_autocast(tmp_path, monkeypatch):
+    """Regression: TLStab passes (torch, device, precision) to inference_autocast."""
+    torch = pytest.importorskip("torch")
+    from mhctools import tlstab as tlstab_mod
+
+    home = _make_fake_tlstab_home(tmp_path, num_folds=10)
+    seen: list[tuple[object, object, str]] = []
+    real_autocast = tlstab_mod.inference_autocast
+
+    def _spy(torch_mod, device, precision=None, **kwargs):
+        seen.append((torch_mod, device, precision))
+        return real_autocast(torch_mod, device, precision, **kwargs)
+
+    monkeypatch.setattr(tlstab_mod, "inference_autocast", _spy)
+
+    for prec in ("auto", "bf16"):
+        pred = TLStab(
+            ["HLA-A*02:01"],
+            folds=(1, 2),
+            device="cpu",
+            precision=prec,
+            tlstab_home=home,
+        )
+        (res,) = pred.predict(["GILGFVFTL"])
+        assert res.stability is not None and math.isfinite(res.stability.value)
+
+    assert len(seen) == 2
+    assert seen[0][0] is torch and seen[0][1] == torch.device("cpu") and seen[0][2] == "auto"
+    assert seen[1][0] is torch and seen[1][1] == torch.device("cpu") and seen[1][2] == "bf16"

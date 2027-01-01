@@ -560,7 +560,11 @@ class DeepTAP(AlleleFreePredictor):
         precision = getattr(self, "precision", "fp32")
         batch_size = getattr(self, "batch_size", 1024)
         scores: list[float] = []
-        with torch_mod.inference_mode(), inference_autocast(torch_mod, device, precision):
+        # cuDNN fused RNN kernels (nn.GRU / nn.LSTM) reject bfloat16 on CUDA
+        # with CUDNN_STATUS_NOT_SUPPORTED across GPU generations (#1000).
+        with torch_mod.inference_mode(), inference_autocast(
+            torch_mod, device, precision, allow_cuda_bf16=False
+        ):
             for start in range(0, len(unique_peptides), batch_size):
                 chunk = unique_peptides[start:start + batch_size]
                 encoded = encode_deeptap_peptides(chunk)

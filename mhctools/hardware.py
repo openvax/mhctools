@@ -1160,12 +1160,79 @@ def resolve_precision(precision: str | None = None) -> str:
     return canonical
 
 
-def inference_autocast(torch_mod, device, precision: str | None = None):
+def cuda_bf16_supported(torch_mod) -> bool:
+    """Return True iff CUDA reports native (non-emulated) bfloat16 support.
+
+    PyTorch 2.x's ``torch.cuda.is_bf16_supported()`` defaults to
+    ``including_emulation=True``, which returns ``True`` on Turing (``sm_75``,
+    e.g. T4) and Volta (``sm_70``) GPUs that lack native bfloat16 tensor cores.
+    Native bf16 support requires Ampere (``sm_80``) or newer.
+    """
+    cuda_mod = getattr(torch_mod, "cuda", None)
+    if cuda_mod is None:
+        return False
+    is_available = getattr(cuda_mod, "is_available", None)
+    if callable(is_available) and not is_available():
+        return False
+    bf16_ok = getattr(cuda_mod, "is_bf16_supported", None)
+    if not callable(bf16_ok):
+        return False
+    try:
+        return bool(bf16_ok(including_emulation=False))
+    except TypeError:
+        return bool(bf16_ok())
+
+
+def cuda_fp16_tensor_cores_supported(torch_mod, device=None) -> bool:
+    """Return True iff the CUDA device has FP16 Tensor Cores (SM >= 7.0)."""
+    cuda_mod = getattr(torch_mod, "cuda", None)
+    if cuda_mod is None:
+        return False
+    is_available = getattr(cuda_mod, "is_available", None)
+    if callable(is_available) and not is_available():
+        return False
+    get_cap = getattr(cuda_mod, "get_device_capability", None)
+    if not callable(get_cap):
+        return False
+    try:
+        cap = get_cap(device) if device is not None else get_cap()
+    except TypeError:
+        cap = get_cap()
+    except RuntimeError:
+        return False
+    if not isinstance(cap, (tuple, list)) or len(cap) < 1:
+        return False
+    return int(cap[0]) >= 7
+
+
+def inference_autocast(
+        torch_mod,
+        device,
+        precision: str | None = None,
+        *,
+        fp16_fallback: bool = False,
+        allow_cuda_bf16: bool = True):
     """Return a PyTorch autocast context manager for *device* and *precision*.
 
-    ``"fp32"`` returns a no-op :func:`contextlib.nullcontext`. ``"auto"``
-    enables ``torch.bfloat16`` autocast on CUDA devices that report native
-    bf16 support (Ampere/Ada/Hopper and newer) and stays in FP32 elsewhere.
+    Parameters
+    ----------
+    torch_mod : module
+        Imported ``torch`` module.
+    device : torch.device or str
+        Target inference device.
+    precision : str, optional
+        One of :data:`VALID_PRECISIONS` (or ``None`` to read
+        ``$MHCTOOLS_PRECISION`` and default to ``"fp32"``).
+    fp16_fallback : bool, default False
+        When ``True`` and ``precision`` resolves to ``"auto"`` on a CUDA GPU
+        without native bfloat16 (e.g. Turing T4 ``sm_75`` or Volta ``sm_70``),
+        fall back to ``torch.float16`` autocast when FP16 Tensor Cores are
+        available (SM >= 7.0). Enable only for models verified FP16-safe.
+    allow_cuda_bf16 : bool, default True
+        Set ``False`` for models using cuDNN fused RNN kernels (``nn.GRU`` /
+        ``nn.LSTM``), which cuDNN rejects under ``bfloat16`` on CUDA with
+        ``CUDNN_STATUS_NOT_SUPPORTED``. When ``False``, ``"auto"`` and
+        ``"bf16"`` stay in FP32 on CUDA (explicit ``"fp16"`` remains allowed).
     """
     resolved = resolve_precision(precision)
     if resolved == "fp32":
@@ -1179,12 +1246,21 @@ def inference_autocast(torch_mod, device, precision: str | None = None):
 
     if resolved == "auto":
         if dev_type == "cuda":
-            cuda_mod = getattr(torch_mod, "cuda", None)
-            bf16_ok = getattr(cuda_mod, "is_bf16_supported", None)
-            if callable(bf16_ok) and bf16_ok():
+            if allow_cuda_bf16 and cuda_bf16_supported(torch_mod):
                 return torch_mod.amp.autocast(
                     device_type="cuda", dtype=torch_mod.bfloat16
                 )
+            if fp16_fallback and cuda_fp16_tensor_cores_supported(torch_mod, device):
+                return torch_mod.amp.autocast(
+                    device_type="cuda", dtype=torch_mod.float16
+                )
+        return nullcontext()
+
+    if resolved == "bf16" and dev_type == "cuda" and not allow_cuda_bf16:
+        logger.debug(
+            "Skipping CUDA bfloat16 autocast (unsupported by cuDNN RNN "
+            "kernels); running in fp32."
+        )
         return nullcontext()
 
     target_dtype = (

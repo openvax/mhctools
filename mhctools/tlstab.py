@@ -723,7 +723,7 @@ class TLStab(NewModelPredictorMixin):
         n_folds = len(models)
         fold_hours = np.empty((n_folds, n), dtype=np.float64)
 
-        with torch.inference_mode(), inference_autocast(target_device, precision):
+        with torch.inference_mode(), inference_autocast(torch, target_device, precision):
             for start in range(0, n, self.batch_size):
                 stop = min(start + self.batch_size, n)
                 x = move_tensor_to_device(

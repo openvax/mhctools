@@ -213,13 +213,29 @@ def _run_with_oom_backoff(fn, batch_size: int, device, torch):
             current = max(1, current // 2)
 
 
+def _cuda_bf16_supported(torch_mod) -> bool:
+    cuda_mod = getattr(torch_mod, "cuda", None)
+    if cuda_mod is None:
+        return False
+    is_available = getattr(cuda_mod, "is_available", None)
+    if callable(is_available) and not is_available():
+        return False
+    bf16_ok = getattr(cuda_mod, "is_bf16_supported", None)
+    if not callable(bf16_ok):
+        return False
+    try:
+        return bool(bf16_ok(including_emulation=False))
+    except TypeError:
+        return bool(bf16_ok())
+
+
 def _autocast_ctx(device, precision_name: str, torch):
     prec = (precision_name or "fp32").strip().lower()
     if prec in ("fp32", "float32", ""):
         return nullcontext()
     dev_type = device.type
     if prec == "auto":
-        if dev_type == "cuda" and torch.cuda.is_bf16_supported():
+        if dev_type == "cuda" and _cuda_bf16_supported(torch):
             return torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16)
         return nullcontext()
     if prec in ("bf16", "bfloat16"):

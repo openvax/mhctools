@@ -1009,3 +1009,108 @@ def test_vectorized_aegis_graph_pmhc_and_spearmint_encoding_parity(tmp_path):
         + [_ESM_EOS_IDX]
     )
     assert _encode_esm_array(seq).tolist() == expected_esm
+
+
+def test_cuda_bf16_non_emulated_fp16_fallback_and_rnn_guard(monkeypatch):
+    """Native bf16 detection rejects emulated bf16 on T4, enables optional FP16 fallback,
+    and respects the cuDNN RNN CUDA bf16 guard (#999, #1000)."""
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from mhctools.hardware import (
+        cuda_bf16_supported,
+        cuda_fp16_tensor_cores_supported,
+        inference_autocast,
+    )
+    from mhctools.deepmhciipro_sidecar import _cuda_bf16_supported as deepmhcii_bf16
+    from mhctools.pepsickle_runtime import _cuda_bf16_supported as pepsickle_bf16
+
+    def _fake_torch(*, native_bf16: bool, emulated_bf16: bool, sm: tuple[int, int], legacy_zero_arg: bool = False):
+        calls: list[tuple[str, str]] = []
+
+        def _autocast(*, device_type, dtype):
+            calls.append((device_type, dtype))
+            return SimpleNamespace(device_type=device_type, dtype=dtype)
+
+        if legacy_zero_arg:
+            bf16_fn = lambda: native_bf16  # noqa: E731
+        else:
+            def bf16_fn(*, including_emulation=True):
+                return emulated_bf16 if including_emulation else native_bf16
+
+        cuda = SimpleNamespace(
+            is_available=lambda: True,
+            is_bf16_supported=bf16_fn,
+            get_device_capability=lambda device=None: sm,
+        )
+        return SimpleNamespace(
+            cuda=cuda,
+            amp=SimpleNamespace(autocast=_autocast),
+            bfloat16="bf16_dtype",
+            float16="fp16_dtype",
+            calls=calls,
+        )
+
+    # Turing T4 (sm_75): PyTorch reports emulated bf16=True, native bf16=False.
+    t4 = _fake_torch(native_bf16=False, emulated_bf16=True, sm=(7, 5))
+    assert cuda_bf16_supported(t4) is False
+    assert deepmhcii_bf16(t4) is False
+    assert pepsickle_bf16(t4) is False
+    assert cuda_fp16_tensor_cores_supported(t4, "cuda:0") is True
+
+    # Default auto stays FP32 on T4 (never triggers slow/broken emulated bf16).
+    assert isinstance(inference_autocast(t4, "cuda:0", "auto"), nullcontext)
+    # Opt-in fp16_fallback selects float16 on T4 Tensor Cores (SPEARMINT, #999).
+    ctx_t4 = inference_autocast(t4, "cuda:0", "auto", fp16_fallback=True)
+    assert (ctx_t4.device_type, ctx_t4.dtype) == ("cuda", "fp16_dtype")
+
+    # Ada L4 (sm_89): native bf16=True; auto picks bfloat16 even with fp16_fallback=True.
+    l4 = _fake_torch(native_bf16=True, emulated_bf16=True, sm=(8, 9))
+    assert cuda_bf16_supported(l4) is True
+    assert deepmhcii_bf16(l4) is True
+    assert pepsickle_bf16(l4) is True
+    ctx_l4 = inference_autocast(l4, "cuda:0", "auto", fp16_fallback=True)
+    assert (ctx_l4.device_type, ctx_l4.dtype) == ("cuda", "bf16_dtype")
+
+    # cuDNN RNN guard (allow_cuda_bf16=False) keeps auto and bf16 in FP32 on CUDA,
+    # while allowing explicit fp16 and CPU bf16 (#1000).
+    assert isinstance(
+        inference_autocast(l4, "cuda:0", "auto", allow_cuda_bf16=False), nullcontext
+    )
+    assert isinstance(
+        inference_autocast(l4, "cuda:0", "bf16", allow_cuda_bf16=False), nullcontext
+    )
+    ctx_fp16 = inference_autocast(l4, "cuda:0", "fp16", allow_cuda_bf16=False)
+    assert (ctx_fp16.device_type, ctx_fp16.dtype) == ("cuda", "fp16_dtype")
+    ctx_cpu_bf16 = inference_autocast(l4, "cpu", "bf16", allow_cuda_bf16=False)
+    assert (ctx_cpu_bf16.device_type, ctx_cpu_bf16.dtype) == ("cpu", "bf16_dtype")
+
+    # Pascal P100 (sm_61): neither native bf16 nor FP16 Tensor Cores -> FP32.
+    p100 = _fake_torch(native_bf16=False, emulated_bf16=False, sm=(6, 1))
+    assert cuda_fp16_tensor_cores_supported(p100, "cuda:0") is False
+    assert isinstance(
+        inference_autocast(p100, "cuda:0", "auto", fp16_fallback=True), nullcontext
+    )
+
+    # Older PyTorch (< 2.3) 0-arg is_bf16_supported() still works via TypeError fallback.
+    legacy = _fake_torch(
+        native_bf16=True, emulated_bf16=True, sm=(8, 0), legacy_zero_arg=True
+    )
+    assert cuda_bf16_supported(legacy) is True
+    assert deepmhcii_bf16(legacy) is True
+    assert pepsickle_bf16(legacy) is True
+
+    # checkpoint_inference helper also rejects emulated bf16 on T4.
+    torch_mod = pytest.importorskip("torch")
+    from mhctools import checkpoint_inference
+
+    monkeypatch.setattr(torch_mod.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(
+        torch_mod.cuda,
+        "is_bf16_supported",
+        lambda *, including_emulation=True: bool(including_emulation),
+    )
+    assert checkpoint_inference._cuda_bf16_supported() is False
+    assert checkpoint_inference._mhcprime_use_bf16("cuda:0", "auto") is False
+    assert isinstance(
+        checkpoint_inference._autocast_context("cuda:0", "auto"), nullcontext
+    )

@@ -454,3 +454,61 @@ def test_linux_aarch64_launcher_selects_dtu_arm64_directory(store, tmp_path, mon
     alias.linkname = "../outside"
     with pytest.raises(ValueError, match="Unexpected DTU archive link"):
         install("netmhcpan", write_tar(tmp_path / "invalid.tar", files))
+
+
+def test_netmhcstabpan_launcher_guards_missing_netmhcpan_affpred(store, tmp_path):
+    """Relocated netMHCstabpan launcher omits dangling -affpred when netMHCpan-2.8 is absent (#998)."""
+    files = tool_files("netmhcstabpan", "1.0")
+    target = host_platform("netmhcstabpan")
+    files["netMHCstabpan-1.0/netMHCstabpan"] = (
+        b"#! /bin/tcsh -f\n"
+        b"setenv NMHOME /usr/cbs/bio/src/netMHCstabpan-1.0\n"
+        b"set NetMHCpan = /usr/cbs/bio/bin/netMHCpan-2.8\n"
+        b"setenv NETMHCstabpan $NMHOME/" + target.encode() + b"\n"
+        b"if ( -x $NETMHCstabpan/bin/netMHCstabpan ) then\n"
+        b"   $NETMHCstabpan/bin/netMHCstabpan $* -affpred $NetMHCpan\n"
+        b"endif\n"
+    )
+    files[f"netMHCstabpan-1.0/{target}/bin/netMHCstabpan"] = (
+        b"#!/bin/sh\n"
+        b"printf 'ARGS:%s\\n' \"$*\"\n"
+    )
+    installed = install(
+        "netmhcstabpan",
+        write_tar(tmp_path / "netMHCstabpan-1.0b.tar.gz", files),
+    )
+    launcher_text = Path(installed.path).read_text(encoding="latin-1")
+    assert "command -v netMHCpan-2.8" in launcher_text
+    assert 'if ( "$NetMHCpan" != "" ) then' in launcher_text
+    assert "-affpred $NetMHCpan:q" in launcher_text
+
+    if Path("/bin/tcsh").exists():
+        # Without netMHCpan-2.8 on PATH: no dangling -affpred and no `which` noise.
+        env_missing = {"PATH": "/usr/bin:/bin"}
+        proc_missing = subprocess.run(
+            [installed.path, "-listMHC"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env_missing,
+            timeout=10,
+        )
+        assert proc_missing.stdout.strip() == "ARGS:-listMHC"
+        assert "Command not found" not in proc_missing.stderr
+
+        # With netMHCpan-2.8 present on PATH: passes -affpred <path>.
+        fake_bin = tmp_path / "fake_bin"
+        fake_bin.mkdir()
+        fake_pan = fake_bin / "netMHCpan-2.8"
+        fake_pan.write_text("#!/bin/sh\nexit 0\n")
+        fake_pan.chmod(0o755)
+        env_present = {"PATH": f"{fake_bin}:/usr/bin:/bin"}
+        proc_present = subprocess.run(
+            [installed.path, "-listMHC"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env_present,
+            timeout=10,
+        )
+        assert proc_present.stdout.strip() == f"ARGS:-listMHC -affpred {fake_pan}"

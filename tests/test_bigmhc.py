@@ -392,3 +392,49 @@ def test_forward_model_retries_cpu_without_mkldnn_on_primitive_error():
         assert fresh._disable_mkldnn is False
     finally:
         torch.backends.mkldnn.enabled = prev_enabled
+
+
+def test_bigmhc_disables_cuda_bf16_autocast_for_cudnn_lstm(monkeypatch):
+    """BigMHC passes allow_cuda_bf16=False so BiLSTM layers avoid cuDNN bf16 errors (#1000)."""
+    import types
+    torch = pytest.importorskip("torch")
+    from mhctools import bigmhc as bigmhc_mod
+
+    class _DummyModel(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.w = torch.nn.Parameter(torch.zeros(1))
+
+        def forward(self, mhc, pep):
+            return torch.zeros((pep.shape[0], 1)), None
+
+    class _DummyMhcEnc:
+        def __getitem__(self, allele):
+            return torch.zeros((30, 1), dtype=torch.float32)
+
+    seen_allow_bf16: list[bool] = []
+    real_autocast = bigmhc_mod.inference_autocast
+
+    def _spy_autocast(torch_mod, device, precision=None, **kwargs):
+        seen_allow_bf16.append(kwargs.get("allow_cuda_bf16", True))
+        return real_autocast(torch_mod, device, precision, **kwargs)
+
+    monkeypatch.setattr(bigmhc_mod, "inference_autocast", _spy_autocast)
+
+    predictor = object.__new__(BigMHC)
+    predictor._disable_mkldnn = False
+    predictor.max_batch_size = 8
+    predictor.precision = "auto"
+    encseq_mod = types.SimpleNamespace(dummy=None)
+    monkeypatch.setattr(
+        predictor,
+        "_load_models_for_device",
+        lambda device_str: ([_DummyModel()], _DummyMhcEnc(), (None, None, encseq_mod)),
+    )
+
+    scores = predictor._score_unique_on_device(
+        [("SIINFEKL", "HLA-A*02:01"), ("GILGFVFTL", "HLA-A*02:01")],
+        "cpu",
+    )
+    assert len(scores) == 2
+    assert seen_allow_bf16 and all(flag is False for flag in seen_allow_bf16)
