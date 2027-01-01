@@ -55,6 +55,7 @@ from .hardware import (
     shard_across_devices,
 )
 from .local_alignment import BLOSUM62_AMINO_ACIDS, BLOSUM62_MATRIX
+from .memory import register_model_cache
 from .mhcseqs_alleles import resolve_netmhcpan_allele
 from .optional_backend import ModelIdentity
 from .pred import (
@@ -117,6 +118,16 @@ _BLOSUM62_SCALED_LUT = build_tlstab_blosum62_lut()
 _CACHE_LOCK = threading.Lock()
 _PSEUDOSEQ_TABLE_CACHE: dict[tuple[str, int, int], dict[str, str]] = {}
 _FOLD_MODEL_CACHE: dict[tuple[str, tuple[int, ...], str], tuple[Any, ...]] = {}
+
+
+def _clear_model_cache() -> int:
+    with _CACHE_LOCK:
+        count = len(_FOLD_MODEL_CACHE)
+        _FOLD_MODEL_CACHE.clear()
+        return count
+
+
+register_model_cache("tlstab", _clear_model_cache)
 
 
 @dataclass

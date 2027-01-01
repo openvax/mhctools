@@ -61,6 +61,7 @@ from .hardware import (
     resolve_precision,
     shard_across_devices,
 )
+from .memory import register_model_cache, track_loaded_instance
 from .optional_backend import ModelIdentity, sha256_file
 from .pred import (
     Kind,
@@ -129,6 +130,20 @@ _CONCAT_OFFSETS = (229, 229, 232)  # DR, DP, DQ
 _CACHE_LOCK = threading.Lock()
 _ASSETS_CACHE: dict[tuple[str, int, int], tuple[dict, dict[str, str], str]] = {}
 _MODEL_CACHE: dict[tuple[str, str], object] = {}
+
+
+def _clear_model_cache() -> int:
+    with _CACHE_LOCK:
+        count = len(_MODEL_CACHE)
+        _MODEL_CACHE.clear()
+        return count
+
+
+def _reset_instance_model(instance: Any) -> None:
+    instance._model = None
+
+
+register_model_cache("graph_pmhc", _clear_model_cache)
 
 
 @dataclass
@@ -839,6 +854,7 @@ class GraphPMHC(NewModelPredictorMixin):
         torch_mod, model = self._load_model_for_device(self.device)
         self._torch = torch_mod
         self._model = model
+        track_loaded_instance(self, _reset_instance_model)
 
     def _check_peptides(self, peptides: list[str]) -> None:
         for idx, peptide in enumerate(peptides):

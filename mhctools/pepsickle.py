@@ -21,12 +21,14 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 
 from .process_helpers import resolve_sidecar_python
 from .cleavage import (
     CleavageModel, CleavageResult, CleavageSite, QuantitativeCleavageMixin,
     coerce_peptide)
 from .hardware import MIB, PredictorCapabilities, plan_execution, resolve_precision
+from .memory import register_model_cache, track_loaded_instance
 from .processing_predictor import score_internal_survival
 from .proteasome_predictor import ProteasomePredictor
 from .pepsickle_runtime import (
@@ -42,8 +44,23 @@ from .unsupported_residue import UnsupportedResidueError
 _PEPSICKLE_VALID_RESIDUES = frozenset("ABCDEFGHIJKLMNPQRSTUVWXYZ")
 
 # Models are cached by family/population; C/I is an inference input.
+_CACHE_LOCK = threading.Lock()
 _model_cache = {}
 _identity_cache = {}
+
+
+def _clear_model_cache() -> int:
+    with _CACHE_LOCK:
+        count = len(_model_cache)
+        _model_cache.clear()
+        return count
+
+
+def _reset_instance_model(instance) -> None:
+    instance._model = None
+
+
+register_model_cache("pepsickle", _clear_model_cache)
 
 logger = logging.getLogger(__name__)
 
@@ -503,9 +520,13 @@ class Pepsickle(ProteasomePredictor):
                 self.model_type,
                 getattr(self, "device", "cpu"),
             )
-            if cache_key not in _model_cache:
-                _model_cache[cache_key] = load_pepsickle_model(self.human_only, self.model_type)
-            self._model = _model_cache[cache_key]
+            with _CACHE_LOCK:
+                if cache_key not in _model_cache:
+                    _model_cache[cache_key] = load_pepsickle_model(
+                        self.human_only, self.model_type
+                    )
+                self._model = _model_cache[cache_key]
+            track_loaded_instance(self, _reset_instance_model)
         return self._model
 
     def cleavage_probs(self, sequence):

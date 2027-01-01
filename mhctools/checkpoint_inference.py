@@ -7,6 +7,7 @@ resident in GPU/CPU memory across batches with zero per-call reload overhead.
 """
 
 from contextlib import nullcontext
+import gc
 from importlib import import_module
 import json
 from pathlib import Path
@@ -50,20 +51,49 @@ def _is_oom_error(exc: BaseException) -> bool:
     return False
 
 
+def release_device_memory(device: str) -> None:
+    """Release unused PyTorch CUDA/MPS caching-allocator blocks."""
+    dev_type = str(device).split(":", 1)[0].strip().lower()
+    if dev_type == "cuda" and torch.cuda.is_available():
+        gc.collect()
+        torch.cuda.empty_cache()
+        ipc_collect = getattr(torch.cuda, "ipc_collect", None)
+        if callable(ipc_collect):
+            ipc_collect()
+    elif (
+        dev_type == "mps"
+        and hasattr(torch, "mps")
+        and hasattr(torch.mps, "empty_cache")
+    ):
+        gc.collect()
+        torch.mps.empty_cache()
+
+
+def _mhcprime_use_bf16(device: str, precision: str) -> bool:
+    """Decide whether upstream ``mhcprime`` fast mode should cast to bfloat16."""
+    dev_type = str(device).split(":", 1)[0].strip().lower()
+    if dev_type != "cuda":
+        return False
+    prec = (precision or "fp32").strip().lower()
+    if prec in ("bf16", "bfloat16"):
+        return True
+    if prec == "auto":
+        return bool(torch.cuda.is_available() and torch.cuda.is_bf16_supported())
+    return False
+
+
 def _run_with_oom_backoff(fn, batch_size: int, device: str):
     """Run ``fn(current_batch_size)``, halving on GPU OOM down to batch size 1."""
     current = max(1, int(batch_size))
-    dev_type = str(device).split(":", 1)[0].lower()
     while True:
         try:
             return fn(current)
         except Exception as exc:
             if not _is_oom_error(exc) or current <= 1:
                 raise
-            if dev_type == "cuda" and torch.cuda.is_available():
-                torch.cuda.empty_cache()
-            elif dev_type == "mps" and hasattr(torch, "mps") and hasattr(torch.mps, "empty_cache"):
-                torch.mps.empty_cache()
+            exc.__traceback__ = None
+            del exc
+            release_device_memory(device)
             current = max(1, current // 2)
 
 
@@ -117,12 +147,13 @@ def _load_mhcprime(weights: Path, device: str):
     }
 
 
-def _score_mhcprime(state, rows, *, device="cpu", batch_size=None):
+def _score_mhcprime(state, rows, *, device="cpu", batch_size=None, precision="fp32"):
     upstream = state["upstream"]
     table = pd.DataFrame(rows, columns=["seq", "allele"])
     missing = sorted(set(table.allele) - state["supported"].keys())
     if missing:
         raise ValueError(f"MHCPrime has no pseudosequence for {missing}")
+    use_bf16 = _mhcprime_use_bf16(device, precision)
 
     def _run(bsz):
         scored = upstream.predict_dataframe(
@@ -135,6 +166,8 @@ def _score_mhcprime(state, rows, *, device="cpu", batch_size=None):
             num_workers=0,
             score_col="mhcprime",
             prediction_threshold=None,
+            use_bf16=use_bf16,
+            disable_tqdm=True,
         )
         if scored[["seq", "allele"]].values.tolist() != rows:
             raise ValueError("MHCPrime changed input order or dropped rows")
@@ -143,10 +176,10 @@ def _score_mhcprime(state, rows, *, device="cpu", batch_size=None):
     return _run_with_oom_backoff(_run, batch_size or 256, device)
 
 
-def mhcprime(weights, rows, *, device="cpu", batch_size=None):
+def mhcprime(weights, rows, *, device="cpu", batch_size=None, precision="fp32"):
     """Run the native no-flank model and convert its global rank to lower-is-better."""
     state = _load_mhcprime(weights, device)
-    return _score_mhcprime(state, rows, device=device, batch_size=batch_size)
+    return _score_mhcprime(state, rows, device=device, batch_size=batch_size, precision=precision)
 
 
 def _load_hlaiipred(weights: Path, device: str):
@@ -288,14 +321,52 @@ def _load_model_state(name: str, weights: Path, checkpoint: str, device: str):
     raise ValueError(f"Unknown predictor {name}")
 
 
-def _score_with_state(name: str, state, rows, *, device: str, batch_size: int | None):
+def _score_with_state(
+    name: str,
+    state,
+    rows,
+    *,
+    device: str,
+    batch_size: int | None,
+    precision: str = "fp32",
+):
     if name == "mhcprime":
-        return _score_mhcprime(state, rows, device=device, batch_size=batch_size)
+        return _score_mhcprime(
+            state, rows, device=device, batch_size=batch_size, precision=precision
+        )
     if name == "hlaiipred":
         return _score_hlaiipred(state, rows, device=device, batch_size=batch_size)
     if name == "prepibind":
         return _score_prepibind(state, rows, device=device, batch_size=batch_size)
     raise ValueError(f"Unknown predictor {name}")
+
+
+def _run_predict_request(
+    name: str,
+    state,
+    req: dict,
+    *,
+    device: str,
+    precision: str,
+) -> int:
+    input_path = Path(req["input_path"])
+    output_path = Path(req["output_path"])
+    batch_size = req.get("batch_size")
+    rows = _read_pairs(input_path)
+    if not rows:
+        results: list[tuple[float, float | None]] = []
+    else:
+        with torch.inference_mode(), _autocast_context(device, precision):
+            results = _score_with_state(
+                name,
+                state,
+                rows,
+                device=device,
+                batch_size=batch_size,
+                precision=precision,
+            )
+    _write_scores(output_path, results)
+    return len(results)
 
 
 def _serve(name: str, weights: Path, checkpoint: str, device: str, precision: str) -> int:
@@ -326,26 +397,22 @@ def _serve(name: str, weights: Path, checkpoint: str, device: str, precision: st
 
             if state is None:
                 state = _load_model_state(name, weights, checkpoint, device)
-            input_path = Path(req["input_path"])
-            output_path = Path(req["output_path"])
-            batch_size = req.get("batch_size")
-            rows = _read_pairs(input_path)
-            if not rows:
-                results: list[tuple[float, float | None]] = []
-            else:
-                with torch.inference_mode(), _autocast_context(device, precision):
-                    results = _score_with_state(
-                        name, state, rows, device=device, batch_size=batch_size
-                    )
-            _write_scores(output_path, results)
-            _emit({"ok": True, "count": len(results)})
+            count = _run_predict_request(
+                name, state, req, device=device, precision=precision
+            )
+            release_device_memory(device)
+            _emit({"ok": True, "count": count})
         except Exception as exc:
-            _emit({
+            err_payload = {
                 "ok": False,
                 "error_type": type(exc).__name__,
                 "error": str(exc),
                 "traceback": traceback.format_exc(),
-            })
+            }
+            exc.__traceback__ = None
+            del exc
+            release_device_memory(device)
+            _emit(err_payload)
     return 0
 
 
@@ -375,7 +442,9 @@ def main():
     weights = Path(root)
     with torch.inference_mode(), _autocast_context(device, precision):
         state = _load_model_state(name, weights, checkpoint, device)
-        results = _score_with_state(name, state, rows, device=device, batch_size=batch_size)
+        results = _score_with_state(
+            name, state, rows, device=device, batch_size=batch_size, precision=precision
+        )
     _write_scores(Path("scores.json"), results)
 
 

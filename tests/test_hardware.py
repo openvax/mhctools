@@ -404,7 +404,7 @@ def test_pytorch_predictors_auto_plan_execution(monkeypatch, tmp_path, hlaiipred
     dmhc_cuda = DeepMHCIIpro(["HLA-DRB1*01:01"], deepmhciipro_home=dmhc_home)
     assert dmhc_cuda.device == "cuda:0" and dmhc_cuda.batch_size == 4096
     prime_cuda = MHCPrime(["HLA-A*02:01"])
-    assert prime_cuda.device == "cuda:0" and prime_cuda.batch_size == 4096
+    assert prime_cuda.device == "cuda:0" and prime_cuda.batch_size == 512
     hlaii_cuda = HLAIIPred(["HLA-DRB1*01:01"])
     assert hlaii_cuda.device == "cuda:0" and hlaii_cuda.batch_size == 2048
     prepi_cuda = PREpiBind(["HLA-DRB1*01:01"])

@@ -25,6 +25,7 @@ from mhctools import (
     MHCPrime,
     PREpiBind,
     close_warm_workers,
+    release_model_memory,
 )
 from mhctools.deepmhciipro import _DEEPMHCIIPRO_WORKER_POOL
 from mhctools.deepmhciipro_sidecar import _build_acid_lut, _encode_strings_lut
@@ -283,6 +284,36 @@ def test_deepmhciipro_warm_worker_reuses_subprocess_across_batches(tmp_path):
     finally:
         close_warm_workers()
     assert len(_DEEPMHCIIPRO_WORKER_POOL) == 0
+
+
+def test_release_model_memory_deepmhciipro_respawns_warm_worker_cleanly(tmp_path):
+    home = _make_runnable_deepmhciipro_stub(tmp_path)
+    release_model_memory(empty_device_cache=False)
+    try:
+        pred = DeepMHCIIpro(
+            ["HLA-DRB1*01:01"],
+            num_models=1,
+            device="cpu",
+            batch_size=2,
+            deepmhciipro_home=home,
+        )
+        r1 = pred.predict_detailed(["PKYVKQNTLKLAT"])
+        assert len(_DEEPMHCIIPRO_WORKER_POOL) == 1
+
+        counts = release_model_memory(empty_device_cache=False)
+        assert counts.get("warm_workers", 0) >= 1
+        assert len(_DEEPMHCIIPRO_WORKER_POOL) == 0
+
+        # Calling predict again transparently respawns a new warm worker with matching scores.
+        r2 = pred.predict_detailed(["PKYVKQNTLKLAT"])
+        assert len(_DEEPMHCIIPRO_WORKER_POOL) == 1
+        assert r2.table["el_score"].tolist() == pytest.approx(r1.table["el_score"].tolist())
+
+        pids = (home / "worker_pids.txt").read_text(encoding="utf-8").strip().splitlines()
+        assert len(pids) == 2
+        assert pids[0] != pids[1]
+    finally:
+        release_model_memory(empty_device_cache=False)
 
 
 def test_sidecar_predictors_shard_across_multiple_gpus(monkeypatch, tmp_path, hlaiipred_catalog):
