@@ -458,6 +458,13 @@ def test_modern_cli_dispatch_with_captured_outputs(monkeypatch, scan, model, all
         output = _PRIME_OUTPUT if model == "prime" else (_MM2_CONTEXT if scan else _MM2_OUTPUT)
         Path(command[command.index("-o") + 1]).write_text(output)
 
+    for env_var in (
+        "MIXMHCPRED_PYTHON",
+        "MIXMHCPRED_PATH",
+        "PRIME_EXECUTABLE",
+        "MIXMHC2PRED_EXECUTABLE",
+    ):
+        monkeypatch.delenv(env_var, raising=False)
     monkeypatch.setattr(f"mhctools.{model}.run_command", run)
     if model == "prime":
         monkeypatch.setattr("mhctools.prime.PRIME._validate_mixmhcpred",
@@ -471,6 +478,26 @@ def test_modern_cli_dispatch_with_captured_outputs(monkeypatch, scan, model, all
     assert [p.score for p in rows] == scores
     assert all(p.prediction_method_name == model and p.peptide == peptide for p in rows)
     assert {p.source_sequence_name for p in rows} == ({"seq_0"} if scan else {""})
+
+
+@pytest.mark.parametrize("scan", [False, True])
+@pytest.mark.parametrize("configured_python", ["/nonexistent/mixmhcpred/python", "host_python"])
+def test_prime_captured_cli_dispatch_ignores_unavailable_mixmhcpred_python(
+    monkeypatch, scan, configured_python
+):
+    import sys
+
+    python_path = sys.executable if configured_python == "host_python" else configured_python
+    monkeypatch.setenv("MIXMHCPRED_PYTHON", python_path)
+    monkeypatch.setattr(
+        "mhctools.mixmhcpred_runtime.subprocess.run",
+        lambda *args, **kwargs: pytest.fail(
+            "Captured-output PRIME CLI test must not probe MIXMHCPRED_PYTHON"
+        ),
+    )
+    test_modern_cli_dispatch_with_captured_outputs(
+        monkeypatch, scan, "prime", ["A0201", "B0702"], "GILGFVFTL", [0.236432, 0.013242]
+    )
 
 
 @pytest.mark.parametrize("scan", [False, True])

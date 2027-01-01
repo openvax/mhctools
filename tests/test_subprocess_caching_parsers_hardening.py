@@ -328,6 +328,7 @@ def test_all_netmhc_parsers_detect_stdout_errors(parser):
 # ---------------------------------------------------------------------------
 
 def test_prime_surfaces_diagnostics_on_error_and_empty_output_and_dedups(monkeypatch):
+    monkeypatch.delenv("MIXMHCPRED_PYTHON", raising=False)
     with pytest.raises(ValueError, match="at least one allele"):
         PRIME(alleles=[])
 
