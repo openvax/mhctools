@@ -6,6 +6,7 @@
 import json
 from pathlib import Path
 import shutil
+import sys
 
 import pytest
 
@@ -274,6 +275,23 @@ def test_bare_launcher_override_matches_probe_and_wrapper(
     assert report.runnable and report.path == str(launcher)
     args = {"prime": "-h", "mixmhcpred": "--help", "mixmhc2pred": ""}
     assert (tmp_path / (launcher.name + ".invoked")).read_text().strip() == args[name]
+
+
+@pytest.mark.parametrize("platform,preferred,other", [
+    ("linux", "MixMHC2pred_unix", "MixMHC2pred"),
+    ("darwin", "MixMHC2pred", "MixMHC2pred_unix"),
+])
+def test_mixmhc2pred_bundle_selection(tmp_path, monkeypatch, platform, preferred, other):
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.delenv("MIXMHC2PRED_EXECUTABLE", raising=False)
+    (tmp_path / other).touch(mode=0o755)
+    assert artifact_status("mixmhc2pred").path == str(tmp_path / other)
+    (tmp_path / preferred).touch(mode=0o755)
+    assert artifact_status("mixmhc2pred").path == str(tmp_path / preferred)
+    assert wrapper_launcher(mhctools.MixMHC2pred, "DRB1_0803") == str(tmp_path / preferred)
+    monkeypatch.setenv("MIXMHC2PRED_EXECUTABLE", other)
+    assert wrapper_launcher(mhctools.MixMHC2pred, "DRB1_0803") == str(tmp_path / other)
 
 
 def test_mixmhc2pred_unix_and_lazy_default(tmp_path, monkeypatch):

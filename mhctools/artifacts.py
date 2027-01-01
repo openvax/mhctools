@@ -1310,7 +1310,11 @@ def resolve_manual_executable(name):
                     f"{variable}={configured!r} does not resolve to an executable. "
                     f"Correct or unset {variable} to allow PATH discovery.")
             return os.path.abspath(path)
-    for executable in definition["executables"]:
+    executables = definition["executables"]
+    # The upstream bundle puts a macOS binary and its Linux sibling side by side.
+    if name == "mixmhc2pred" and sys.platform.startswith("linux"):
+        executables = executables[::-1]
+    for executable in executables:
         path = shutil.which(executable)
         if path:
             return os.path.abspath(path)
