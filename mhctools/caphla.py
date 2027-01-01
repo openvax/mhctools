@@ -41,6 +41,7 @@ from .hardware import (
     resolve_precision,
     shard_across_devices,
 )
+from .memory import register_model_cache, track_loaded_instance
 from .optional_backend import ModelIdentity
 from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 from .rank_calibration import resolve_rank_calibrator
@@ -65,6 +66,20 @@ _CAPHLA_MOUSE_SLASH_RE = re.compile(r"^(H-?2)/(I[AE][A-Za-z0-9]+)$")
 _CACHE_LOCK = threading.Lock()
 _HLA_LIBRARY_CACHE: dict[tuple[str, int, int], dict[str, str]] = {}
 _MODEL_CACHE: dict[tuple[str, str, str], list] = {}
+
+
+def _clear_model_cache() -> int:
+    with _CACHE_LOCK:
+        count = len(_MODEL_CACHE)
+        _MODEL_CACHE.clear()
+        return count
+
+
+def _reset_instance_models(instance) -> None:
+    instance._models = {}
+
+
+register_model_cache("caphla", _clear_model_cache)
 
 
 def encode_caphla_indices(sequences, max_length):
@@ -329,6 +344,7 @@ class CapHLA(NewModelPredictorMixin):
         if not missing_modes:
             return
         self._models = self._load_models_for_device(self.device)
+        track_loaded_instance(self, _reset_instance_models)
 
     def _encode(self, sequences, max_length):
         torch = self._torch

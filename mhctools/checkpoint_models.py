@@ -408,6 +408,10 @@ class MHCPrime(CheckpointPredictor):
         Managed installation root.
     python : path-like, optional
         Interpreter overriding MHCPRIME_PYTHON.
+    device : str, default "auto"
+        PyTorch device passed to the isolated runtime.
+    batch_size : int or "auto", default "auto"
+        Inference batch size (512 on CUDA and MPS, 256 on CPU).
     """
 
     name = "mhcprime"
@@ -423,7 +427,7 @@ class MHCPrime(CheckpointPredictor):
             supports_multi_gpu=True,
             min_vram_bytes=2 * GIB,
             host_ram_per_worker_bytes=2 * GIB,
-            default_batch_size_by_backend=(("cuda", 4096), ("mps", 1024), ("cpu", 256)),
+            default_batch_size_by_backend=(("cuda", 512), ("mps", 512), ("cpu", 256)),
             multi_gpu_min_workload=10_000,
         )
 

@@ -53,6 +53,7 @@ from .hardware import (
     resolve_precision,
     shard_across_devices,
 )
+from .memory import register_model_cache, track_loaded_instance
 from .optional_backend import ModelIdentity
 from .pred import (
     Kind,
@@ -71,6 +72,20 @@ _IMPORT_LOCK = threading.Lock()
 _CACHE_LOCK = threading.Lock()
 _MHCENC_CACHE: dict[str, object] = {}
 _MODEL_CACHE: dict[tuple[str, str, str], tuple[list, tuple]] = {}
+
+
+def _clear_model_cache() -> int:
+    with _CACHE_LOCK:
+        count = len(_MODEL_CACHE)
+        _MODEL_CACHE.clear()
+        return count
+
+
+def _reset_instance_models(instance) -> None:
+    instance._models = None
+
+
+register_model_cache("bigmhc", _clear_model_cache)
 
 _BIGMHC_AMINO_ACIDS = "ACDEFGHIKLMNPQRSTVWY"
 _BIGMHC_AA_LUT = np.zeros((256, 20), dtype=np.int8)
@@ -471,6 +486,7 @@ class BigMHC(NewModelPredictorMixin):
         self._models = models
         self._mhcenc = mhcenc
         self._modules = modules
+        track_loaded_instance(self, _reset_instance_models)
 
     # ------------------------------------------------------------------
     # Core prediction (in-process)

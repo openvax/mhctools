@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import ast
 from contextlib import nullcontext
+import gc
 import importlib
 import json
 from pathlib import Path
@@ -175,22 +176,40 @@ def _is_oom_error(exc: BaseException, torch) -> bool:
     return False
 
 
+def release_device_memory(device, torch_mod) -> None:
+    """Release unused PyTorch CUDA/MPS caching-allocator blocks."""
+    dev_type = (
+        device.type
+        if hasattr(device, "type")
+        else str(device).split(":", 1)[0].strip().lower()
+    )
+    if dev_type == "cuda" and torch_mod.cuda.is_available():
+        gc.collect()
+        torch_mod.cuda.empty_cache()
+        ipc_collect = getattr(torch_mod.cuda, "ipc_collect", None)
+        if callable(ipc_collect):
+            ipc_collect()
+    elif (
+        dev_type == "mps"
+        and hasattr(torch_mod, "mps")
+        and hasattr(torch_mod.mps, "empty_cache")
+    ):
+        gc.collect()
+        torch_mod.mps.empty_cache()
+
+
 def _run_with_oom_backoff(fn, batch_size: int, device, torch):
     """Run ``fn(current_batch_size)``, halving on GPU OOM down to batch size 1."""
     current = max(1, int(batch_size))
-    dev_type = device.type
     while True:
         try:
             return fn(current)
         except Exception as exc:
             if not _is_oom_error(exc, torch) or current <= 1:
                 raise
-            if dev_type == "cuda" and torch.cuda.is_available():
-                torch.cuda.empty_cache()
-            elif (dev_type == "mps"
-                  and hasattr(torch, "mps")
-                  and hasattr(torch.mps, "empty_cache")):
-                torch.mps.empty_cache()
+            exc.__traceback__ = None
+            del exc
+            release_device_memory(device, torch)
             current = max(1, current // 2)
 
 
@@ -487,6 +506,22 @@ def _read_items_tsv(path: Path) -> tuple[list[str], list[str], list[str]]:
     return peptides, allele_keys, contexts
 
 
+def _run_predict_request(state: dict, req: dict) -> int:
+    import numpy as np
+
+    peptides, allele_keys, contexts = _read_items_tsv(Path(req["input_path"]))
+    arrays = _score_deepmhciipro_batch(
+        state,
+        peptides,
+        allele_keys,
+        contexts,
+        reverse=bool(req.get("reverse", True)),
+        batch_size=int(req.get("batch_size") or 256),
+    )
+    np.savez(Path(req["output_path"]), **arrays)
+    return len(peptides)
+
+
 def _serve(
         package_root: Path,
         *,
@@ -496,8 +531,6 @@ def _serve(
         device_name: str,
         precision_name: str,
         weight_prefix: str) -> int:
-    import numpy as np
-
     proto_out = sys.stdout
     sys.stdout = sys.stderr
     state: dict | None = None
@@ -534,24 +567,25 @@ def _serve(
                     precision_name=precision_name,
                     weight_prefix=weight_prefix,
                 )
-            peptides, allele_keys, contexts = _read_items_tsv(Path(req["input_path"]))
-            arrays = _score_deepmhciipro_batch(
-                state,
-                peptides,
-                allele_keys,
-                contexts,
-                reverse=bool(req.get("reverse", True)),
-                batch_size=int(req.get("batch_size") or 256),
-            )
-            np.savez(Path(req["output_path"]), **arrays)
-            _emit({"ok": True, "count": len(peptides)})
+            count = _run_predict_request(state, req)
+            release_device_memory(state["device"], state["torch"])
+            _emit({"ok": True, "count": count})
         except Exception as exc:
-            _emit({
+            err_payload = {
                 "ok": False,
                 "error_type": type(exc).__name__,
                 "error": str(exc),
                 "traceback": traceback.format_exc(),
-            })
+            }
+            exc.__traceback__ = None
+            del exc
+            if state is not None:
+                release_device_memory(state["device"], state["torch"])
+            else:
+                torch_mod = sys.modules.get("torch")
+                if torch_mod is not None:
+                    release_device_memory(device_name, torch_mod)
+            _emit(err_payload)
     return 0
 
 

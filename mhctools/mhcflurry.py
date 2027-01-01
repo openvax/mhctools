@@ -25,6 +25,7 @@ import math
 from numbers import Integral, Real
 import os
 from pathlib import Path
+import threading
 
 from mhcgnomes import Allele, ParseError
 
@@ -50,6 +51,7 @@ from .base_predictor import (
 )
 from .binding_prediction import BindingPrediction
 from .binding_prediction_collection import BindingPredictionCollection
+from .memory import register_model_cache
 from .optional_backend import ModelIdentity, sha256_file
 from .peptide_input import CANONICAL_AMINO_ACIDS
 from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
@@ -60,7 +62,18 @@ from .wrapper_base import AlleleFreePredictor
 logger = logging.getLogger(__name__)
 
 # Loaded model and inferred provenance, keyed by (kind, resolved models path).
+_CACHE_LOCK = threading.Lock()
 _model_cache = {}
+
+
+def _clear_model_cache() -> int:
+    with _CACHE_LOCK:
+        count = len(_model_cache)
+        _model_cache.clear()
+        return count
+
+
+register_model_cache("mhcflurry", _clear_model_cache)
 _PERCENT_RANK_SUPPORT_UNKNOWN = object()
 _LOG_MAX_IC50 = math.log(50000.0)
 
@@ -285,7 +298,9 @@ def _load_predictor(model_kind, predictor, models_path, predictor_version):
             return presentation.affinity_predictor, version, identity
     path = _normalize_models_path(models_path)
     cache_key = (model_kind, path)
-    if cache_key not in _model_cache:
+    with _CACHE_LOCK:
+        cached = _model_cache.get(cache_key)
+    if cached is None:
         try:
             software, release = mhcflurry_model_versions(path)
             inferred_version = "%s+release-%s" % (software, release)
@@ -301,8 +316,10 @@ def _load_predictor(model_kind, predictor, models_path, predictor_version):
             model_name=name,
             weights_version=release,
             weights_sha256=mhcflurry_weights_sha256(path))
-        _model_cache[cache_key] = (loader(path), inferred_version, identity)
-    loaded, inferred_version, identity = _model_cache[cache_key]
+        entry = (loader(path), inferred_version, identity)
+        with _CACHE_LOCK:
+            cached = _model_cache.setdefault(cache_key, entry)
+    loaded, inferred_version, identity = cached
     return loaded, predictor_version if predictor_version is not None else inferred_version, identity
 
 

@@ -59,6 +59,7 @@ from .hardware import (
     resolve_precision,
     shard_across_devices,
 )
+from .memory import register_model_cache, track_loaded_instance
 from .mhcseqs_alleles import is_complete_mhcseqs_record, load_mhcseqs_catalog
 from .model_bundles import BUNDLES, SPEARMINT_S2, SPEARMINT_S3
 from .optional_backend import ModelIdentity, sha256_file
@@ -137,6 +138,20 @@ CANONICAL_SPEARMINT_MHC_SEQUENCES: dict[str, str] = {
 _CACHE_LOCK = threading.Lock()
 _MODEL_CACHE: dict[tuple[str, str, int, str, str], Any] = {}
 _MHC_TABLE_CACHE: dict[tuple[str, int, int], dict[str, str]] = {}
+
+
+def _clear_model_cache() -> int:
+    with _CACHE_LOCK:
+        count = len(_MODEL_CACHE)
+        _MODEL_CACHE.clear()
+        return count
+
+
+def _reset_instance_model(instance: Any) -> None:
+    instance._model = None
+
+
+register_model_cache("spearmint", _clear_model_cache)
 
 
 def load_safetensors_state_dict(path: str | Path) -> dict[str, Any]:
@@ -1080,6 +1095,7 @@ class SPEARMINT(NewModelPredictorMixin):
         torch_mod, model = self._load_model_for_device(self.device)
         self._torch = torch_mod
         self._model = model
+        track_loaded_instance(self, _reset_instance_model)
 
     def _validate_peptide(self, peptide: str, index: int) -> str:
         if (

@@ -56,6 +56,7 @@ from .hardware import (
     resolve_precision,
     shard_across_devices,
 )
+from .memory import register_model_cache, track_loaded_instance
 from .mhcseqs_alleles import load_mhcseqs_catalog, pseudoseq_spec_name
 from .model_bundles import BUNDLES
 from .optional_backend import ModelIdentity, sha256_file
@@ -173,6 +174,20 @@ CANONICAL_MHCII_PSEUDOSEQUENCES: dict[str, str] = {
 _CACHE_LOCK = threading.Lock()
 _MODEL_CACHE: dict[tuple[tuple[str, ...], str], list[Any]] = {}
 _PSEUDOSEQ_FILE_CACHE: dict[tuple[str, int, int], dict[str, str]] = {}
+
+
+def _clear_model_cache() -> int:
+    with _CACHE_LOCK:
+        count = len(_MODEL_CACHE)
+        _MODEL_CACHE.clear()
+        return count
+
+
+def _reset_instance_models(instance: Any) -> None:
+    instance._models = None
+
+
+register_model_cache("aegis", _clear_model_cache)
 
 
 def normalize_aegis_allele(allele: str) -> tuple[str, str]:
@@ -782,6 +797,7 @@ class AEGIS(NewModelPredictorMixin):
         torch_mod, models = self._load_models_for_device(self.device)
         self._torch = torch_mod
         self._models = models
+        track_loaded_instance(self, _reset_instance_models)
 
     def _validate_peptide(self, peptide: str, index: int) -> str:
         if len(peptide) < AEGIS_MIN_PEPTIDE_LENGTH or len(peptide) > AEGIS_MAX_PEPTIDE_LENGTH:

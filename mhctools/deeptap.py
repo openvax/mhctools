@@ -73,6 +73,7 @@ from .hardware import (
     resolve_precision,
     shard_across_devices,
 )
+from .memory import register_model_cache
 from .optional_backend import ModelIdentity
 from .pred import Kind, PeptideResult, Prediction, peptide_results_dataframe
 from .process_helpers import python_import_error, resolve_sidecar_python, run_command
@@ -106,6 +107,16 @@ _BACKENDS = ("auto", "native", "subprocess")
 
 _CACHE_LOCK = threading.Lock()
 _MODEL_CACHE: dict[tuple[str, str, str], list] = {}
+
+
+def _clear_model_cache() -> int:
+    with _CACHE_LOCK:
+        count = len(_MODEL_CACHE)
+        _MODEL_CACHE.clear()
+        return count
+
+
+register_model_cache("deeptap", _clear_model_cache)
 
 
 # Modules required for native in-process PyTorch inference vs. legacy CLI sidecar.

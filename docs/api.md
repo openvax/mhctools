@@ -372,8 +372,15 @@ Apple Silicon MPS, cgroup-aware CPU counts, host RAM, and Docker.
 [`PredictorCapabilities`][mhctools.PredictorCapabilities], and
 [`shard_across_devices()`][mhctools.shard_across_devices] distributes batches
 across multiple GPUs.
+In multi-model GPU pipelines, call
+[`release_model_memory()`][mhctools.release_model_memory] between predictors to
+clear cached in-process model weights, shut down persistent warm sidecar
+workers ([`close_warm_workers()`][mhctools.close_warm_workers]), and return
+unused PyTorch CUDA/MPS allocator blocks to the driver.
 
-Source: [hardware planner](https://github.com/openvax/mhctools/blob/master/mhctools/hardware.py).
+Source: [hardware planner](https://github.com/openvax/mhctools/blob/master/mhctools/hardware.py),
+[memory release](https://github.com/openvax/mhctools/blob/master/mhctools/memory.py),
+and [warm workers](https://github.com/openvax/mhctools/blob/master/mhctools/warm_worker.py).
 
 ::: mhctools.HardwareProfile
 
@@ -388,6 +395,10 @@ Source: [hardware planner](https://github.com/openvax/mhctools/blob/master/mhcto
 ::: mhctools.plan_execution
 
 ::: mhctools.shard_across_devices
+
+::: mhctools.release_model_memory
+
+::: mhctools.close_warm_workers
 
 <a id="cleavage"></a>
 

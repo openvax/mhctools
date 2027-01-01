@@ -282,25 +282,35 @@ class WarmWorkerPool:
             self._workers.pop(key, None)
         current.close()
 
-    def close_all(self) -> None:
-        """Close every worker currently held by this pool."""
+    def close_all(self) -> int:
+        """Close every worker currently held by this pool and return the count."""
         with self._lock:
             workers = list(self._workers.values())
             self._workers.clear()
         for worker in workers:
             worker.close()
+        return len(workers)
 
     def __len__(self) -> int:
         with self._lock:
             return len(self._workers)
 
 
-def close_warm_workers() -> None:
-    """Shut down all persistent sidecar workers and release their GPU/CPU memory."""
+def close_warm_workers() -> int:
+    """Shut down all persistent sidecar workers and release their GPU/CPU memory.
+
+    Returns
+    -------
+    int
+        Number of warm sidecar worker processes closed across all registered
+        pools.
+    """
     with _POOLS_LOCK:
         pools = list(_REGISTERED_POOLS)
+    closed = 0
     for pool in pools:
-        pool.close_all()
+        closed += pool.close_all()
+    return closed
 
 
 atexit.register(close_warm_workers)
