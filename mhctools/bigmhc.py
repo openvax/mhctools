@@ -569,7 +569,14 @@ class BigMHC(NewModelPredictorMixin):
                         pep_dev = move_tensor_to_device(bat.pep, dev)
                         pair_tensors = (mhc_dev, pep_dev)
                         dev_inputs[dev] = pair_tensors
-                    with inference_autocast(torch, dev, getattr(self, "precision", "fp32")):
+                    # BigMHC's BiLSTM layers use cuDNN RNN kernels, which
+                    # reject bfloat16 autocast on CUDA (#1000).
+                    with inference_autocast(
+                        torch,
+                        dev,
+                        getattr(self, "precision", "fp32"),
+                        allow_cuda_bf16=False,
+                    ):
                         out = self._forward_model(
                             model, pair_tensors[0], pair_tensors[1], dev
                         )

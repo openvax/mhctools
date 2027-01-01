@@ -22,13 +22,26 @@ from torch.utils.data import DataLoader
 WARM_RESPONSE_PREFIX = "__MHCTOOLS_WARM_RESPONSE__ "
 
 
+def _cuda_bf16_supported() -> bool:
+    """Return True iff CUDA reports native (non-emulated) bfloat16 support."""
+    if not torch.cuda.is_available():
+        return False
+    bf16_ok = getattr(torch.cuda, "is_bf16_supported", None)
+    if not callable(bf16_ok):
+        return False
+    try:
+        return bool(bf16_ok(including_emulation=False))
+    except TypeError:
+        return bool(bf16_ok())
+
+
 def _autocast_context(device, precision):
     prec = (precision or "fp32").strip().lower()
     if prec in ("fp32", "float32", ""):
         return nullcontext()
     dev_type = str(device).split(":", 1)[0].strip().lower()
     if prec == "auto":
-        if dev_type == "cuda" and torch.cuda.is_bf16_supported():
+        if dev_type == "cuda" and _cuda_bf16_supported():
             return torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16)
         return nullcontext()
     if prec in ("bf16", "bfloat16"):
@@ -78,7 +91,7 @@ def _mhcprime_use_bf16(device: str, precision: str) -> bool:
     if prec in ("bf16", "bfloat16"):
         return True
     if prec == "auto":
-        return bool(torch.cuda.is_available() and torch.cuda.is_bf16_supported())
+        return _cuda_bf16_supported()
     return False
 
 

@@ -451,3 +451,92 @@ def test_spearmint_live_smoke():
     pred_fl = SPEARMINT(["HLA-A*02:01"], assay="Purified_Fluor", temperature_c=37.0)
     (res_fl,) = pred_fl.predict(["GILGFVFTL"])
     assert res_fl.stability.value == pytest.approx(7.257217, abs=1e-3)
+
+
+def test_spearmint_cuda_default_auto_precision_fp16_parity_and_progress(
+        tmp_path, monkeypatch, caplog):
+    """SPEARMINT defaults to precision='auto' on CUDA with fp16_fallback=True,
+    respects explicit overrides, keeps FP16/BF16 numerical stability, and logs
+    progress on large batches (#999)."""
+    import logging
+    from mhctools import spearmint as spearmint_mod
+    from mhctools.hardware import GIB, GpuDevice, HardwareProfile
+
+    s3_dir = _write_fake_spearmint_dir(tmp_path / "s3", stage=3, use_safetensors=True)
+    s2_dir = _write_fake_spearmint_dir(tmp_path / "s2", stage=2, use_safetensors=True)
+
+    cuda_hw = HardwareProfile(
+        cuda_devices=(GpuDevice(0, "Tesla T4", 16 * GIB, 14 * GIB),),
+        mps_available=False,
+        cpu_count=8,
+        host_ram_bytes=32 * GIB,
+        docker_available=False,
+    )
+    monkeypatch.setattr("mhctools.hardware.detect_hardware", lambda **kw: cuda_hw)
+    monkeypatch.delenv("MHCTOOLS_PRECISION", raising=False)
+
+    # CUDA + unset precision / env defaults to "auto" (BF16 on Ampere+, FP16 on T4/V100).
+    pred_cuda_default = SPEARMINT(["HLA-A*02:01"], spearmint_path=s3_dir, device="auto")
+    assert pred_cuda_default.device == "cuda:0"
+    assert pred_cuda_default.precision == "auto"
+
+    # Explicit precision="fp32" overrides the CUDA default.
+    pred_cuda_fp32 = SPEARMINT(
+        ["HLA-A*02:01"], spearmint_path=s3_dir, device="auto", precision="fp32"
+    )
+    assert pred_cuda_fp32.precision == "fp32"
+
+    # Explicit dtype="float16" avoids double-autocast.
+    pred_cuda_dtype16 = SPEARMINT(
+        ["HLA-A*02:01"], spearmint_path=s3_dir, device="auto", dtype="float16"
+    )
+    assert pred_cuda_dtype16.precision == "fp32"
+
+    # CPU stays fp32 by default.
+    pred_cpu = SPEARMINT(["HLA-A*02:01"], spearmint_path=s3_dir, device="cpu")
+    assert pred_cpu.precision == "fp32"
+
+    # Explicit MHCTOOLS_PRECISION=fp32 overrides CUDA default.
+    monkeypatch.setenv("MHCTOOLS_PRECISION", "fp32")
+    pred_env_fp32 = SPEARMINT(["HLA-A*02:01"], spearmint_path=s3_dir, device="auto")
+    assert pred_env_fp32.precision == "fp32"
+    monkeypatch.delenv("MHCTOOLS_PRECISION", raising=False)
+
+    # _score_unique_pairs_on_device passes fp16_fallback=True and logs progress on large runs.
+    seen_fallback: list[bool] = []
+    real_autocast = spearmint_mod.inference_autocast
+
+    def _spy_autocast(torch_mod, device, precision=None, **kwargs):
+        seen_fallback.append(kwargs.get("fp16_fallback", False))
+        return real_autocast(torch_mod, device, precision, **kwargs)
+
+    monkeypatch.setattr(spearmint_mod, "inference_autocast", _spy_autocast)
+    monkeypatch.setattr(spearmint_mod, "_PROGRESS_LOG_MIN_PAIRS", 4)
+
+    pred_batch = SPEARMINT(
+        ["HLA-A*02:01"], spearmint_path=s3_dir, device="cpu", batch_size=2
+    )
+    peps = ["GILGFVFTL", "NLVPMVATV", "ELAGIGILTV", "FLAFVVFLL", "SIINFEKLL"]
+    with caplog.at_level(logging.INFO, logger=spearmint_mod.logger.name):
+        res_fp32 = pred_batch.predict(peps)
+    assert seen_fallback == [True]
+    assert any("SPEARMINT [cpu]:" in rec.message and "pairs/s" in rec.message for rec in caplog.records)
+
+    # Numerical parity across fp32, bf16 autocast, and fp16 weight execution (Stage 3 & Stage 2).
+    pred_bf16 = SPEARMINT(
+        ["HLA-A*02:01"], spearmint_path=s3_dir, device="cpu", batch_size=2, precision="bf16"
+    )
+    res_bf16 = pred_bf16.predict(peps)
+    for r32, r16 in zip(res_fp32, res_bf16, strict=True):
+        assert math.isfinite(r16.stability.value)
+        assert r16.stability.value == pytest.approx(r32.stability.value, abs=5e-2)
+
+    # Direct float16 weight forward pass on Stage 3 and Stage 2 produces finite, close outputs.
+    for stage, model_dir in ((3, s3_dir), (2, s2_dir)):
+        p32 = SPEARMINT(["HLA-A*02:01"], stage=stage, spearmint_path=model_dir, device="cpu", dtype="float32")
+        p16 = SPEARMINT(["HLA-A*02:01"], stage=stage, spearmint_path=model_dir, device="cpu", dtype="float16")
+        out32 = p32.predict(["GILGFVFTL", "NLVPMVATV"])
+        out16 = p16.predict(["GILGFVFTL", "NLVPMVATV"])
+        for r32, r16 in zip(out32, out16, strict=True):
+            assert math.isfinite(r16.stability.value)
+            assert r16.stability.value == pytest.approx(r32.stability.value, abs=5e-2)

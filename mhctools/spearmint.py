@@ -32,12 +32,14 @@ from dataclasses import dataclass
 import csv
 import importlib
 import json
+import logging
 import math
 from numbers import Real
 import os
 from pathlib import Path
 import struct
 import threading
+import time
 from typing import Any, Literal
 
 import numpy as np
@@ -88,6 +90,10 @@ SPEARMINT_VALID_DTYPES = ("float32", "float16", "bfloat16")
 
 _STANDARD_AMINO_ACIDS = frozenset("ACDEFGHIKLMNPQRSTVWY")
 _MHC_ALLOWED_AMINO_ACIDS = _STANDARD_AMINO_ACIDS | frozenset("XBZOUJ")
+
+logger = logging.getLogger(__name__)
+_PROGRESS_LOG_MIN_PAIRS = 1000
+_PROGRESS_LOG_MIN_INTERVAL_S = 30.0
 
 # Exact ESM-1b / MINT alphabet ordering (size 33).
 _ESM_STANDARD_TOKS = (
@@ -800,7 +806,10 @@ def _create_spearmint_module(torch_mod: Any, config: Mapping[str, Any], stage: i
                 )
                 chain_out = self.esm(chains, chain_ids)
                 masked = chain_out * mask.unsqueeze(-1).type_as(chain_out)
-                r = masked.sum(dim=1) / mask.sum(dim=1, keepdim=True).to(chain_out.dtype)
+                r = (
+                    masked.sum(dim=1, dtype=torch_mod.float32)
+                    / mask.sum(dim=1, keepdim=True).float().clamp(min=1.0)
+                ).to(chain_out.dtype)
                 h = self.project(r)
                 e_a = self.assay_emb(assay_idxs)
                 e_t = self.temp_linear(temp_floats.to(dtype=h.dtype).unsqueeze(-1))
@@ -838,7 +847,10 @@ def _create_spearmint_module(torch_mod: Any, config: Mapping[str, Any], stage: i
             )
             chain_out = self.model(chains, chain_ids)
             masked = chain_out * mask.unsqueeze(-1).type_as(chain_out)
-            r = masked.sum(dim=1) / mask.sum(dim=1, keepdim=True).to(chain_out.dtype)
+            r = (
+                masked.sum(dim=1, dtype=torch_mod.float32)
+                / mask.sum(dim=1, keepdim=True).float().clamp(min=1.0)
+            ).to(chain_out.dtype)
             out = self.project(r)
             if self.sigmoid_output:
                 out = torch_mod.sigmoid(out)
@@ -893,7 +905,13 @@ class SPEARMINT(NewModelPredictorMixin):
     batch_size : int or "auto", default "auto"
         Inference batch size (or ``"auto"`` from hardware profile).
     dtype : {"float32", "float16", "bfloat16"}, default "float32"
-        Model inference precision.
+        Model weight storage dtype.
+    precision : {"fp32", "bf16", "fp16", "auto"}, optional
+        Inference autocast precision. When ``None``, honors
+        ``$MHCTOOLS_PRECISION`` if set; otherwise defaults to ``"auto"`` on
+        CUDA (using native bfloat16 on Ampere/Ada/Hopper and float16 on
+        Volta/Turing Tensor Core GPUs such as T4) and ``"fp32"`` on CPU/MPS
+        or when a non-float32 ``dtype`` was explicitly requested.
     rank_calibrator : RankCalibrator or False or None, optional
         Optional :class:`~mhctools.RankCalibrator` to populate
         ``Prediction.percentile_rank``.
@@ -1013,11 +1031,16 @@ class SPEARMINT(NewModelPredictorMixin):
         self.assay = assay
         self.temperature_c = temp_val
         self.dtype = dtype
-        self.precision = (
-            resolve_precision(precision)
-            if (precision is not None or dtype == "float32")
-            else "fp32"
-        )
+        if precision is not None:
+            self.precision = resolve_precision(precision)
+        elif dtype != "float32":
+            self.precision = "fp32"
+        elif os.environ.get("MHCTOOLS_PRECISION", "").strip():
+            self.precision = resolve_precision(None)
+        elif plan.device.startswith("cuda"):
+            self.precision = "auto"
+        else:
+            self.precision = "fp32"
         self._requested_device = device
         self._requested_num_workers = num_workers
         self.execution_plan = plan
@@ -1163,11 +1186,19 @@ class SPEARMINT(NewModelPredictorMixin):
         assay_idx = _ASSAY_TO_IDX[self.assay]
         mhc_tok_cache: dict[str, np.ndarray] = {}
         raw_logits: list[float] = []
+        total_pairs = len(unique_keys)
+        log_progress = total_pairs >= _PROGRESS_LOG_MIN_PAIRS
+        t_start = time.monotonic()
+        last_log_t = t_start
+        next_pct_milestone = 10
 
         with torch.inference_mode(), inference_autocast(
-            torch, target_device, getattr(self, "precision", "fp32")
+            torch,
+            target_device,
+            getattr(self, "precision", "fp32"),
+            fp16_fallback=True,
         ):
-            for start in range(0, len(unique_keys), self.batch_size):
+            for start in range(0, total_pairs, self.batch_size):
                 chunk = unique_keys[start:start + self.batch_size]
                 encoded_pairs: list[tuple[np.ndarray, np.ndarray]] = []
                 max_len = 0
@@ -1210,6 +1241,31 @@ class SPEARMINT(NewModelPredictorMixin):
 
                 values = out.float().cpu().reshape(-1).tolist()
                 raw_logits.extend(float(v) for v in values)
+
+                if log_progress:
+                    done = len(raw_logits)
+                    now = time.monotonic()
+                    pct = (100.0 * done) / total_pairs
+                    if (
+                        done >= total_pairs
+                        or pct >= next_pct_milestone
+                        or (now - last_log_t) >= _PROGRESS_LOG_MIN_INTERVAL_S
+                    ):
+                        elapsed = max(now - t_start, 1e-6)
+                        rate = done / elapsed
+                        eta_s = (total_pairs - done) / rate if rate > 0 else 0.0
+                        logger.info(
+                            "SPEARMINT [%s]: %d/%d pairs (%.1f%%) — %.1f pairs/s, ETA %.0fs",
+                            target_device,
+                            done,
+                            total_pairs,
+                            pct,
+                            rate,
+                            eta_s,
+                        )
+                        last_log_t = now
+                        while next_pct_milestone <= pct:
+                            next_pct_milestone += 10
         return raw_logits
 
     def _score_unique_pairs(self, unique_keys: list[tuple[str, str]]) -> list[float]:

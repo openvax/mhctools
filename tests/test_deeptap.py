@@ -580,3 +580,42 @@ def test_deeptap_end_to_end_flanked_precursors():
     assert res_flanked.peptide == "SIINFEKL"
     assert res_flanked.tap_transport.n_flank == "SGLEQLK"
     assert res_flanked.tap_transport.score >= res_mature.tap_transport.score
+
+
+def test_deeptap_disables_cuda_bf16_autocast_for_cudnn_rnn(tmp_path, monkeypatch):
+    """DeepTAP passes allow_cuda_bf16=False so nn.GRU/nn.LSTM never crash cuDNN (#1000)."""
+    pytest.importorskip("torch")
+    from contextlib import nullcontext
+    from mhctools import deeptap as deeptap_mod
+
+    monkeypatch.delenv("DEEPTAP_PYTHON", raising=False)
+    home = populate_snapshot(tmp_path / "dt_bf16", "deeptap")
+    _write_fake_deeptap_checkpoints(home, "cla")
+
+    seen_calls: list[tuple[str, bool]] = []
+    real_autocast = deeptap_mod.inference_autocast
+
+    def _spy_autocast(torch_mod, device, precision=None, **kwargs):
+        seen_calls.append((precision, kwargs.get("allow_cuda_bf16", True)))
+        return nullcontext() if device.type == "cuda" else real_autocast(
+            torch_mod, device, precision, **kwargs
+        )
+
+    monkeypatch.setattr(deeptap_mod, "inference_autocast", _spy_autocast)
+
+    for prec in ("auto", "bf16", "fp16"):
+        pred = DeepTAP(
+            task_type="cla",
+            deeptap_home=str(home),
+            device="cpu",
+            batch_size=2,
+            precision=prec,
+        )
+        res = pred.predict(["SIINFEKL", "AEASAAAAY"])
+        assert len(res) == 2
+
+    assert seen_calls == [
+        ("auto", False),
+        ("bf16", False),
+        ("fp16", False),
+    ]

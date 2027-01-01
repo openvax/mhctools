@@ -260,7 +260,26 @@ def configure_launcher(name, root, launcher):
                                   ("NETMHC_env", "netMHC-3.4"), ("PICKPOCKET_env", "PickPocket")):
             text = re.sub(r"(?m)^setenv\s+" + variable + r"\s+.*$",
                           "setenv %s `which %s`" % (variable, program), text)
-        text = re.sub(r"(?m)^set\s+NetMHCpan\s*=.*$", "set NetMHCpan = `which netMHCpan-2.8`", text)
+    if name == "netmhcstabpan":
+        # Resolve netMHCpan-2.8 without noisy tcsh `which` errors and omit the
+        # dangling `-affpred` flag when it is absent (#998).
+        text = re.sub(
+            r"(?m)^set\s+NetMHCpan\s*=.*$",
+            "set NetMHCpan = `sh -c 'command -v netMHCpan-2.8 2>/dev/null || true'`",
+            text,
+        )
+        text = re.sub(
+            r"(?m)^([ \t]*)(\$NETMHCstabpan(?::q)?/bin/netMHCstabpan\b.*?)"
+            r"[ \t]+-affpred[ \t]+\$NetMHCpan(?::q)?[ \t]*$",
+            (
+                r'\1if ( "$NetMHCpan" != "" ) then\n'
+                r'\1   \2 -affpred $NetMHCpan:q\n'
+                r'\1else\n'
+                r'\1   \2\n'
+                r'\1endif'
+            ),
+            text,
+        )
     path = root.parent / "bin" / PROGRAMS[name]
     path.parent.mkdir()
     path.write_text(text, encoding="latin-1")

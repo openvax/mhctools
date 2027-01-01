@@ -84,13 +84,29 @@ def _resolve_worker_device(torch_mod, device):
     return torch_mod.device(device)
 
 
+def _cuda_bf16_supported(torch_mod) -> bool:
+    cuda_mod = getattr(torch_mod, "cuda", None)
+    if cuda_mod is None:
+        return False
+    is_available = getattr(cuda_mod, "is_available", None)
+    if callable(is_available) and not is_available():
+        return False
+    bf16_ok = getattr(cuda_mod, "is_bf16_supported", None)
+    if not callable(bf16_ok):
+        return False
+    try:
+        return bool(bf16_ok(including_emulation=False))
+    except TypeError:
+        return bool(bf16_ok())
+
+
 def _pepsickle_autocast(torch_mod, device, precision):
     prec = (precision or "fp32").strip().lower()
     if prec in ("fp32", "float32", ""):
         return nullcontext()
     dev_type = device.type if hasattr(device, "type") else str(device).split(":", 1)[0].lower()
     if prec == "auto":
-        if dev_type == "cuda" and torch_mod.cuda.is_bf16_supported():
+        if dev_type == "cuda" and _cuda_bf16_supported(torch_mod):
             return torch_mod.amp.autocast(device_type="cuda", dtype=torch_mod.bfloat16)
         return nullcontext()
     if prec in ("bf16", "bfloat16"):
