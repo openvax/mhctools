@@ -154,13 +154,85 @@ def _reset_instance_model(instance: Any) -> None:
 register_model_cache("spearmint", _clear_model_cache)
 
 
+def _parse_safetensors_header(
+    resolved: Path,
+    dtype_map: dict[str, tuple[Any, int]],
+    *,
+    require_known_dtypes: bool,
+) -> tuple[int, list[tuple[str, Any, list[int], int, int]]]:
+    file_size = resolved.stat().st_size
+    if file_size < 8:
+        raise ValueError(f"Truncated safetensors file ({file_size} bytes): {resolved}")
+
+    with resolved.open("rb") as handle:
+        header_len = struct.unpack("<Q", handle.read(8))[0]
+        if header_len == 0 or header_len > file_size - 8:
+            raise ValueError(
+                f"Invalid safetensors header length {header_len} for "
+                f"{file_size}-byte file: {resolved}"
+            )
+        header_raw = handle.read(header_len)
+
+    try:
+        header = json.loads(header_raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Corrupt safetensors JSON header in {resolved}: {exc}") from exc
+    if not isinstance(header, dict):
+        raise ValueError(f"Safetensors header must be a JSON object: {resolved}")
+
+    data_start = 8 + header_len
+    data_size = file_size - data_start
+    entries: list[tuple[str, Any, list[int], int, int]] = []
+    for name, meta in header.items():
+        if name == "__metadata__":
+            continue
+        if not isinstance(meta, dict):
+            raise ValueError(f"Invalid tensor entry {name!r} in {resolved}")
+        dtype_code = meta.get("dtype")
+        shape = meta.get("shape")
+        offsets = meta.get("data_offsets")
+        if not isinstance(shape, list) or any(
+            isinstance(d, bool) or not isinstance(d, int) or d < 0 for d in shape
+        ):
+            raise ValueError(f"Invalid shape {shape!r} for {name!r}")
+        if (
+            not isinstance(offsets, list)
+            or len(offsets) != 2
+            or any(isinstance(o, bool) or not isinstance(o, int) for o in offsets)
+        ):
+            raise ValueError(f"Invalid data_offsets {offsets!r} for {name!r}")
+        start, end = offsets
+        if start < 0 or end < start or end > data_size:
+            raise ValueError(
+                f"Out-of-bounds data_offsets {offsets!r} for {name!r} "
+                f"(payload {data_size} bytes)"
+            )
+        if dtype_code not in dtype_map:
+            if require_known_dtypes:
+                raise ValueError(
+                    f"Unsupported safetensors dtype {dtype_code!r} for {name!r}"
+                )
+            continue
+        torch_dtype, itemsize = dtype_map[dtype_code]
+        numel = math.prod(shape) if shape else 1
+        expected_bytes = numel * itemsize
+        if end - start != expected_bytes:
+            raise ValueError(
+                f"Byte-length mismatch for {name!r}: expected "
+                f"{expected_bytes}, got {end - start}"
+            )
+        entries.append((name, torch_dtype, shape, start, expected_bytes))
+    return data_start, entries
+
+
 def load_safetensors_state_dict(path: str | Path) -> dict[str, Any]:
     """Load a ``.safetensors`` file into a CPU PyTorch ``state_dict``.
 
     Uses ``safetensors.torch.load_file`` when installed, and otherwise parses
     the Safetensors binary format directly with Python's standard library
-    (``struct``, ``json``, ``mmap``) and ``torch.frombuffer`` with strict
-    header and offset bounds checks.
+    (``struct``, ``json``) and ``torch.frombuffer`` with strict header and
+    offset bounds checks. Corrupt or truncated files raise ``ValueError``
+    consistently across both backends.
 
     Parameters
     ----------
@@ -184,9 +256,6 @@ def load_safetensors_state_dict(path: str | Path) -> dict[str, Any]:
     except ImportError:
         safetensors_load_file = None
 
-    if safetensors_load_file is not None:
-        return dict(safetensors_load_file(str(resolved), device="cpu"))
-
     dtype_map = {
         "F64": (torch.float64, 8),
         "F32": (torch.float32, 4),
@@ -200,64 +269,30 @@ def load_safetensors_state_dict(path: str | Path) -> dict[str, Any]:
         "BOOL": (torch.bool, 1),
     }
 
-    file_size = resolved.stat().st_size
-    if file_size < 8:
-        raise ValueError(f"Truncated safetensors file ({file_size} bytes): {resolved}")
+    data_start, entries = _parse_safetensors_header(
+        resolved,
+        dtype_map,
+        require_known_dtypes=safetensors_load_file is None,
+    )
+
+    if safetensors_load_file is not None:
+        try:
+            st_mod = importlib.import_module("safetensors")
+            safetensor_error = getattr(st_mod, "SafetensorError", None)
+        except ImportError:
+            safetensor_error = None
+        try:
+            return dict(safetensors_load_file(str(resolved), device="cpu"))
+        except Exception as exc:
+            if safetensor_error is not None and isinstance(exc, safetensor_error):
+                raise ValueError(
+                    f"Corrupt safetensors file {resolved}: {exc}"
+                ) from exc
+            raise
 
     state_dict: dict[str, Any] = {}
     with resolved.open("rb") as handle:
-        header_len = struct.unpack("<Q", handle.read(8))[0]
-        if header_len == 0 or header_len > file_size - 8:
-            raise ValueError(
-                f"Invalid safetensors header length {header_len} for "
-                f"{file_size}-byte file: {resolved}"
-            )
-        header_raw = handle.read(header_len)
-        try:
-            header = json.loads(header_raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValueError(f"Corrupt safetensors JSON header in {resolved}: {exc}") from exc
-        if not isinstance(header, dict):
-            raise ValueError(f"Safetensors header must be a JSON object: {resolved}")
-
-        data_start = 8 + header_len
-        data_size = file_size - data_start
-        for name, meta in header.items():
-            if name == "__metadata__":
-                continue
-            if not isinstance(meta, dict):
-                raise ValueError(f"Invalid tensor entry {name!r} in {resolved}")
-            dtype_code = meta.get("dtype")
-            shape = meta.get("shape")
-            offsets = meta.get("data_offsets")
-            if dtype_code not in dtype_map:
-                raise ValueError(
-                    f"Unsupported safetensors dtype {dtype_code!r} for {name!r}"
-                )
-            if not isinstance(shape, list) or any(
-                isinstance(d, bool) or not isinstance(d, int) or d < 0 for d in shape
-            ):
-                raise ValueError(f"Invalid shape {shape!r} for {name!r}")
-            if (
-                not isinstance(offsets, list)
-                or len(offsets) != 2
-                or any(isinstance(o, bool) or not isinstance(o, int) for o in offsets)
-            ):
-                raise ValueError(f"Invalid data_offsets {offsets!r} for {name!r}")
-            start, end = offsets
-            if start < 0 or end < start or end > data_size:
-                raise ValueError(
-                    f"Out-of-bounds data_offsets {offsets!r} for {name!r} "
-                    f"(payload {data_size} bytes)"
-                )
-            torch_dtype, itemsize = dtype_map[dtype_code]
-            numel = math.prod(shape) if shape else 1
-            expected_bytes = numel * itemsize
-            if end - start != expected_bytes:
-                raise ValueError(
-                    f"Byte-length mismatch for {name!r}: expected "
-                    f"{expected_bytes}, got {end - start}"
-                )
+        for name, torch_dtype, shape, start, expected_bytes in entries:
             if expected_bytes == 0:
                 state_dict[name] = torch.empty(shape, dtype=torch_dtype)
             else:
